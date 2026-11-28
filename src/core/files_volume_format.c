@@ -7,7 +7,8 @@
  */
 #define _GNU_SOURCE
 #define _FILE_OFFSET_BITS 64
-#include <infiltratr/filesystem_module_v2.h>
+#include <infiltratr/filesystem_format_choices_v2.h>
+#include <infiltratr/filesystem_media_v2.h>
 #include "physical_media.h"
 #include <dirent.h>
 #include <dlfcn.h>
@@ -34,6 +35,7 @@ typedef struct {
     int fd;
     void *image;
     const char *format_id;
+    const IfsFsModuleApiV2 *api;
     const IfsFsCoreOpsV2 *core;
     const IfsFsVolumeOpsV2 *volume;
 } Formatter;
@@ -167,6 +169,7 @@ static int formatter_api(Formatter *module,const char *expected_id)
        !(api->runtime_profiles&IFS_FS_PROFILE_HOSTED)) return -1;
     const IfsFsGroupHeaderV2 *volume=ifs_fs_group_v2(api,IFS_FS_GROUP_VOLUME);
     if(!volume || !(volume->capabilities&IFS_FS_VOLUME_FORMAT)) return -1;
+    module->api=api;
     module->format_id=api->format_id;
     module->core=(const IfsFsCoreOpsV2 *)ifs_fs_group_v2(api,IFS_FS_GROUP_CORE);
     module->volume=(const IfsFsVolumeOpsV2 *)volume;
@@ -195,28 +198,96 @@ static int load_formatter(int directory,const char *name,const char *expected_id
     return -1;
 }
 
-static int list_formatters(void)
+/* The original two-column list is a public CLI. The richer list adds the
+ * variant, profile flags, request flags, selection mode and display name.
+ * Provider strings have already been checked for tabs and line breaks. */
+static int list_choices(const Formatter *module, const char *filename)
+{
+    const IfsFsFormatChoicesOpsV2 *choices = ifs_fs_format_choices_v2(module->api);
+    if (choices) {
+        for (uint32_t i = 0; ; ++i) {
+            IfsFsFormatChoiceV2 choice = {.structure_bytes = sizeof(choice)};
+            int rc = choices->get_choice(i, &choice);
+            if (rc == IFS_FS_END) return i ? 0 : -1;
+            if (rc != IFS_FS_OK || !ifs_fs_format_choice_v2_valid(&choice)) return -1;
+            printf("%s\t%s\t%u\t%u\t%u\tchoice\t%s\n", module->format_id, filename,
+                   choice.profile.format_variant, choice.profile.flags, choice.supported_format_flags,
+                   choice.name);
+            if (i == UINT32_MAX) return -1;
+        }
+    }
+    const IfsFsFormatProfileOpsV2 *base = (const IfsFsFormatProfileOpsV2 *)
+        ifs_fs_group_v2(module->api, IFS_FS_GROUP_FORMAT_PROFILE);
+    IfsFsFormatProfileV2 profile = {.structure_bytes = sizeof(profile)};
+    if (base && base->get_default(&profile) == IFS_FS_OK && ifs_fs_format_profile_v2_valid(&profile))
+        printf("%s\t%s\t%u\t%u\t0\tdefault\t\n", module->format_id, filename,
+               profile.format_variant, profile.flags);
+    else printf("%s\t%s\t-\t0\t0\tmanual\t\n", module->format_id, filename);
+    return 0;
+}
+
+static int list_formatters(int detail)
 {
     const int fd=module_directory();
     if(fd<0) return 0;
     DIR *dir=fdopendir(fd);
     if(!dir) {close(fd);return 2;}
+    int status = 0;
     struct dirent *item;
     while((item=readdir(dir))!=NULL) {
         Formatter module={.fd=-1};
         if(load_formatter(fd,item->d_name,NULL,&module)==0) {
-            printf("%s\t%s\n",module.format_id,item->d_name);
+            if (detail) {
+                if (list_choices(&module, item->d_name) != 0) status = 2;
+            } else printf("%s\t%s\n",module.format_id,item->d_name);
             close_formatter(&module);
         }
     }
     closedir(dir);
-    return 0;
+    return status;
+}
+
+/* Re-negotiate against the opened module after obtaining the device. The
+ * UI catalogue may be stale. Unknown request flags must never reach a
+ * provider merely because a caller supplied their numeric values. */
+static int select_choice(const Formatter *module, uint32_t variant, uint32_t flags,
+                         uint64_t bytes, const char *label, IfsFsFormatChoiceV2 *choice)
+{
+    const IfsFsFormatChoicesOpsV2 *choices = ifs_fs_format_choices_v2(module->api);
+    if (!choices) {
+        if (flags) return -1;
+        choice->profile.probe_variant = choice->alternate_probe_variant = variant;
+        const IfsFsFormatProfileOpsV2 *base = (const IfsFsFormatProfileOpsV2 *)
+            ifs_fs_group_v2(module->api, IFS_FS_GROUP_FORMAT_PROFILE);
+        IfsFsFormatProfileV2 def = {.structure_bytes = sizeof(def)};
+        if (base && base->get_default(&def) == IFS_FS_OK &&
+            ifs_fs_format_profile_v2_valid(&def) && def.format_variant == variant)
+            choice->profile.probe_variant = choice->alternate_probe_variant = def.probe_variant;
+        return 0;
+    }
+    for (uint32_t i = 0; ; ++i) {
+        choice->structure_bytes = sizeof(*choice);
+        if (choices->get_choice(i, choice) != IFS_FS_OK || !ifs_fs_format_choice_v2_valid(choice))
+            return -1;
+        const IfsFsFormatProfileV2 *p = &choice->profile;
+        if (p->format_variant == variant) {
+            return !(flags & ~choice->supported_format_flags) && bytes >= p->minimum_bytes &&
+                   (!p->maximum_bytes || bytes <= p->maximum_bytes) &&
+                   (!*label || (p->flags & IFS_FS_FORMAT_ACCEPTS_LABEL)) ? 0 : -1;
+        }
+        if (i == UINT32_MAX) return -1;
+    }
 }
 
 static int format_and_verify(const Formatter *module,const IfsFsHostRuntimeV2 *io,
-                             uint32_t variant,const char *label)
+                             uint32_t variant,const char *label,uint32_t flags)
 {
-    int status=module->volume->format(io,variant,label,0u);
+    IfsFsFormatChoiceV2 choice = {.structure_bytes = sizeof(choice)};
+    if (select_choice(module, variant, flags, io->volume_bytes, label, &choice)) {
+        fputs("The selected format options are unavailable for this volume\n", stderr);
+        return 2;
+    }
+    int status=module->volume->format(io,variant,label,flags);
     if(status!=IFS_FS_OK) {
         fprintf(stderr,"%s formatter returned Common V2 error %d\n",module->format_id,status);
         return 1;
@@ -231,16 +302,26 @@ static int format_and_verify(const Formatter *module,const IfsFsHostRuntimeV2 *i
     verify.flush=NULL;
     uint32_t detected=0u;
     if(io->flush(io->context)!=0 || module->core->probe(&verify,&detected)!=IFS_FS_OK ||
-       detected!=variant) {
+       (detected!=choice.profile.probe_variant && detected!=choice.alternate_probe_variant)) {
         fprintf(stderr,"Could not flush or verify the new %s filesystem\n",module->format_id);
         return 1;
+    }
+    if (detected != choice.profile.probe_variant) {
+        const IfsFsVolumeMediaOpsV2 *media = ifs_fs_volume_media_v2(module->api);
+        IfsFsMediaTargetV2 target = {&verify, variant};
+        IfsFsMediaInfoV2 info = {.structure_bytes = sizeof(info)};
+        if (!media || !media->inspect || media->inspect(&target, &info) != IFS_FS_OK ||
+            info.variant != variant) {
+            fputs("Could not confirm the selected media layout\n", stderr);
+            return 1;
+        }
     }
     printf("%s partition formatted and verified\n",module->format_id);
     return 0;
 }
 int main(int argc,char **argv)
 {
-    unsigned wanted_major=0,wanted_minor=0,actual_major=0,actual_minor=0,variant=0;
+    unsigned wanted_major=0,wanted_minor=0,actual_major=0,actual_minor=0,variant=0,flags=0;
     uint64_t wanted_sequence=0,actual_sequence=0;
     int fd=-1,directory=-1,read_only=0,sector=0,result=2;
     unsigned long long capacity=0;
@@ -252,15 +333,16 @@ int main(int argc,char **argv)
     Formatter module={.fd=-1};
 
     if(argc==2 && strcmp(argv[1],"--help")==0) {
-        puts("Usage: files-volume-format --list-formats\n"
+        puts("Usage: files-volume-format --list-formats | --list-format-choices\n"
              "       pkexec /System/Commands/files-volume-format "
-             "--format FORMAT_ID MODULE.so VARIANT /dev/PARTITION MAJOR MINOR DISK_SEQUENCE [LABEL]");
+             "--format FORMAT_ID MODULE.so VARIANT /dev/PARTITION MAJOR MINOR DISK_SEQUENCE [LABEL [FLAGS]]");
         return 0;
     }
-    if(argc==2 && strcmp(argv[1],"--list-formats")==0) return list_formatters();
-    if((argc!=9 && argc!=10) || strcmp(argv[1],"--format")!=0 ||
+    if(argc==2 && strcmp(argv[1],"--list-formats")==0) return list_formatters(0);
+    if(argc==2 && strcmp(argv[1],"--list-format-choices")==0) return list_formatters(1);
+    if((argc<9 || argc>11) || strcmp(argv[1],"--format")!=0 ||
        !ifs_fs_format_id_valid(argv[2]) || !module_name_valid(argv[3]) ||
-       parse_uint(argv[4],&variant)!=0 || strncmp(argv[5],"/dev/",5)!=0 ||
+       parse_uint(argv[4],&variant)!=0 || (argc==11 && parse_uint(argv[10],&flags)!=0) || strncmp(argv[5],"/dev/",5)!=0 ||
        !argv[5][5] || strchr(argv[5]+5,'/') ||
        parse_uint(argv[6],&wanted_major)!=0 || parse_uint(argv[7],&wanted_minor)!=0 ||
        parse_sequence(argv[8],&wanted_sequence)!=0 ||
@@ -331,7 +413,7 @@ int main(int argc,char **argv)
         fputs("Invalid Common V2 host descriptor\n",stderr);
         goto done;
     }
-    result=format_and_verify(&module,&io,variant,argc==10 ? argv[9] : "");
+    result=format_and_verify(&module,&io,variant,argc>=10 ? argv[9] : "",flags);
     /* A provider may reject a variant, label or geometry before writing. */
     if(result!=0 && !block.write_started) result=2;
 done:
