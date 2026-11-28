@@ -6,7 +6,7 @@
 #include "volume_format_controller.hpp"
 #include "../core/physical_media.h"
 #include <gio/gio.h>
-#include <infiltratr/filesystem_module_v2.h>
+#include <infiltratr/filesystem_format_choices_v2.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <algorithm>
@@ -43,6 +43,11 @@ struct Target {
 struct Format {
     std::string id;
     std::string module;
+    std::string variant;
+    std::string description;
+    std::uint32_t profile_flags{};
+    std::uint32_t request_flags{};
+    bool fixed{};
 };
 struct Request {
     Target target;
@@ -55,12 +60,14 @@ struct Request {
     GtkDropDown *format{nullptr};
     GtkWidget *variant{nullptr};
     GtkWidget *label{nullptr};
+    GtkWidget *scan{nullptr};
     GtkWidget *entry{nullptr};
     GtkWidget *status{nullptr};
     GtkWidget *confirm{nullptr};
     Format selected;
     std::string selected_variant;
     std::string selected_label;
+    std::string selected_flags;
     std::string pending_error;
 };
 bool find_target(GFile *folder, Target &out)
@@ -148,29 +155,15 @@ std::string format_name(const std::string &id)
     return result;
 }
 
-// Common V2 accepts an exact provider-defined variant. These are UI defaults
-// for existing modules. Every discovered formatter accepts an explicit value.
-const char *default_variant(std::string_view id)
-{
-    constexpr std::pair<std::string_view, const char *> defaults[] = {
-        {"fat12", "12"}, {"fat16", "16"}, {"fat32", "32"},
-        {"exfat", "64"}, {"ntfs", "1"}, {"ofs", "0"}, {"swap", "4096"}
-    };
-    for (const auto &[format, value] : defaults)
-        if (format == id) return value;
-    return "";
-}
-
 const Format *selected_format(const Request *req)
 {
     const guint index = gtk_drop_down_get_selected(req->format);
     return index < req->formats.size() ? &req->formats[index] : nullptr;
 }
 
-bool variant_valid(std::string_view text)
+bool parse_uint(std::string_view text, std::uint32_t &value)
 {
     if (text.empty()) return false;
-    std::uint32_t value{};
     const auto end = text.data() + text.size();
     const auto result = std::from_chars(text.data(), end, value);
     return result.ec == std::errc{} && result.ptr == end;
@@ -178,8 +171,9 @@ bool variant_valid(std::string_view text)
 
 void update_confirmation(Request *req)
 {
+    std::uint32_t value{};
     gtk_widget_set_sensitive(req->confirm, req->ready && selected_format(req) &&
-        variant_valid(gtk_editable_get_text(GTK_EDITABLE(req->variant))) &&
+        parse_uint(gtk_editable_get_text(GTK_EDITABLE(req->variant)), value) &&
         std::strcmp(gtk_editable_get_text(GTK_EDITABLE(req->entry)), "FORMAT") == 0);
 }
 
@@ -188,17 +182,24 @@ void on_format_selected(GObject *, GParamSpec *, gpointer data)
     auto *req = static_cast<Request *>(data);
     const Format *format = selected_format(req);
     gtk_editable_set_text(GTK_EDITABLE(req->variant),
-                          format ? default_variant(format->id) : "");
+                          format ? format->variant.c_str() : "");
+    gtk_widget_set_visible(req->variant, format && !format->fixed);
+    gtk_editable_set_text(GTK_EDITABLE(req->label), "");
+    gtk_check_button_set_active(GTK_CHECK_BUTTON(req->scan), FALSE);
+    bool screening = format && (format->request_flags & IFS_FS_FORMAT_SCAN_BAD_UNITS);
+    gtk_widget_set_visible(req->scan, screening);
+    gtk_widget_set_sensitive(req->scan, req->ready && screening);
     gtk_editable_set_text(GTK_EDITABLE(req->entry), "");
     gtk_widget_set_sensitive(req->variant, req->ready && format);
-    gtk_widget_set_sensitive(req->label, req->ready && format);
+    gtk_widget_set_sensitive(req->label, req->ready && format &&
+        (!format->fixed || (format->profile_flags & IFS_FS_FORMAT_ACCEPTS_LABEL)));
     gtk_widget_set_sensitive(req->entry, req->ready && format);
     update_confirmation(req);
 }
 
 void finish_discovery(Request *req)
 {
-    std::sort(req->formats.begin(), req->formats.end(), [](const Format &a, const Format &b) {
+    std::stable_sort(req->formats.begin(), req->formats.end(), [](const Format &a, const Format &b) {
         return std::tie(a.id, a.module) < std::tie(b.id, b.module);
     });
     std::string current = "Current filesystem could not be detected.";
@@ -217,6 +218,7 @@ void finish_discovery(Request *req)
     for (guint i = 0; i < req->formats.size(); ++i) {
         const auto &format = req->formats[i];
         std::string name = format_name(format.id) + " (" + format.module + ")";
+        if (!format.description.empty()) name += " — " + format.description;
         gtk_string_list_append(names, name.c_str());
         if (format.id == req->current_format) { match = i; ++matching; }
     }
@@ -252,12 +254,26 @@ void on_discovered(GObject *object, GAsyncResult *result, gpointer data)
         std::istringstream input(out);
         if (query->catalogue) {
             for (std::string line; std::getline(input, line);) {
-                const auto separator = line.find('\t');
-                if (separator == std::string::npos) continue;
-                Format format{line.substr(0, separator), line.substr(separator + 1)};
-                if (ifs_fs_format_id_valid(format.id.c_str()) && !format.module.empty() &&
-                    format.module.find_first_of(" \t/\r") == std::string::npos)
-                    req->formats.push_back(std::move(format));
+                std::istringstream fields(line);
+                Format format;
+                std::string profile, flags, mode;
+                if (!std::getline(fields, format.id, '\t') ||
+                    !std::getline(fields, format.module, '\t') ||
+                    !std::getline(fields, format.variant, '\t') ||
+                    !std::getline(fields, profile, '\t') ||
+                    !std::getline(fields, flags, '\t') || !std::getline(fields, mode, '\t'))
+                    continue;
+                std::getline(fields, format.description);
+                if (!ifs_fs_format_id_valid(format.id.c_str()) || format.module.empty() ||
+                    format.module.find_first_of(" \t/\r") != std::string::npos ||
+                    !parse_uint(profile, format.profile_flags) || !parse_uint(flags, format.request_flags))
+                    continue;
+                std::uint32_t variant{};
+                format.fixed = mode == "choice";
+                if (mode == "manual" && format.variant == "-") format.variant.clear();
+                else if ((!format.fixed && mode != "default") || !parse_uint(format.variant, variant))
+                    continue;
+                req->formats.push_back(std::move(format));
             }
         } else {
             // lsblk gets the on-disk type from device metadata. Mount driver
@@ -384,10 +400,7 @@ void on_unmounted(GObject *object, GAsyncResult *result, gpointer data)
             (error != nullptr ? error->message : "Unknown error");
         req->ready = true;
         gtk_widget_set_sensitive(GTK_WIDGET(req->format), TRUE);
-        gtk_widget_set_sensitive(req->variant, TRUE);
-        gtk_widget_set_sensitive(req->label, TRUE);
-        gtk_widget_set_sensitive(req->entry, TRUE);
-        update_confirmation(req);
+        on_format_selected(nullptr, nullptr, req);
         complete(dialog, message.c_str());
         g_clear_error(&error);
         g_object_unref(dialog);
@@ -400,7 +413,7 @@ void on_unmounted(GObject *object, GAsyncResult *result, gpointer data)
         "pkexec", kWorker, "--format", req->selected.id.c_str(),
         req->selected.module.c_str(), req->selected_variant.c_str(), req->target.device.c_str(),
         major_number.c_str(), minor_number.c_str(), disk_sequence.c_str(),
-        req->selected_label.c_str(), nullptr
+        req->selected_label.c_str(), req->selected_flags.c_str(), nullptr
     };
     GSubprocess *process = g_subprocess_newv(
         argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_PIPE |
@@ -430,7 +443,10 @@ void on_confirm(GtkButton *, gpointer data)
     req->selected = *format;
     req->selected_variant = gtk_editable_get_text(GTK_EDITABLE(req->variant));
     req->selected_label = gtk_editable_get_text(GTK_EDITABLE(req->label));
+    req->selected_flags = gtk_check_button_get_active(GTK_CHECK_BUTTON(req->scan))
+        ? std::to_string(format->request_flags & IFS_FS_FORMAT_SCAN_BAD_UNITS) : "0";
     req->ready = false;
+    gtk_widget_set_sensitive(req->scan, FALSE);
     gtk_widget_set_sensitive(GTK_WIDGET(req->format), FALSE);
     gtk_widget_set_sensitive(req->variant, FALSE);
     gtk_widget_set_sensitive(req->label, FALSE);
@@ -499,6 +515,10 @@ void show_volume_format_dialog(GtkWindow *parent, GFile *folder)
     gtk_widget_set_sensitive(req->variant, FALSE);
     gtk_box_append(GTK_BOX(layout), req->variant);
 
+    req->scan = gtk_check_button_new_with_label("Scan for unreadable storage units before formatting");
+    gtk_widget_set_visible(req->scan, FALSE);
+    gtk_box_append(GTK_BOX(layout), req->scan);
+
     req->label = gtk_entry_new();
     gtk_entry_set_placeholder_text(GTK_ENTRY(req->label), "Volume label (if supported)");
     gtk_widget_set_sensitive(req->label, FALSE);
@@ -526,7 +546,7 @@ void show_volume_format_dialog(GtkWindow *parent, GFile *folder)
     g_signal_connect(req->confirm, "clicked",
                      G_CALLBACK(on_confirm), dialog);
     gtk_window_present(dialog);
-    const char *const list_args[] = {kWorker, "--list-formats", nullptr};
+    const char *const list_args[] = {kWorker, "--list-format-choices", nullptr};
     const char *const type_args[] = {"/usr/bin/lsblk", "--nodeps", "--noheadings", "--raw",
         "--output", "FSTYPE,FSVER", "--", req->target.device.c_str(), nullptr};
     discover(dialog, list_args, true);
