@@ -29,10 +29,10 @@ static void exercise_formatter(const char *path,const char *id,const char *diffe
         .monotonic_ns=monotonic_ns,.realtime_ns=realtime_ns,.random_bytes=random_bytes
     };
     unsigned char observed[2];
-    REQUIRE(format_and_verify(&formatter,&io,0u,"TEST")==1);
+    REQUIRE(format_and_verify(&formatter,&io,0u,"TEST", 0u)==1);
     REQUIRE(!block.write_started);
     REQUIRE(read_at(&block,0,observed,sizeof observed)==0 && observed[0]==0u);
-    REQUIRE(format_and_verify(&formatter,&io,73u,"TEST")==0);
+    REQUIRE(format_and_verify(&formatter,&io,73u,"TEST", 0u)==0);
     REQUIRE(block.write_started);
     REQUIRE(read_at(&block,0,observed,sizeof observed)==0);
     REQUIRE(observed[0]==(unsigned char)id[0] && observed[1]==73u);

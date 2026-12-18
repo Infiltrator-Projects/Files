@@ -31,7 +31,7 @@ int main(int argc, char **argv)
         .context=&block, .read_at=read_at, .write_at=write_at,
         .flush=flush_at, .allocate=host_alloc, .release=host_free
     };
-    int result = format_and_verify(&formatter, &io, 1u, "V2 Dispatch");
+    int result = format_and_verify(&formatter, &io, 1u, "V2 Dispatch", 0u);
     if (close(fd) != 0) result = 1;
     close_formatter(&formatter);
     return result;
