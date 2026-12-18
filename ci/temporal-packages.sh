@@ -97,10 +97,11 @@ fetch_one() {
     run="${slug}-${version}-native-installer.run"
     zip="${slug}-${version}-source.zip"
     jq -e --arg deb "$deb" --arg run "$run" --arg zip "$zip" '
-      (.assets | length) == 3 and
-      ([.assets[].name] | sort) == ([$deb, $run, $zip] | sort)
+      # Current publishers upload the DEB and RUN. Older releases also shipped a source ZIP.
+      ([.assets[].name] | sort) as $names |
+      $names == ([$deb, $run] | sort) or $names == ([$deb, $run, $zip] | sort)
     ' <<<"$release" >/dev/null ||
-        { echo "Release assets mismatch: $repository" >&2; return 1; }
+        { echo "Release assets mismatch: $repository $tag ($(jq -r '[.assets[].name] | join(", ")' <<<"$release"))" >&2; return 1; }
     asset=$(jq -c --arg name "$deb" '.assets[] | select(.name == $name)' <<<"$release")
     digest=$(jq -r '.digest // ""' <<<"$asset")
     bytes=$(jq -r '.size' <<<"$asset")
