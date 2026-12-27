@@ -66,7 +66,6 @@ publish_release() {
     : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
     need_command git
     need_command gh
-    need_command jq
 
     [[ "$(git -C "$ROOT" rev-parse HEAD)" == "$expected_sha" ]] ||
         fail "publish attempted from a different commit than the tested release"
@@ -86,16 +85,17 @@ publish_release() {
     local state draft
     state=$(mktemp)
     if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" \
-        --json isDraft,isPrerelease,targetCommitish > "$state"; then
+        --json isDraft,isPrerelease,targetCommitish --template '{{.isDraft}} {{.isPrerelease}} {{.targetCommitish}}{{"\n"}}' > "$state"; then
         gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft \
             --target "$expected_sha" --title "Files ${RELEASE_VERSION}" \
             --notes "See the maintained architecture and validation contracts."
         gh release view "$tag" --repo "$GITHUB_REPOSITORY" \
-            --json isDraft,isPrerelease,targetCommitish > "$state"
+            --json isDraft,isPrerelease,targetCommitish --template '{{.isDraft}} {{.isPrerelease}} {{.targetCommitish}}{{"\n"}}' > "$state"
     fi
-    [[ "$(jq -r .isPrerelease "$state")" == false ]] || fail "unexpected prerelease"
-    [[ "$(jq -r .targetCommitish "$state")" == "$expected_sha" ]] || fail "different draft source"
-    draft=$(jq -r .isDraft "$state")
+    read -r draft prerelease target < "$state"
+    [[ "$prerelease" == false && "$target" == "$expected_sha" && ( "$draft" == true || "$draft" == false ) ]] || {
+        echo 'Release status or target does not match the qualified commit' >&2; exit 1;
+    }
     rm -f "$state"
     if [[ "$draft" == true ]]; then
         gh release upload "$tag" "$deb" "$native" "$sums" --repo "$GITHUB_REPOSITORY" --clobber
@@ -129,7 +129,10 @@ wait_for_apt() {
     need_command awk
     need_command curl
     need_command gzip
-    need_command jq
+    need_command "${CXX:-c++}"
+    check_dir=$(mktemp -d)
+    trap 'rm -rf -- "$check_dir"' EXIT
+    "${CXX:-c++}" -std=c++17 "$ROOT/ci/catalogue_version.cpp" -o "$check_dir/catalogue-version"
 
     local catalogue='https://infiltrator-projects.github.io/Infiltrator-Repository/catalogue/apps.json'
     local packages="https://infiltrator-projects.github.io/Infiltrator-Repository/dists/beta/main/binary-${RELEASE_ARCHITECTURE}/Packages.gz"
@@ -146,8 +149,7 @@ wait_for_apt() {
         cache_key="${GITHUB_RUN_ID:-manual}-${attempt}"
         catalogue_version=$(curl -fsSL --retry 2 --retry-delay 1 \
             -H 'Cache-Control: no-cache' "${catalogue}?release=${cache_key}" 2>/dev/null \
-            | jq -r '.[] | select(.id == "files") | (.version // empty)' \
-            | head -n1 || true)
+            | "$check_dir/catalogue-version" || true)
 
         apt_match=false
         if curl -fsSL --retry 2 --retry-delay 1 \

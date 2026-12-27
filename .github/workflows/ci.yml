@@ -86,7 +86,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            build-essential cmake ninja-build pkg-config libgtk-4-dev libarchive-dev dpkg-dev xvfb xauth dbus-x11 gdb curl jq
+            build-essential cmake ninja-build pkg-config libgtk-4-dev libarchive-dev dpkg-dev xvfb xauth dbus-x11 gdb curl
 
       - name: Regression check for missing LibArchive development files
         shell: bash
@@ -300,7 +300,7 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends dpkg-dev jq curl gzip
+          sudo apt-get install -y --no-install-recommends dpkg-dev g++ curl gzip
 
       - name: Recheck current main before publication
         run: |

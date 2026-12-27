@@ -64,10 +64,11 @@ jobs:
 
           repo="$GITHUB_REPOSITORY"
           owner="${repo%%/*}"
-          default_branch=$(gh api "repos/$repo" --jq '.default_branch')
+          default_branch=$(gh api "repos/$repo" --template '{{.default_branch}}')
 
+          [[ -n "$default_branch" && "$default_branch" != "<no value>" ]] || exit 1
           mapfile -t branches < <(
-            gh api --paginate "repos/$repo/branches?per_page=100" --jq '.[].name'
+            gh api --paginate "repos/$repo/branches?per_page=100" --template '{{range .}}{{println .name}}{{end}}'
           )
 
           for branch in "${branches[@]}"; do
@@ -78,21 +79,13 @@ jobs:
                 -f state=open \
                 -f head="${owner}:${branch}" \
                 -F per_page=1 \
-                --jq 'length'
+                --template '{{len .}}'
             )
             [[ "$open_count" -gt 0 ]] && continue
 
-            merged_count=$(
-              gh api -X GET "repos/$repo/pulls" \
-                -f state=closed \
-                -f head="${owner}:${branch}" \
-                -F per_page=100 \
-                --jq '[.[] | select(.merged_at != null)] | length'
-            )
-            [[ "$merged_count" -eq 0 ]] && continue
-
-            branch_sha=$(gh api "repos/$repo/git/ref/heads/$branch" --jq .object.sha)
-            merged_heads=$(gh api -X GET "repos/$repo/pulls" -f state=closed -f head="${owner}:${branch}" -F per_page=100 --jq '.[] | select(.merged_at != null) | .head.sha')
+            branch_sha=$(gh api "repos/$repo/git/ref/heads/$branch" --template '{{.object.sha}}')
+            merged_heads=$(gh api -X GET "repos/$repo/pulls" -f state=closed -f head="${owner}:${branch}" -F per_page=100 --template '{{range .}}{{if .merged_at}}{{println .head.sha}}{{end}}{{end}}')
+            [[ "$branch_sha" =~ ^[0-9a-f]{40}$ ]] || exit 1
             grep -Fxq "$branch_sha" <<<"$merged_heads" || continue
             git push --force-with-lease="refs/heads/$branch:$branch_sha" origin ":refs/heads/$branch"
             printf 'Pruned merged branch %s.\n' "$branch"
