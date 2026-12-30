@@ -57,6 +57,22 @@ jobs:
         run: make sanitise
       - name: Check packed checksums
         run: for sum in dist/*.sha256; do sha256sum --check "$sum"; done
+  usb:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Build the production executable before installing the VM
+        run: make -j3
+      - name: Exercise hot removal and MTP inside a disposable virtual machine
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 busybox-static jmtpfs kmod cpio zstd
+          timeout --kill-after=12s 280s bash tests/usb.sh build/portable/files
   time-resources:
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04

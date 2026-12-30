@@ -39,7 +39,14 @@ with tempfile.TemporaryDirectory() as temp:
         return "\n".join(s for s in log.read_text(errors="replace").lower().splitlines()
                          if "speak message" in s or "speech output" in s or "braille line" in s)
 
-    reader = subprocess.Popen(["orca", "--debug", "--debug-file="+str(log)], env=env,
+    # Keep Python diagnostics in the fixture when a reader stalls during
+    # a synchronous accessibility query. The installed launcher runs unchanged.
+    launch = ["/usr/bin/orca"]
+    if b"python" in Path(launch[0]).open("rb").readline():
+        launch = [sys.executable, "-u", "-c", "import runpy,faulthandler; "
+                  "faulthandler.dump_traceback_later(10); "
+                  "runpy.run_path('/usr/bin/orca',run_name='__main__')"]
+    reader = subprocess.Popen([*launch, "--debug", "--debug-file="+str(log)], env=env,
                               stdout=err.open("wb"), stderr=subprocess.STDOUT)
     p = None
     try:
@@ -71,14 +78,18 @@ with tempfile.TemporaryDirectory() as temp:
         print("Passed Orca output for an operation waiting on another writer")
     except Exception:
         reader.terminate()
-        reader.wait(timeout=6)
-        print(err.read_text(errors="replace")[-1000:])
+        try:
+            reader.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            reader.kill()
+            reader.wait()
+        print(err.read_text(errors="replace")[-3800:])
         if log.exists():
             lines = log.read_text(errors="replace").splitlines()
             print("\n".join(x[:200] for x in [s for s in lines if any(term in s.lower()
                   for term in ("alpha", "bravo", "waiting for storage", "error", "traceback",
                                "exception", "speech output", "braille line"))][-28:]))
-            print("\n".join(x[:200] for x in lines[-16:]))
+            print("\n".join(x[:200] for x in lines[-40:]))
             print("\n".join(x[:200] for x in [s for s in lines if any(term in s.lower() for term in
                 ("speech", "focus manager", "activated", "active window", "exception"))][-30:]))
         raise

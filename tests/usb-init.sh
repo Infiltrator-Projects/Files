@@ -1,0 +1,77 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-3.0-or-later
+# This script is PID 1 only in the disposable initramfs built by tests/usb.sh.
+[ "$$" = 1 ] && [ -f /files ] && [ -d /modules ] || exit 1
+/bin/busybox --install -s /bin
+export PATH=/bin HOME=/home LC_ALL=C TZ=UTC
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs devtmpfs /dev
+mount -t tmpfs tmpfs /tmp
+exec </dev/console >/dev/console 2>&1
+trap 'echo "USB fixture shutting down"; poweroff -f' EXIT
+set -eu
+for f in /modules/*.ko; do insmod "$f"; done
+sleep 3
+mkdir /mnt/source /mnt/target /mnt/phone /tmp/import /tmp/out
+ls /sys/block
+for dev in /dev/sda /dev/sdb; do
+    name=${dev##*/}
+    test "$(cat /sys/block/$name/removable)" = 1
+    mount -t ext4 "$dev" /mnt/source
+    if test -f /mnt/source/DCIM/picture.txt; then
+        input=$dev
+    else
+        output=$dev
+    fi
+    umount /mnt/source
+done
+mount -t ext4 "$input" /mnt/source
+mount -t ext4 "$output" /mnt/target
+dd if=/dev/zero of=/tmp/writing.bin bs=1M count=96
+# Wait for real syscall traffic in the single Files process. Freeze only
+# that process until QEMU has detached the named virtual USB peripheral.
+interrupt() {
+    tag=$1
+    source=$2
+    destination=$3
+    counter=$4
+    export XDG_STATE_HOME=/tmp/state-$tag
+    /files --file copy --contents "$source" "$destination" >/tmp/result 2>/tmp/error &
+    pid=$!
+    ready=false
+    while kill -0 "$pid" 2>/dev/null; do
+        while read -r key n; do
+            if [ "$key" = "$counter:" ] && [ "$n" -gt 262144 ]; then
+                kill -STOP "$pid"
+                ready=true
+                break 2
+            fi
+        done </proc/$pid/io
+    done
+    if ! $ready; then cat /tmp/error; echo "No live $tag transfer"; return 1; fi
+    echo "REMOVE $tag"
+    sleep 2
+    kill -CONT "$pid"
+    if wait "$pid"; then echo "Unexpected commit after $tag removal"; return 1; else rc=$?; fi
+    cat /tmp/error
+    test "$rc" = 1
+    if test "$tag" != target; then test ! -e "$destination/${source##*/}"; fi
+    echo "Passed virtual USB $tag loss during transfer"
+}
+interrupt source /mnt/source/DCIM/capture.bin /tmp/out rchar
+interrupt target /tmp/writing.bin /mnt/target wchar
+export XDG_STATE_HOME=/tmp/phone
+jmtpfs -l
+jmtpfs /mnt/phone
+/files --volumes
+/files --list /mnt/phone
+small=$(find /mnt/phone -name picture.txt | head -1)
+test -n "$small"
+album=${small%/*}
+/files --list "$album" | grep 'picture.txt'
+/files --file copy --contents "$small" /tmp/import
+cmp "$small" /tmp/import/picture.txt
+echo "Passed virtual MTP phone enumeration and import"
+interrupt phone "$album/capture.bin" /tmp/import rchar
+echo "USB TESTS PASSED"
