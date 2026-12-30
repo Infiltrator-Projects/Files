@@ -555,7 +555,7 @@ void Browser::input_event(Event event) {
             auto &target = lists[side];
             if (ctrl_down) {
                 target.cursor = n;
-                target.item(n).marked = !target.item(n).marked;
+                target.mark(n, !target.item(n).marked);
             } else if (event.button == 1 && exchange.enabled && target.item(n).marked && !ext) {
                 target.cursor = n;
                 deferred = true;
@@ -819,11 +819,11 @@ void Browser::input_event(Event event) {
         return;
     }
     if (k == ctrl('a')) {
-        for (unsigned i = 0; i < l.size; i++) l.item(i).marked = true;
+        for (unsigned i = 0; i < l.size; i++) l.mark(i, true);
         return;
     }
     if (k == Insert && l.size) {
-        l.item(l.cursor).marked = !l.item(l.cursor).marked;
+        l.mark(l.cursor, !l.item(l.cursor).marked);
         if (l.cursor + 1 < l.size) l.cursor++;
         return;
     }
@@ -878,7 +878,7 @@ void Browser::input_event(Event event) {
         return;
     }
     if (k == meta('i')) {
-        for (unsigned i = 0; i < l.size; ++i) l.item(i).marked = !l.item(i).marked;
+        for (unsigned i = 0; i < l.size; ++i) l.mark(i, !l.item(i).marked);
         return;
     }
     if (k == meta('s')) {

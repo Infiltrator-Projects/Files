@@ -414,9 +414,9 @@ int interaction(int argc, char **argv) {
     press(Esc);
     app.exchange.enabled = false;
     app.exchange.owned = true;
-    app.list().item(app.list().cursor).marked = true;
+    app.list().mark(app.list().cursor, true);
     expect(app.list().select("newname"), "compare target");
-    app.list().item(app.list().cursor).marked = true;
+    app.list().mark(app.list().cursor, true);
     press(F11);
     expect(app.dialog == Dialog::Info && match(app.body, "identical"), "exact comparison");
     press(Esc);
@@ -654,6 +654,43 @@ int interaction(int argc, char **argv) {
 } // namespace
 int main(int argc, char **argv, char **env) {
     files::os::environment = env;
+    if (argc == 3 && files::View(argv[1]) == "--large-ui") {
+        using namespace files;
+        os::Map memory(sizeof(Browser));
+        expect(memory.p, "allocate window");
+        auto &app = *::new (memory.p) Browser{};
+        app.init(argc, argv, 2, true);
+        expect(app.list().loading, "asynchronous start");
+        auto deadline = os::now() + 30000;
+        while (!app.list().size && app.list().loading && os::now() < deadline) app.poll();
+        expect(app.list().size && app.list().loading, "first page before completion");
+        app.input_event({F12});
+        app.paint();
+        expect(app.dialog == Dialog::Menu, "interactive menu during scan");
+        app.input_event({Esc});
+        app.input_event({Esc});
+        expect(!app.list().loading, "cancelled reader");
+        app.input_event({F5});
+        settle(app);
+        auto &list = app.list();
+        expect(list.size == Catalogue::capacity && list.error == -E2BIG && list.partial,
+               "bounded large directory with explicit partial result");
+        for (unsigned i = 1; i < list.size; i++) list.move(int(i), true);
+        expect(list.marked() == list.size, "extend entire range");
+        list.move(60000, true);
+        expect(list.marked() == 60001, "contract range");
+        list.move(60001, false);
+        expect(!list.marked(), "clear on navigation");
+        app.input_event({ctrl('a')});
+        app.input_event({F5});
+        settle(app);
+        expect(list.marked() == list.size && list.size == Catalogue::capacity,
+               "refresh beyond one batch");
+        app.~Browser();
+        std::puts("Passed progressive navigation, cancellation, bounded listing and 100000 "
+                  "preserved selections");
+        return 0;
+    }
     if (argc == 2 && files::View(argv[1]) == "--check-colour") {
         unsigned preference{};
         return files::system_colour(preference) || preference != 1;

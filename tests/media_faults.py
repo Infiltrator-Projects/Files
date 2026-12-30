@@ -79,7 +79,9 @@ def scenario(read):
                 stages = list(dest.glob(".files-*/new"))
                 if stages and next(stages[0].iterdir(), None):
                     break
-                assert child.poll() is None and time.monotonic() < deadline
+                if child.poll() is not None:
+                    raise AssertionError(("copy stopped before fault", child.returncode, child.communicate()))
+                assert time.monotonic() < deadline, "stage not reached"
                 time.sleep(.0002)
             child.send_signal(signal.SIGSTOP)
             assert os.WIFSTOPPED(os.waitpid(child.pid, os.WUNTRACED)[1])

@@ -128,7 +128,7 @@ void Browser::pointer(Event event, int hit) {
             for (int x = max(0, min(from_x, event.x)); x <= min(screen.w - 1, max(from_x, event.x));
                  ++x) {
                 int item = screen.grid[row][x].hit - row_hit - int(tab().active) * side_stride;
-                if (item >= 0 && unsigned(item) < l.size) l.item(unsigned(item)).marked = true;
+                if (item >= 0 && unsigned(item) < l.size) l.mark(unsigned(item), true);
             }
         if (release) {
             band = dragging = false;

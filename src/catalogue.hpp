@@ -49,6 +49,8 @@ struct Catalogue {
     unsigned count, used, visited, ready, skipped, published;
     long error;
     unsigned sorted[capacity];
+    bool restore[capacity];
+    void restore_marks(const Catalogue &previous);
     os::Info directory_id;
     Entry rows[capacity];
     char names[space];
@@ -67,11 +69,11 @@ struct List {
     bool loading{}, partial{};
     long error{};
     Path focus, location;
-    Name restore[batch_limit];
-    os::Info marked_ids[batch_limit];
-    unsigned saved{};
+    unsigned marked_count{};
+    bool range{}, changed{};
+    void mark(unsigned index, bool value);
     bool start(View root, View query, const Options &options, bool recursive, int monitor = -1,
-               const SelectionScope *scope = nullptr);
+               const SelectionScope *scope = nullptr, const Catalogue *carried = nullptr);
     bool collect(const Options &options);
     void cancel();
     ~List() { cancel(); }

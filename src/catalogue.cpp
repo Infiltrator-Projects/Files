@@ -414,20 +414,33 @@ void List::mark_matching(View expression) {
                     query.mode == Query::Owner || query.mode == Query::Directory ||
                     query.mode == Query::Regular || query.mode == Query::Exact;
     for (unsigned i = 0; i < size; ++i)
-        item(i).marked = metadata ? query.accepts(-1, name(i), item(i).id, skipped)
-                                  : glob(name(i), query.needle, query.sensitive);
+        mark(i, metadata ? query.accepts(-1, name(i), item(i).id, skipped)
+                         : glob(name(i), query.needle, query.sensitive));
 }
-unsigned List::marked() const {
-    unsigned n = 0;
-    for (unsigned i = 0; i < size; i++) n += item(i).marked;
-    return n;
+unsigned List::marked() const { return marked_count; }
+void List::mark(unsigned index, bool value) {
+    if (index >= size) return;
+    changed = true;
+    range = false;
+    auto &e = item(index);
+    if (e.marked == value) return;
+    e.marked = value;
+    if (value)
+        ++marked_count;
+    else
+        --marked_count;
 }
 void List::clear() {
+    changed = true;
+    range = false;
+    if (!marked_count) return;
     for (unsigned i = 0; i < size; i++) item(i).marked = false;
+    marked_count = 0;
 }
 bool List::select(View raw) {
     for (unsigned i = 0; i < size; i++)
         if (name(i) == raw) {
+            range = false;
             cursor = anchor = i;
             return true;
         }
@@ -441,10 +454,17 @@ Path List::full(unsigned n) const {
 }
 void List::move(int pos, bool extend) {
     if (!size) return;
+    auto previous = cursor;
     cursor = unsigned(max(0, min(pos, int(size - 1))));
     if (extend) {
-        for (unsigned i = 0; i < size; i++)
-            item(i).marked = i >= min(cursor, anchor) && i <= max(cursor, anchor);
+        // Only touch the changed span when extending an existing range.
+        if (!range) {
+            clear();
+            previous = anchor;
+        }
+        for (unsigned i = min(previous, cursor); i <= max(previous, cursor); ++i)
+            mark(i, i >= min(cursor, anchor) && i <= max(cursor, anchor));
+        range = true;
     } else {
         anchor = cursor;
         clear();
@@ -454,19 +474,54 @@ void List::cancel() {
     retire_reader(child);
     child = 0;
     loading = false;
-    size = 0;
+    size = marked_count = 0;
+    range = changed = false;
     catalogue = nullptr;
     shared.release();
 }
-bool List::start(View root, View query, const Options &options, bool recursive, int monitor,
-                 const SelectionScope *scope) {
-    saved = 0;
-    if (location.view() == root)
-        for (unsigned i = 0; i < size && saved < batch_limit; i++)
-            if (item(i).marked && leaf(name(i))) {
-                marked_ids[saved] = item(i).id;
-                restore[saved++].assign(name(i));
+void Catalogue::restore_marks(const Catalogue &previous) {
+    // This is evaluated by the listing worker. The parent keeps only its
+    // new mapping, and a selection made while loading takes precedence.
+    constexpr unsigned slots = 262144;
+    Map memory(slots * sizeof(unsigned));
+    if (!memory.p) {
+        ++skipped;
+        return;
+    }
+    auto table = reinterpret_cast<unsigned *>(memory.p);
+    auto hash = [](View v) {
+        U32 n = 2166136261;
+        for (char b : v) n = (n ^ Byte(b)) * 16777619;
+        return n & (slots - 1);
+    };
+    for (unsigned i = 0; i < previous.count; ++i)
+        if (previous.rows[i].marked) {
+            auto slot = hash(previous.name(i));
+            while (table[slot]) slot = (slot + 1) & (slots - 1);
+            table[slot] = i + 1;
+        }
+    for (unsigned i = 0; i < count; ++i) {
+        auto current = name(i);
+        auto slot = hash(current);
+        while (table[slot]) {
+            auto j = table[slot] - 1;
+            if (current == previous.name(j)) {
+                restore[i] = stable(rows[i].id, previous.rows[j].id);
+                break;
             }
+            slot = (slot + 1) & (slots - 1);
+        }
+    }
+}
+bool List::start(View root, View query, const Options &options, bool recursive, int monitor,
+                 const SelectionScope *scope, const Catalogue *carried) {
+    Shared previous;
+    if (location.view() == root && catalogue && !loading && marked_count) {
+        previous.data = shared.data;
+        previous.bytes = shared.bytes;
+        shared.data = nullptr;
+        shared.bytes = 0;
+    }
     cancel();
     location.assign(root);
     cursor = anchor = 0;
@@ -491,6 +546,10 @@ bool List::start(View root, View query, const Options &options, bool recursive, 
                     IN_DELETE_SELF | IN_MOVE_SELF);
         catalogue->scan(root, query, options, recursive, scope);
         catalogue->sort(catalogue->sorted, catalogue->count, options);
+        if (carried)
+            catalogue->restore_marks(*carried);
+        else if (previous.data)
+            catalogue->restore_marks(*reinterpret_cast<Catalogue *>(previous.data));
         quit(0);
     }
     if (child < 0) {
@@ -516,7 +575,7 @@ bool List::collect(const Options &) {
     loading = false;
     child = 0;
     if (done < 0 || status || !__atomic_load_n(&catalogue->ready, __ATOMIC_ACQUIRE)) {
-        size = 0;
+        size = marked_count = 0;
         error = -EIO;
         return true;
     }
@@ -527,31 +586,14 @@ bool List::collect(const Options &) {
     partial = catalogue->skipped != 0 || error != 0;
     __builtin_memcpy(order, catalogue->sorted, size * sizeof(unsigned));
     if (!focus.empty()) select(focus);
-    if (saved) {
-        // Resolve a saved selection with an open-addressed name index.
-        unsigned table[1024]{};
-        auto hash = [](View v) {
-            U32 n = 0;
-            for (char b : v) n = n * 16777619u + Byte(b);
-            return n % 1024;
-        };
-        for (unsigned j = 0; j < saved; j++) {
-            auto slot = hash(restore[j]);
-            while (table[slot]) slot = (slot + 1) % 1024;
-            table[slot] = j + 1;
-        }
-        for (unsigned i = 0; i < size; i++) {
-            View value = name(i);
-            auto slot = hash(value);
-            while (table[slot]) {
-                if (value == restore[table[slot] - 1].view()) {
-                    item(i).marked = stable(item(i).id, marked_ids[table[slot] - 1]);
-                    break;
-                }
-                slot = (slot + 1) % 1024;
+    if (!changed) {
+        for (unsigned i = 0; i < size; ++i)
+            if (catalogue->restore[i]) {
+                catalogue->rows[i].marked = true;
+                ++marked_count;
             }
-        }
     }
+    range = false;
     return true;
 }
 void History::go(View path) {

@@ -103,11 +103,11 @@ struct Windows {
             for (unsigned i = 0; i <= unsigned(sender.tab().split); ++i) {
                 auto &a = sender.lists[i];
                 auto &b = receiver->lists[i];
-                for (unsigned j = 0; j < a.size && b.saved < batch_limit; ++j)
-                    if (a.item(j).marked && leaf(a.name(j))) {
-                        b.marked_ids[b.saved] = a.item(j).id;
-                        b.restore[b.saved++].assign(a.name(j));
-                    }
+                if (a.marked() && a.catalogue) {
+                    auto &pane = receiver->tab().panes[i];
+                    b.start(pane.history.path(), pane.filter, receiver->state.options,
+                            pane.recursive, receiver->monitor.n, &pane.scope, a.catalogue);
+                }
             }
             sender.close_tab();
             receiver->schedule();

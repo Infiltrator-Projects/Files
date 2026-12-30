@@ -2,6 +2,7 @@
 """Exercise the production program in isolated directories. No user data is read."""
 import os
 import signal
+import resource
 import subprocess
 import sys
 import tempfile
@@ -98,12 +99,21 @@ with tempfile.TemporaryDirectory(dir=os.getcwd()) as root:
     print('Passed permission, path, UTF-8 and sparse 5 GiB tests', flush=True)
     if '--large' in sys.argv:
         Path('many').mkdir()
-        for i in range(100001):
-            Path('many', str(i)).touch()
+        directory = os.open("many", os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            for i in range(1000000):
+                os.close(os.open(str(i), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600,
+                                 dir_fd=directory))
+        finally:
+            os.close(directory)
         result = run('--list', 'many', code=1)
         assert result.stdout.count(b'\n') == 100000
         assert b'Incomplete listing' in result.stderr
-        print('Passed 100001-entry bounded listing', flush=True)
+        def limit():
+            resource.setrlimit(resource.RLIMIT_AS, (256 << 20, 256 << 20))
+        subprocess.run([exe.with_name("driver"), "--large-ui", Path("many").absolute()],
+                       timeout=75, preexec_fn=limit, check=True)
+        print('Passed million-entry directory under a 256 MiB virtual address space limit', flush=True)
     for scenario in ('source', 'sink', 'kill'):
         transfer(scenario)
 

@@ -389,12 +389,12 @@ bool same_dir(int fd, const Info &id) {
 }
 long check_parent(int fd, const Info &source) {
     // A lexical prefix test cannot detect an aliased destination.
-    Fd dir = openat(fd, ".", O_RDONLY | O_DIRECTORY);
+    Fd dir = openat(fd, ".", O_PATH | O_DIRECTORY);
     Info here{}, up{};
     for (unsigned i = 0; i < 1024; i++) {
         if (!inspect(dir.n, here)) return -EIO;
         if (same(here, source)) return -EINVAL;
-        dir = openat(dir.n, "..", O_RDONLY | O_DIRECTORY);
+        dir = openat(dir.n, "..", O_PATH | O_DIRECTORY);
         if (!dir || !inspect(dir.n, up)) return -EACCES;
         if (same(here, up)) return 0;
     }
