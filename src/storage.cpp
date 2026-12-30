@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "language.hpp"
 #include "storage.hpp"
 #include "schedule.hpp"
 #include <new>
@@ -1046,7 +1047,7 @@ long preview_rename(const Request &request, Text<32768> &out) {
     out.reset();
     for (unsigned i = 0; i < request.count; ++i) {
         encode(out, base(request.items[i].path));
-        out.add(plans[i].skip ? "   unchanged   " : "   ->   ");
+        out.add(plans[i].skip ? tr("   unchanged   ") : "   ->   ");
         encode(out, base(plans[i].output));
         out.ch('\n');
         if (!out.good) return -E2BIG;

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "language.hpp"
 #include "inspection.hpp"
 #include "launch.hpp"
 #include <asm/statfs.h>
@@ -144,21 +145,21 @@ long examine(const Source &source, Channel &progress, View expected, Report &out
         if (!expected.empty()) return -EINVAL;
         Totals t;
         if (auto rc = t.scan(fd.n, source.id.st_dev, progress)) return rc;
-        out.add("Items          ")
+        out.add(tr("Items          "))
             .number(t.count)
-            .add("\nRegular files  ")
+            .add(tr("\nRegular files  "))
             .number(t.files)
-            .add("\nSubfolders     ")
+            .add(tr("\nSubfolders     "))
             .number(t.dirs)
-            .add("\nSymlinks       ")
+            .add(tr("\nSymlinks       "))
             .number(t.links)
-            .add("\nFile bytes     ")
+            .add(tr("\nFile bytes     "))
             .number(t.logical)
-            .add("\nAllocated      ")
+            .add(tr("\nAllocated      "))
             .number(t.allocated)
-            .add("\nMounts omitted ")
+            .add(tr("\nMounts omitted "))
             .number(t.mounts)
-            .add("\nHard-linked files counted once. Shared extents may overlap.");
+            .add(tr("\nHard-linked files counted once. Shared extents may overlap."));
     } else {
         if (!expected.empty() && expected.size() != 64) return -EINVAL;
         Line digest;
@@ -203,10 +204,10 @@ Dimensions dimensions(const Byte *p, size_t n) {
 void describe_attributes(View path, const Info &id, Report &out) {
     out.add("\nURI            ")
         .add(file_uri(path))
-        .add("\nAccessed       ")
+        .add(tr("\nAccessed       "))
         .add(timestamp(id.st_atime))
         .add(" UTC")
-        .add("\nHard links     ")
+        .add(tr("\nHard links     "))
         .number(id.st_nlink);
     if (!regular(id) && !folder(id)) return;
     auto f = os::open(path, O_RDONLY | O_NOATIME);
@@ -214,58 +215,62 @@ void describe_attributes(View path, const Info &id, Report &out) {
     if (!f && (f.n == -EPERM || f.n == -EINVAL)) f = os::open(path);
     Info actual{};
     if (!f || !inspect(f.n, actual) || !stable(actual, id)) {
-        out.add("\nAttributes unavailable");
+        out.add(tr("\nAttributes unavailable"));
         return;
     }
     struct statfs fs{};
     if (!sys(__NR_fstatfs, f.n, &fs)) {
-        out.add("\nFilesystem     0x")
+        out.add(tr("\nFilesystem     0x"))
             .number(fs.f_type, 16)
-            .add((fs.f_flags & 1) ? "   Read only" : "   Read/write")
-            .add("\nVolume bytes   ")
+            .add((fs.f_flags & 1) ? tr("   Read only") : tr("   Read/write"))
+            .add(tr("\nVolume bytes   "))
             .number(infiltratr_u64_multiply_saturating(fs.f_blocks, fs.f_bsize))
-            .add("\nAvailable      ")
+            .add(tr("\nAvailable      "))
             .number(infiltratr_u64_multiply_saturating(fs.f_bavail, fs.f_bsize));
     }
     if (regular(id)) {
-        out.add("\nMIME (name)    ").add(mime_type(path));
+        out.add(tr("\nMIME (name)    ")).add(mime_type(path));
         FilePolicy policy;
         if (!identify(f.n, Source{Path(path), id}, policy, can_sample)) {
-            out.add("\nContent type   ").add(can_sample ? policy.type : View("Not sampled"));
-            if (policy.mismatch) out.add("\nType differs from filename");
-            if (policy.origin) out.add("\nOrigin         External or quarantined");
-            out.add("\nOpening        ")
-                .add(policy.can_run                                      ? "View or explicitly run"
-                     : policy.program || policy.origin || policy.unknown ? "View only"
-                     : policy.automatic()                                ? "Associated application"
-                                                                         : "Choose application");
+            out.add(tr("\nContent type   "))
+                .add(can_sample ? policy.type : View(tr("Not sampled")));
+            if (policy.mismatch) out.add(tr("\nType differs from filename"));
+            if (policy.origin) out.add(tr("\nOrigin         External or quarantined"));
+            out.add(tr("\nOpening        "))
+                .add(policy.can_run ? tr("View or explicitly run")
+                     : policy.program || policy.origin || policy.unknown ? tr("View only")
+                     : policy.automatic() ? tr("Associated application")
+                                          : tr("Choose application"));
         }
         Byte header[32768];
         auto n = can_sample ? read(f.n, header, sizeof header) : 0;
         if (n > 0) {
             auto shape = dimensions(header, size_t(n));
             if (shape.width && shape.height)
-                out.add("\nImage pixels   ").number(shape.width).add(" x ").number(shape.height);
+                out.add(tr("\nImage pixels   "))
+                    .number(shape.width)
+                    .add(" x ")
+                    .number(shape.height);
         }
     }
     for (bool defaults : {false, true}) {
         if (defaults && !folder(id)) continue;
         Path rules;
         auto status = acl_text(f.n, actual, defaults, rules);
-        out.add(defaults ? "\nDefault ACL    " : "\nACL rules      ")
-            .add(status ? describe(status) : rules.view());
+        out.add(defaults ? tr("\nDefault ACL    ") : tr("\nACL rules      "))
+            .add(status ? tr(describe(status)) : rules.view());
     }
     char keys[8192];
     auto n = sys(__NR_flistxattr, f.n, keys, sizeof keys);
     if (n < 0)
-        out.add("\nExtended attributes unavailable");
+        out.add(tr("\nExtended attributes unavailable"));
     else {
         bool acl = false;
         for (long i = 0; i < n;) {
             View key(keys + i);
             i += long(key.size() + 1);
             if (key == "system.posix_acl_access") acl = true;
-            out.add("\nAttribute      ").add(printable_path(key));
+            out.add(tr("\nAttribute      ")).add(printable_path(key));
             if (key == "user.xdg.origin.url" || key == "user.xdg.referrer.url") {
                 char origin[1024];
                 auto size = sys(__NR_fgetxattr, f.n, key.data(), origin, sizeof origin);
@@ -277,12 +282,12 @@ void describe_attributes(View path, const Info &id, Report &out) {
                         auto host = part(url, split + 3);
                         host = part(host, 0, host.find_first_of("/?#"));
                         if (!host.empty() && host.find('@') == host.npos)
-                            out.add("\nSource host    ").add(printable_path(host));
+                            out.add(tr("\nSource host    ")).add(printable_path(host));
                     }
                 }
             }
         }
-        out.add(acl ? "\nAccess ACL     Extended" : "\nAccess ACL     No extended entries");
+        out.add(acl ? tr("\nAccess ACL     Extended") : tr("\nAccess ACL     No extended entries"));
     }
 }
 } // namespace files

@@ -495,7 +495,7 @@ void Browser::input_event(Event event) {
             }
             if (k == 'r' && !work.contents_only && work.op != Op::Restore) {
                 work.conflict = Conflict::Replace;
-                Text<32768> details("Replacing a folder removes its contents. Conflicts in ");
+                Text<32768> details(tr("Replacing a folder removes its contents. Conflicts in "));
                 details.add(work.destination).add("\n");
                 for (unsigned i = 0; i < work.count && details.used < 30000; ++i) {
                     if (!work.confirmed.present[i]) continue;
@@ -686,9 +686,10 @@ void Browser::input_event(Event event) {
         long rc = selected ? open_terminal(l.full(l.cursor), &l.item(l.cursor).id)
                            : open_terminal(path());
         if (rc)
-            notice(rc == -ENOENT ? View("Folder or terminal not found. Set TERMINAL to an absolute "
-                                        "executable path.")
-                                 : describe(rc));
+            notice(rc == -ENOENT
+                       ? View(tr("Folder or terminal not found. Set TERMINAL to an absolute "
+                                 "executable path."))
+                       : describe(rc));
         return;
     }
     if (k == (meta('w') | shift)) {
@@ -765,8 +766,8 @@ void Browser::input_event(Event event) {
         auto result = compare(objects[0], objects[1], true);
         show(Dialog::Info, "File comparison",
              result < 0 ? describe(result)
-             : result   ? "The contents are byte-for-byte identical."
-                        : "The contents differ.");
+             : result   ? tr("The contents are byte-for-byte identical.")
+                        : tr("The contents differ."));
         return;
     }
     if (k == F1) {
@@ -800,8 +801,9 @@ void Browser::input_event(Event event) {
     }
     if (k == ctrl('f') || k == '/' || k == F4) {
         prompt(k == F4 ? Dialog::Search : Dialog::Filter,
-               k == F4 ? "Search subfolders    /    =name   *.txt   text:word   dir:work   >4096"
-                       : "Filter folder",
+               k == F4
+                   ? tr("Search subfolders    /    =name   *.txt   text:word   dir:work   >4096")
+                   : "Filter folder",
                p.filter);
         return;
     }
@@ -823,8 +825,8 @@ void Browser::input_event(Event event) {
         else {
             state.filter_recent();
             refresh();
-            notice(current.permits(path()) ? "Folder excluded from search and Recent."
-                                           : "Folder exclusion removed.");
+            notice(current.permits(path()) ? tr("Folder excluded from search and Recent.")
+                                           : tr("Folder exclusion removed."));
             schedule();
         }
         return;
@@ -881,7 +883,7 @@ void Browser::input_event(Event event) {
     }
     if (k == meta('1')) {
         state.single_click = !state.single_click;
-        notice(state.single_click ? "Single click enabled" : "Double click enabled");
+        notice(state.single_click ? tr("Single click enabled") : tr("Double click enabled"));
         schedule();
         return;
     }
@@ -892,17 +894,17 @@ void Browser::input_event(Event event) {
     }
     if (k == meta('5')) {
         state.open_policy = (state.open_policy + 1) % 3;
-        notice(state.open_policy == 1   ? "Open folders in new tabs"
-               : state.open_policy == 2 ? "Open folders in new windows"
-                                        : "Open folders in this pane");
+        notice(state.open_policy == 1   ? tr("Open folders in new tabs")
+               : state.open_policy == 2 ? tr("Open folders in new windows")
+                                        : tr("Open folders in this pane"));
         schedule();
         return;
     }
     if (k == meta('p')) {
         state.preview_pane = !state.preview_pane;
         schedule();
-        notice(state.preview_pane ? "Preview pane enabled where space permits"
-                                  : "Preview pane hidden");
+        notice(state.preview_pane ? tr("Preview pane enabled where space permits")
+                                  : tr("Preview pane hidden"));
         return;
     }
     if (k == meta('4')) {
@@ -1148,7 +1150,7 @@ void Browser::input_event(Event event) {
             notice("No saved searches.");
             return;
         }
-        Line list_title("Search    /    ");
+        Line list_title(tr("Search    /    "));
         for (unsigned i = 0; i < saved.count && list_title.used < 400; ++i)
             list_title.add(saved.rows[i].name).add("    ");
         prompt(Dialog::Finder, list_title, saved.rows[0].name);

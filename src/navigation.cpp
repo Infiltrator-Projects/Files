@@ -227,7 +227,7 @@ void Browser::finish_jump() {
     }
     if (done < 0 || status_code || answer.error) {
         notice(answer.error == -ESTALE
-                   ? "This bookmark now points to another object. Its reference has been kept."
+                   ? tr("This bookmark now points to another object. Its reference has been kept.")
                    : "This location is unavailable. Its reference has been kept.");
         return;
     }
@@ -261,8 +261,8 @@ void Browser::open_location(View value) {
             if (valid_remote(value))
                 request_service("connect", value);
             else
-                notice(
-                    "Choose an SMB, SFTP or secure WebDAV location without embedded credentials.");
+                notice(tr(
+                    "Choose an SMB, SFTP or secure WebDAV location without embedded credentials."));
         } else
             jump(target);
         return;
@@ -405,9 +405,9 @@ void Browser::clear_trash() {
     work.op = Op::Delete;
     work.count = 0;
     work.destination.reset();
-    Text<32768> details("Permanently remove ");
+    Text<32768> details(tr("Permanently remove "));
     details.number(trash_selection.count)
-        .add(" entries and all their contents? This cannot be undone.\n\n");
+        .add(tr(" entries and all their contents? This cannot be undone.\n\n"));
     for (unsigned i = 0; i < trash_selection.count && details.used < 30000; ++i)
         details.add(printable_path(trash_selection.items()[i].name)).ch('\n');
     show(Dialog::Erase, "Empty Trash permanently?", details);

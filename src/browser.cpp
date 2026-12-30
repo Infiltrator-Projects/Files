@@ -81,14 +81,14 @@ void Browser::init(int argc, char **argv, int start_index, bool snapshot) {
             for (unsigned i = 0; i < count; i++) {
                 Text<65536> detail;
                 detail.add(records[i].kind)
-                    .add("\n   From  ")
+                    .add(tr("\n   From  "))
                     .add(printable_path(records[i].source))
                     .add("\n   To    ")
                     .add(printable_path(records[i].destination))
                     .add("\n");
                 records[i].recovery(detail);
                 if (!detail.good || body.used + detail.used + 100 >= sizeof(body.data)) {
-                    body.add("More details available with files --pending");
+                    body.add(tr("More details available with files --pending"));
                     break;
                 }
                 body.add(detail).add("\n\n");
@@ -496,9 +496,9 @@ void Browser::capture_ready(Op op) {
     case Op::Trash:
     case Op::Delete: {
         Line m;
-        m.add(op == Op::Delete ? "Permanently delete " : "Move to Trash    ")
+        m.add(op == Op::Delete ? tr("Permanently delete ") : tr("Move to Trash    "))
             .number(r.count)
-            .add(r.count == 1 ? " item?" : " items?");
+            .add(r.count == 1 ? tr(" item?") : tr(" items?"));
         Text<32768> details;
         for (unsigned i = 0; i < r.count && details.used < 29000; i++)
             details.add(printable_path(r.items[i].path)).ch('\n');
@@ -657,27 +657,28 @@ void Browser::result() {
         !r.completed && channel->observed.conflicts) {
         work.confirmed = channel->observed;
         show(Dialog::Conflict, "Original location occupied",
-             "K   Restore with a unique name\nS   Skip occupied locations\nEsc cancels");
+             tr("K   Restore with a unique name\nS   Skip occupied locations\nEsc cancels"));
         return;
     }
     if (r.error == -EEXIST && channel->observed.conflicts && !r.completed && !r.uncertain &&
         work.conflict == Conflict::Ask && (work.op == Op::Copy || work.op == Op::Move)) {
         work.confirmed = channel->observed;
-        Text<32768> comparison("K  Keep both     S  Skip     R  Replace     Esc  Cancel\n\n");
-        if (work.contents_only) comparison.assign("K  Keep both     S  Skip     Esc  Cancel\n\n");
+        Text<32768> comparison(tr("K  Keep both     S  Skip     R  Replace     Esc  Cancel\n\n"));
+        if (work.contents_only)
+            comparison.assign(tr("K  Keep both     S  Skip     Esc  Cancel\n\n"));
         if (!work.contents_only && work.op == Op::Copy && work.count == 1 &&
             folder(work.items[0].id) && folder(work.confirmed.entries[0]))
             comparison.add(
-                "M  Merge folders. Only missing items are added. Any file collision stops "
-                "the merge.\n\n");
-        comparison.add("Source and destination    ").add(work.destination).add("\n");
+                tr("M  Merge folders. Only missing items are added. Any file collision stops "
+                   "the merge.\n\n"));
+        comparison.add(tr("Source and destination    ")).add(work.destination).add("\n");
         for (unsigned i = 0; i < work.count && comparison.used < 31500; ++i) {
             if (!work.confirmed.present[i]) continue;
             const auto &src = work.items[i];
             const auto &dst = work.confirmed.entries[i];
             comparison.add("\n")
                 .add(base(src.path))
-                .add("\n  From   ")
+                .add(tr("\n  From   "))
                 .add(summary(src.id.st_size))
                 .add("   ")
                 .add(presentation.show(long(src.id.st_mtime), true));
@@ -698,9 +699,9 @@ void Browser::result() {
                      r.error != -ECANCELED && r.error != -ESTALE && r.error != -EINVAL &&
                      r.next < work.count;
         if (retry && r.metadata_failure && work.op == Op::Copy)
-            details.add("\nC   Export private copies of regular data only. Omit permissions, "
-                        "timestamps, tags, attributes and hard-link relationships.");
-        if (retry) details.add("\nR   Recheck and retry remaining items   /   Esc closes");
+            details.add(tr("\nC   Export private copies of regular data only. Omit permissions, "
+                           "timestamps, tags, attributes and hard-link relationships."));
+        if (retry) details.add(tr("\nR   Recheck and retry remaining items   /   Esc closes"));
         show(retry ? Dialog::Retry : Dialog::Info, "Operation stopped", details);
     } else {
         if (work.op == Op::Move && clipboard.op == Op::Move && clipboard.count &&

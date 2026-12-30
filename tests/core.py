@@ -34,7 +34,13 @@ with tempfile.TemporaryDirectory() as tmp:
     page = run("--snapshot", one, locale="de_DE.UTF-8")
     assert "DATEIEN" in page and "Ordner" in page and "Home" in page
     assert "DATEIEN" not in run("--snapshot", one, locale="ja_JP.UTF-8")
-    print("Passed Common localisation, locale sorting and unchanged filenames")
+    props = run("--properties", one/"Home", locale="de_DE.UTF-8")
+    assert "Home" in props and "Zugriff " in props and "ACL-Regeln" in props
+    refusal = run("--file", "rename", one/"Home", one/"Zara2", locale="de_DE.UTF-8", ok=False)
+    assert "Vorgang" in refusal and "Quelle" in refusal and "[17]" in refusal
+    assert str(one/"Home") in refusal and str(one/"Zara2") in refusal
+    assert (one/"Home").exists() and (one/"Zara2").exists()
+    print("Passed Common localisation, property and conflict labels, locale sorting and unchanged filenames")
 
     run("--file", "new-file", one/"test")
     key = state/"schedule"/("volume-"+format(one.stat().st_dev, 'x'))

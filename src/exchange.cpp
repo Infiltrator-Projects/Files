@@ -25,8 +25,8 @@ void Browser::publish(int format) {
     if (c.plain.empty() || !c.paths.good || !c.gnome.good) {
         c.sending_files = false;
         c.plain.reset();
-        notice(format ? "Clipboard text too long."
-                      : "Large selection available inside this window only.");
+        notice(format ? tr("Clipboard text too long.")
+                      : tr("Large selection available inside this window only."));
         c.publish = false;
         c.owned = true;
         return;
@@ -34,27 +34,27 @@ void Browser::publish(int format) {
     c.publish = c.enabled;
     c.owned = true;
     if (format) {
-        notice(c.enabled ? "Copied text to the desktop clipboard."
-                         : "No desktop clipboard in terminal mode.");
+        notice(c.enabled ? tr("Copied text to the desktop clipboard.")
+                         : tr("No desktop clipboard in terminal mode."));
         return;
     }
     Line m;
-    m.number(clipboard.count).add(moving ? " ready to move" : " ready to copy");
+    m.number(clipboard.count).add(moving ? tr(" ready to move") : tr(" ready to copy"));
     notice(m);
 }
 void Browser::transfer_prompt() {
     Line caption;
     caption
-        .add(work.op == Op::Move      ? "Move "
-             : work.op == Op::SymLink ? "Create a symbolic link for "
-                                      : "Copy ")
+        .add(work.op == Op::Move      ? tr("Move ")
+             : work.op == Op::SymLink ? tr("Create a symbolic link for ")
+                                      : tr("Copy "))
         .number(work.count)
-        .add(work.count == 1 ? " item?" : " items?");
-    Text<32768> details("Destination\n");
-    details.add(printable_path(work.destination)).add("\n\nFrom\n");
+        .add(work.count == 1 ? tr(" item?") : tr(" items?"));
+    Text<32768> details(tr("Destination\n"));
+    details.add(printable_path(work.destination)).add(tr("\n\nFrom\n"));
     for (unsigned i = 0; i < work.count; ++i) {
         if (details.used > 28000) {
-            details.add("... more items\n");
+            details.add(tr("... more items\n"));
             break;
         }
         details.add(printable_path(work.items[i].path)).ch('\n');
@@ -180,9 +180,9 @@ void Browser::pointer(Event event, int hit) {
     else if (hit >= place_hit && hit < place_hit + 6)
         target = special[hit - place_hit];
     if (!release) {
-        Line message(linking ? "Link to " : moving ? "Move to " : "Copy to ");
+        Line message(linking ? tr("Link to ") : moving ? tr("Move to ") : tr("Copy to "));
         message.add(part(target, 0, 460));
-        notice(target.empty() ? "Drop on a folder, tab or place. Shift moves. Ctrl+Shift links."
+        notice(target.empty() ? tr("Drop on a folder, tab or place. Shift moves. Ctrl+Shift links.")
                               : message.view());
         return;
     }
@@ -205,11 +205,11 @@ void Browser::pointer(Event event, int hit) {
         }
         work.bound = true;
         work.directory = archive;
-        Text<32768> detail("Copy ");
+        Text<32768> detail(tr("Copy "));
         detail.add(printable_path(work.items[0].path))
-            .add("\nInto ")
+            .add(tr("\nInto "))
             .add(printable_path(target))
-            .add("\nAn existing member with the same name stops the copy.");
+            .add(tr("\nAn existing member with the same name stops the copy."));
         show(Dialog::Transfer, "Add to ZIP?", detail);
         return;
     }

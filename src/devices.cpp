@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "language.hpp"
 #include "volumes.hpp"
 namespace files {
 namespace {
@@ -76,7 +77,7 @@ bool Volumes::report_devices(Text<32768> &out, View root, View aliases) const {
     out.reset();
     os::Directory list(os::directory(root));
     if (list.error) {
-        out.add("Kernel block device list unavailable.\n");
+        out.add(tr("Kernel block device list unavailable.\n"));
         return false;
     }
     Labels labels;
@@ -101,29 +102,31 @@ bool Volumes::report_devices(Text<32768> &out, View root, View aliases) const {
         auto flags = attribute(path, "ro");
         auto label = labels.find(item);
         Text<16384> line;
-        line.add("/dev/").add(printable_path(item)).add(partition ? "    partition" : "    device");
+        line.add("/dev/")
+            .add(printable_path(item))
+            .add(partition ? tr("    partition") : tr("    device"));
         if (!label.empty()) line.add("    ").add(printable_path(label));
         line.add("    ").number(sectors * 512).add(" bytes");
-        if (flags.view() == "1") line.add("    read only");
+        if (flags.view() == "1") line.add(tr("    read only"));
         bool mounted = false;
         for (unsigned i = 0; i < count; i++) {
             if (rows[i].device.view() != device.view()) continue;
-            line.add("\n    Mounted at ").add(printable_path(rows[i].root));
+            line.add(tr("\n    Mounted at ")).add(printable_path(rows[i].root));
             mounted = true;
         }
-        if (!mounted) line.add("\n    No matching mount in this session");
+        if (!mounted) line.add(tr("\n    No matching mount in this session"));
         line.ch('\n');
         if (!line.good || line.used + out.used > 32000) {
-            out.add("Partial device listing.\n");
+            out.add(tr("Partial device listing.\n"));
             return false;
         }
         out.add(line);
     }
     if (list.error || visited > 4096 || out.used > 27000 || clipped) {
-        out.add("Partial device listing.\n");
+        out.add(tr("Partial device listing.\n"));
         return false;
     }
-    if (out.empty()) out.add("No devices with removable media reported by the kernel.\n");
+    if (out.empty()) out.add(tr("No devices with removable media reported by the kernel.\n"));
     return true;
 }
 } // namespace files

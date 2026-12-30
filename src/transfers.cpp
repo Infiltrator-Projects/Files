@@ -51,19 +51,19 @@ void Browser::enqueue() {
 void Browser::operation_list() {
     Text<32768> text;
     auto entry = [&](const Request &job, bool active) {
-        text.add(active ? "Active     " : "Waiting    ")
-            .add(active && inspecting ? View("Inspection") : verbs[unsigned(job.op)])
+        text.add(active ? tr("Active     ") : tr("Waiting    "))
+            .add(active && inspecting ? tr("Inspection") : tr(verbs[unsigned(job.op)]))
             .add("    ")
             .number(job.count)
-            .add(" item(s)\n    ")
+            .add(tr(" item(s)\n    "))
             .add(part(job.items[0].path, 0, 1300));
         if (!job.destination.empty() && !(active && inspecting))
-            text.add("\n    To   ").add(part(job.destination, 0, 1300));
+            text.add(tr("\n    To   ")).add(part(job.destination, 0, 1300));
         text.add("\n\n");
     };
     if (worker) entry(work, true);
     for (unsigned i = 0; i < waiting; ++i) entry(pending_job(i), false);
-    if (text.empty()) text.add("No pending transfers.");
+    if (text.empty()) text.add(tr("No pending transfers."));
     show(Dialog::Queue, "Transfers    /    Delete removes the last waiting job", text);
 }
 void Browser::advance_queue() {

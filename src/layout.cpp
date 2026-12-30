@@ -176,10 +176,10 @@ void Browser::draw_dialog() {
             s.picture(x + 2, y + 1, w - 4, h - 2, r);
         else
             s.draw(x + 3, y + 2,
-                   images.pid ? "Preparing image..." : "Unsupported, changed or damaged image.",
+                   images.pid ? "Preparing image..." : tr("Unsupported, changed or damaged image."),
                    P::Panel);
     } else if (dialog == Dialog::Password) {
-        s.draw(x + 3, y + 3, password.used ? "[ Password entered ]" : "[ Hidden input ]",
+        s.draw(x + 3, y + 3, password.used ? tr("[ Password entered ]") : tr("[ Hidden input ]"),
                P::Heading);
     } else if (edit) {
         paint_field(x + 2, y + 3, w - 4);
