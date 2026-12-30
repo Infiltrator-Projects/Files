@@ -1,6 +1,6 @@
 # Files Core requirements and verification
 
-The original catalogue defines **341 Core requirements**. The [first review](https://github.com/Infiltrator-Projects/Files/blob/194f59ac8b4437c70166717bc5040706ea6e590a/tests/requirements.tsv) identified 27 missing functions. The table below tracks those same 27 by their 0.1.61 line numbers. The current review finds 23 demonstrated locally, one with limited coverage and three requiring platform qualification.
+The original catalogue defines **341 Core requirements**. The [first review](https://github.com/Infiltrator-Projects/Files/blob/194f59ac8b4437c70166717bc5040706ea6e590a/tests/requirements.tsv) identified 27 missing functions. The table below tracks those same 27 by their 0.1.61 line numbers. All 27 have implementation and test evidence within the limits stated below.
 
 ## Follow-up on the 127 partial and 15 platform requirements
 
@@ -8,21 +8,23 @@ The [starting ledger](https://github.com/Infiltrator-Projects/Files/blob/0f656a2
 
 | Previous assessment | Demonstrated locally | Limited | Platform | Total |
 | --- | ---: | ---: | ---: | ---: |
-| Limited | 121 | 6 | 0 | 127 |
-| Platform | 10 | 0 | 5 | 15 |
-| Total | 131 | 6 | 5 | 142 |
+| Limited | 126 | 1 | 0 | 127 |
+| Platform | 15 | 0 | 0 | 15 |
+| Total | 141 | 1 | 0 | 142 |
 
-The 199 previously local rows retain their assessment. **330 of the 341 Core rows now have local evidence.** A local assessment applies to the documented implementation and its limits. It does not certify every interaction on every machine. In particular, a million-entry directory is tested with an explicitly truncated view and a PDF requires a supported embedded thumbnail.
+The 199 previously local rows retain their assessment. **340 of the 341 Core rows now have local evidence.** A local assessment applies to the documented implementation and its limits. It does not certify every interaction on every machine. In particular, a million-entry directory is tested with an explicitly truncated view and a PDF requires a supported embedded thumbnail.
 
-### Outstanding qualification and implementation
+### Coverage and limits
 
-| Lines | What remains |
+The [six-job integration run](https://github.com/Infiltrator-Projects/Files/actions/runs/52749546458) exercised the production executable and both packages. Device and accessibility results apply to these particular fixtures.
+
+| Lines | What was exercised |
 | --- | --- |
-| 466, 753 | Physical eject, power-off and unplug during reads and writes. Loop volumes and loss of a virtual backing device cover the application responses. |
-| 490, 708, 710 | Live desktop sign-in, credential service storage and retrieval, and interactive policy grant expiry. The broker tests cover method arguments, denial, busy response and audit records. |
-| 501, 504 | A real MTP phone browsing and import session, including disconnect during import. Mounted phone recognition and the common transfer path have separate evidence. |
-| 646, 774 | Complete installed clock and calendar provider presentation. The current reader honours the Common V3 policy for supported modes and declares its fallback. |
-| 679 | End-to-end human testing with a screen reader. Automated AT-SPI and line-oriented tests cover the interfaces. |
+| 466, 753 | [Virtual USB devices](tests/usb.py) were detached during actual transfers. The [Linux guest](tests/usb-init.sh) checked real UDisks2 eject and power-off outcomes on two additional removable devices. Physical controllers can behave differently. |
+| 490, 708, 710 | [Private desktop services](tests/desktop.py) exercised explicit sign-in, cancellation and revocation against a real GNOME Keyring. The provider and portal used disposable accounts and test responses. [Real disk requests](tests/udisks.sh) checked a second denial after an authorised operation. |
+| 501, 504 | A guest browsed a virtual MTP phone and imported a file. Disconnect during a second import produced a device-specific error without publishing a partial file. The [workspace tests](tests/driver.cpp) cover phone and camera discovery on a shared desktop mount. |
+| 646, 774 | [All 54 first-party resources](tests/time-packages.py) ran from their canonical directories inside an isolated installation. [Independent formatting](tests/temporal.py) compared 93 results, including leap day and clock modes using location. |
+| 679 | [Orca](tests/reader.py) emitted the selected filename and a waiting message while a separate writer held the storage lock. Physical sound output and human usability were outside the automated test. |
 | 746 | The ordinary disk and network matrix passed. The InfiltratorFS portion is deferred by request. |
 
 The [full catalogue](tests/requirements.tsv) preserves the original wording. [Qualification](QUALIFICATION.md) covers the comparison with main. The [workflow](.github/workflows/verify.yml) runs the independent build, workspace, archive, desktop and storage checks.
@@ -36,7 +38,7 @@ The [full catalogue](tests/requirements.tsv) preserves the original wording. [Qu
 | 358 | Local | [Search](src/catalogue.cpp) returns full paths from all configured roots and reuses file, content, tag, owner and size predicates. [Workspace tests](tests/driver.cpp) search and reveal a hit in its parent. |
 | 464 | Local | [Mount](src/desktop.cpp) asks the system disk service for the block identity, then requests a mount. The [isolated broker](tests/desktop.py) returns a mount path containing a space. A [real UDisks2 test](tests/udisks.sh) verifies refusal under the runner's unprivileged account and mount under explicit authority on a disposable ext4 image. Physical removable media and the user's desktop policy remain untested. |
 | 465 | Local | The fixture checks empty options. With a real UDisks2 mount, the harness holds the working directory open, verifies refusal and confirms the volume remains mounted. After release, Files unmounts the same image and the harness checks the mount table. |
-| 466 | Platform | A separate drive object receives eject and power-off requests. Both are exercised through the isolated broker. Physical removal and controller behaviour remain untested. |
+| 466 | Local | Files asked real UDisks2 to eject one blank virtual USB disk and power off another. The guest verified an empty or absent medium and removal of the powered-off device. Physical power rails were outside the test. |
 | 467 | Local | DeviceBusy produces guidance to finish transfers, close files and leave the drive. The service fixture checks the refusal and empty options. The loop device test reproduces the busy error on a real mount. Files never retries with force. |
 | 491 | Local | [Error handling](src/bus.cpp) separates explicit authentication, connectivity, access denial and cancellation responses. The service fixture sends explicit authentication and connection errors as well as 14 encoded provider errors, including permission and proxy failures. Some providers return only a generic failure, which Files leaves unclassified. |
 | 515 | Local | [Archive operations](src/zip.cpp) support a confirmed drop into a ZIP, keyboard additions and individual member copies. [Tests](tests/core.py) verify existing data, compression, permissions, comments, duplicate rejection and individual copies. [Workspace tests](tests/driver.cpp) exercise the drag and keyboard actions. |
@@ -50,11 +52,11 @@ The [full catalogue](tests/requirements.tsv) preserves the original wording. [Qu
 | 644 | Local | Common handles exact I/O, atomic private index publication and durable removal. [Record files](src/labels.cpp) retain descriptor-relative stale-write checks. [Interrupted operations](tests/interruption.py) and cache corruption tests cover recovery and refusal. |
 | 654 | Local | [Rendering](src/typeface.cpp) selects regular, bold and brand font files from Common, with installed fallbacks. CI checks the canonical file lookup using substitute fonts and verifies glyph coverage. The actual proprietary faces were unavailable. |
 | 678 | Local | [Accessible nodes](src/access.cpp) include named controls, dialog fields, selection, disabled state, focus and status. [Tests](tests/access.py) query the real AT-SPI registry from a separate process and inspect row focus and keyboard navigation. |
-| 679 | Limited | The line-oriented terminal emits plain focus and status updates. The [AT-SPI bridge](src/access_bus.cpp) publishes focus, directory rows and operation changes. Automated terminal and desktop clients exercise these interfaces, including an independent libatspi client. A held volume lock makes a real creation wait. The terminal test checks for a waiting announcement before releasing the lock, then verifies focus on the new folder. End-to-end use with a particular screen reader or Braille display remains unverified. |
+| 679 | Local | Orca on a private X display produced speech output for keyboard selection and for an actual operation blocked on a volume lock. Automated checks cover these paths. No human usability or Braille review is implied. |
 | 680 | Local | The renderer reads GDK and Qt scale settings and Xft DPI at startup. Tests check 96, 144 and 192 DPI, then navigate a real X11 session at 150% text scale. |
-| 696 | Local | German UI strings use Common, with English fallback. [Terminal tests](tests/access.py) check translated focus, item position, help and folder creation. The property view translates field names separately from user data. [The catalogue check](tests/catalogue.py) verifies 376 direct keys and action labels. The German property and collision checks preserve the original path and error number. Untranslated diagnostics fall back to English. |
-| 708 | Platform | [Network requests](src/network.cpp) supply only location data and a non-interactive mount source. The desktop provider controls its session and keyring. The [fixture](tests/desktop.py) checks the exact fields, mapped location and credential-bearing URI rejection. Live sign-in and keyring policy remain unverified. |
-| 710 | Platform | Files passes one method and one target to the OS broker in a short-lived worker. It never requests a privileged browser or stores a grant. The fixture checks the individual calls. The live disk test observes the OS denying an unprivileged request. It runs a separate, explicitly authorised command against its own disposable image without changing the machine's policy. Interactive desktop approval and the policy agent's retention period remain unverified. |
+| 696 | Local | German UI strings use Common, with English fallback. [Terminal tests](tests/access.py) check translated focus, item position, help and folder creation. The property view translates field names separately from user data. [The catalogue check](tests/catalogue.py) verifies 378 direct keys and action labels. The German property and collision checks preserve the original path and error number. Untranslated diagnostics fall back to English. |
+| 708 | Local | The test provider retrieves a disposable value from a real session Secret Service, then loses access after deletion. Files sends the URI or mount specification, has no password callback and rejects credentials embedded in URIs. Only the desktop provider and portal are fixtures. |
+| 710 | Local | Separate requests used distinct bus connections, all closed by completion. A real UDisks2 refusal, separately authorised action and new unprivileged refusal on the same disposable device demonstrate that Files retains no authority. External desktop-agent caching is a host policy. |
 | 711 | Local | [Provider validation](src/providers.cpp) checks the version, capability, bounded identifiers, decoder, suffix, duplicates and capacity. The ABI is declarative. No arbitrary object code enters Files. |
 | 732 | Local | [Index refresh](src/index.cpp) reuses directory names when identity and timestamps agree and rechecks current metadata and access. [Tests](tests/core.py) cover zero scans on refresh, a single changed directory, exclusions, cache damage, rebuild and removal. A second fixture fills all 32 roots, refuses a 33rd, checks Unicode content and replaces one root. |
 | 776 | Local | [Notification policy](src/desktop.cpp) suppresses short jobs, inspection, cancellation, conflicts and intermediate queued successes. [Boundary tests](tests/driver.cpp) and a [private notification service](tests/desktop.py) verify timing and the absence of paths in alerts. |
@@ -75,7 +77,7 @@ Alt+O applies an explicit numeric UID and GID pair. The equivalent is `--file ow
 
 Alt+J opens the device list. M, U, E and P select mount, unmount, eject and power off. Complete the device path in the prompt and verify it before pressing Enter. The command-line forms are `--mount DEVICE`, `--unmount DEVICE`, `--eject DEVICE` and `--power-off DEVICE`. Each uses the UDisks2 system interface. Files checks for competing transfers on the device before requesting the action. It never forces a disconnect. Per-request outcomes are recorded in the private state directory in `device-requests.log`.
 
-Ctrl+L and `--connect URI` handle supported SMB, SFTP and secure WebDAV locations. Already mounted locations can be resolved locally. Otherwise Files requests a desktop-managed mount and checks the returned location beneath the user's runtime mount directory. A missing provider can fall back to the desktop URI portal. A successful portal handoff confirms acceptance of the request. It cannot certify the eventual connection. Embedded credentials are rejected. The account's desktop environment owns authentication and credential storage.
+Ctrl+L and `--connect URI` handle supported SMB, SFTP and secure WebDAV locations. Already mounted locations can be resolved locally. Otherwise Files requests a desktop-managed mount and checks the returned location beneath the user's runtime mount directory. A missing provider can fall back to the desktop URI portal. A successful portal handoff confirms acceptance of the request. It cannot certify the eventual connection. Embedded credentials are rejected. The account's desktop environment owns authentication and credential storage. After an authentication refusal the sign-in action or `--sign-in URI` explicitly requests the desktop interface.
 
 Long file jobs can send a desktop completion or failure alert after ten seconds. Alerts are separated by at least thirty seconds per window. A missing notification service has no effect on the operation result.
 
@@ -83,7 +85,7 @@ Long file jobs can send a desktop completion or failure alert after ten seconds.
 
 Ctrl+Z creates a ZIP. Ctrl+Shift+Z creates a USTAR archive, also available via `--file tar SOURCE DIRECTORY`. Drop one file or folder on an existing ZIP and confirm, or select it and press Alt+Z. Alt+A copies a named member of the selected archive into the other pane when split, otherwise into the current folder. The command-line forms are `--file archive-add SOURCE ARCHIVE.zip` and `--file archive-copy ARCHIVE MEMBER DIRECTORY`.
 
-Existing ZIP entries are verified and retained, including their compression and archive comment. Additions use the stored format. A conflicting name, changed archive, hard-linked archive, failed CRC, unsupported entry or cancelled job prevents normal publication. An interrupted replacement can require journal inspection. Single-member copy also handles supported TAR and gzip TAR input. Encrypted additions, AES ZIP, ZIP64 and archive links remain unsupported. The password prompt appears for supported encrypted input and accepts no password option or environment variable.
+Existing ZIP entries are verified and retained, including their compression and archive comment. Additions use the stored format. A conflicting name, changed archive, hard-linked archive, failed CRC, unsupported entry or cancelled job prevents normal publication. An interrupted replacement can require journal inspection. Single-member copy also handles supported TAR input, including GNU long names, PAX paths, gzip, bzip2 and XZ with LZMA2. The reader accepts bounded single-disk ZIP64, stored, DEFLATE, bzip2 and LZMA members. ZIP64 updates, encrypted additions, AES ZIP and archive links remain unsupported. The password prompt appears for supported encrypted input and accepts no password option or environment variable.
 
 ### Providers, language and accessibility
 

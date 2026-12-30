@@ -2,7 +2,9 @@
 
 This branch is an experimental C++20 file manager for Linux amd64. It keeps the original project's history and product catalogue. The [qualification report](QUALIFICATION.md) records the comparison with the released line and the [implementation review](REWRITE.md) explains the design. The [Core guide](CORE.md) covers the original 27 missing functions and the [follow-up review](tests/core-review.tsv) records the evidence and remaining limits for 142 requirements.
 
-The application runs directly on Linux with no dynamic loader, shared library imports, third-party libraries or Debian package dependencies. The build compiles the pinned first-party [Common sources](https://github.com/Infiltrator-Projects/Libraries/tree/40229eeab44333eb49039826aca43e6e70e5259b) into Files. A graphical window uses an existing local X11 or XWayland display. Text mode and command-line operations work without a display server. Opening a document or terminal explicitly starts an installed application. Files performs file operations, previews and archive processing itself. Optional host services provide device authorisation, remote mounts, notifications and graphical accessibility through direct D-Bus requests. Those functions need their respective services.
+The static Linux executable has no ELF interpreter, shared library imports, third-party libraries or Debian package dependencies. The build compiles the pinned first-party [Common sources](https://github.com/Infiltrator-Projects/Libraries/tree/40229eeab44333eb49039826aca43e6e70e5259b) into Files. A graphical window uses an existing local X11 or XWayland display. Text mode and command-line operations work without a display server. Opening a document or terminal explicitly starts an installed application. Files performs file operations, previews and archive processing itself. Optional host services provide device authorisation, remote mounts, notifications and graphical accessibility through direct D-Bus requests. Those functions need their respective services.
+
+Installed first-party clocks and calendars are optional. Files checks the Common system preference and the protected resource directories before using a selected package. It can format dates and times without any packages installed. Use `--timestamp SECONDS` to inspect the result for a Unix time.
 
 ## Build a trial
 
@@ -19,7 +21,7 @@ Run from the build directory to leave an installed copy alone. Both packages ins
 
 ## Use Files
 
-Open folders, files or local `file:///` URIs as arguments. Files reveals a file in its parent. With no arguments it restores its last saved workspace or opens Computer. `--terminal` starts the keyboard interface. `--accessible PATH` emits plain focus and operation updates. `--accessibility-tree PATH` prints named controls and rows. `--snapshot PATH` prints a text rendering. `--help` lists the command-line operations.
+Open folders, files or local `file:///` URIs as arguments. Files reveals a file in its parent. With no arguments it restores its last saved workspace. On first use it can import the local tabs, histories, view modes and selected names from the previous version. It leaves the previous configuration untouched. With no usable session it opens Computer. `--terminal` starts the keyboard interface. `--accessible PATH` emits plain focus and operation updates. `--accessibility-tree PATH` prints named controls and rows. `--snapshot PATH` prints a text rendering. `--help` lists the command-line operations.
 
 These shortcuts refer to the graphical window. F12 lists actions. Terminal support varies with the keys your terminal sends.
 
@@ -57,11 +59,11 @@ These shortcuts refer to the graphical window. F12 lists actions. Terminal suppo
 
 Alt+5 cycles between the current pane, a new tab and a new window. Alt+Shift+W sends the tab to the next available window in this Files session. With two or more tabs it can also create a new window. The transfer keeps pane histories and view state. File operations stay in their originating window.
 
-When dragging between Files windows, panes or tabs, Ctrl requests a copy, Shift requests a move and Ctrl+Shift requests a symbolic link. Check the destination and operation in the confirmation before proceeding.
+Within one Files session, Ctrl requests a copy, Shift requests a move and Ctrl+Shift requests a symbolic link. Between independent processes Files offers an X11 file list for copying only. The receiving Files window prompts before copying into the active folder. Escape cancels the transfer.
 
 Open With uses Ctrl+Enter to save a default after a successful launch. When Files recognises a program, Enter or V previews it. The R action is offered only when the ownership, location, permissions and origin checks permit execution.
 
-Ctrl+L or `--connect URI` accepts supported SMB, SFTP and secure WebDAV locations without embedded credentials. The desktop manages authentication. Use `--providers` to inspect the versioned thumbnail registry. The [operating guide](CORE.md) covers provider registration, device actions, password prompts for traditional encrypted ZIP input, desktop fonts and locale settings.
+Ctrl+L or `--connect URI` accepts supported SMB, SFTP and secure WebDAV locations without embedded credentials. If a provider requests authentication, the sign-in action or `--sign-in URI` opens the desktop interface. The desktop manages authentication. Use `--providers` to inspect the versioned thumbnail registry. The [operating guide](CORE.md) covers provider registration, device actions, password prompts for traditional encrypted ZIP input, desktop fonts and locale settings.
 
 The optional terminal action reads `TERMINAL` as an absolute executable path without arguments, defaulting to `/usr/bin/x-terminal-emulator`. The child changes to the verified directory before executing the application. No shell interprets the folder name.
 

@@ -1,5 +1,5 @@
 v0.1.61 line	Section	Class	Review	Original requirement
-69	1	FOUNDATION	Limited	Launch a normal top-level Files window quickly without synchronous directory scanning.
+69	1	FOUNDATION	Local	Launch a normal top-level Files window quickly without synchronous directory scanning.
 70	1	CORE	Local	Multiple independent Files windows.
 71	1	CORE	Local	Open location in new window.
 72	1	CORE	Local	Tabs.
@@ -36,9 +36,9 @@ v0.1.61 line	Section	Class	Review	Original requirement
 113	2	CORE	Local	`~` and ordinary home semantics on supported POSIX platforms.
 114	2	CORE	Local	Correct URI-based locations through the platform provider rather than assuming every location is a POSIX pathname.
 118	2	FOUNDATION	Local	Home.
-119	2	FOUNDATION	Limited	Desktop when defined.
-120	2	FOUNDATION	Limited	Documents when defined.
-121	2	FOUNDATION	Limited	Downloads when defined.
+119	2	FOUNDATION	Local	Desktop when defined.
+120	2	FOUNDATION	Local	Documents when defined.
+121	2	FOUNDATION	Local	Downloads when defined.
 122	2	FOUNDATION	Local	Computer/root.
 123	2	FOUNDATION	Local	Trash.
 124	2	CORE	Local	User bookmarks / pinned places.
@@ -275,7 +275,7 @@ v0.1.61 line	Section	Class	Review	Original requirement
 463	14	CORE	Local	Discover mountable removable devices.
 464	14	CORE	Local	Mount.
 465	14	CORE	Local	Unmount.
-466	14	CORE	Platform	Eject/power-off where supported.
+466	14	CORE	Local	Eject/power-off where supported.
 467	14	CORE	Local	Clear busy-device explanation when unmount/eject fails.
 468	14	CORE	Local	Capacity/free-space display.
 469	14	CORE	Local	Filesystem type/name when reliably available.
@@ -294,16 +294,16 @@ v0.1.61 line	Section	Class	Review	Original requirement
 487	15	ADVANCED	Limited	NFS browsing/mount integration where appropriate.
 488	15	ADVANCED	Open	FTP only where a platform provider supports it, with clear security limitations; do not make insecure FTP a first-class recommended path.
 489	15	CORE	Local	Saved network locations/bookmarks.
-490	15	CORE	Platform	Credential requests use the operating system's qualified secret/credential service rather than Files storing plaintext passwords.
+490	15	CORE	Local	Credential requests use the operating system's qualified secret/credential service rather than Files storing plaintext passwords.
 491	15	CORE	Local	Connection failure and authentication failure distinguished.
 492	15	CORE	Local	Remote latency cannot block UI.
 493	15	CORE	Local	Operations expose network disconnect/retry state.
 494	15	ADVANCED	Open	Resume remote transfers only when provider/source/destination semantics prove continuation safe.
 495	15	ADVANCED	Open	Offline/cached metadata only where a provider can make freshness explicit.
-501	16	CORE	Limited	MTP device browsing when supported.
+501	16	CORE	Local	MTP device browsing when supported.
 502	16	ADVANCED	Platform	PTP/camera import integration where supported.
 503	16	CORE	Local	Device appears only when present.
-504	16	CORE	Limited	Copy/import uses the same operation model and reports device disconnect distinctly.
+504	16	CORE	Local	Copy/import uses the same operation model and reports device disconnect distinctly.
 505	16	ADVANCED	Open	Import rules can organise copies without modifying originals unless explicitly requested.
 506	16	DELEGATED	Delegated	Device synchronisation suites remain separate products/services.
 512	17	CORE	Local	Extract common archives through a qualified provider/tool.
@@ -394,7 +394,7 @@ v0.1.61 line	Section	Class	Review	Original requirement
 643	25	CORE	Local	Common XDG/home/path primitives in non-UI POSIX code.
 644	25	CORE	Local	Common exact POSIX I/O and durable publication/removal for Files-owned state/journals/config where its contract fits.
 645	25	ADVANCED	Open	Common dynamic-library binder for optional native providers.
-646	25	CORE	Limited	Common system-wide temporal presentation policy should inform displayed timestamps rather than Files inventing an independent clock/calendar preference vocabulary.
+646	25	CORE	Local	Common system-wide temporal presentation policy should inform displayed timestamps rather than Files inventing an independent clock/calendar preference vocabulary.
 647	25	CORE	Local	Files-specific semantics remain in Files; InfiltratorFS-specific semantics remain in InfiltratorFS. Common is not a dumping ground.
 653	26	CORE	Local	System/Day/Night theme policy using Common contract.
 654	26	CORE	Local	Canonical typography; product-specific geometry/icons remain Files-owned.
@@ -417,7 +417,7 @@ v0.1.61 line	Section	Class	Review	Original requirement
 676	27	CORE	Local	Standard copy/cut/paste shortcuts.
 677	27	CORE	Local	Back/forward keyboard and mouse-button navigation.
 678	27	CORE	Local	Accessible names/roles/states for controls and file rows.
-679	27	CORE	Limited	Screen-reader usable directory listing and operation state.
+679	27	CORE	Local	Screen-reader usable directory listing and operation state.
 680	27	CORE	Local	Respect platform text scaling.
 681	27	CORE	Local	Respect reduced-motion preference.
 682	27	CORE	Local	High-contrast/readability qualification.
@@ -436,9 +436,9 @@ v0.1.61 line	Section	Class	Review	Original requirement
 705	29	CORE	Local	Clear execute/open/view distinction.
 706	29	CORE	Local	Respect platform quarantine/origin metadata where available.
 707	29	CORE	Local	Archive extraction path traversal protection.
-708	29	CORE	Platform	Remote credentials delegated to qualified credential storage.
+708	29	CORE	Local	Remote credentials delegated to qualified credential storage.
 709	29	CORE	Local	No plaintext password persistence by Files.
-710	29	CORE	Platform	Privilege is scoped and temporary.
+710	29	CORE	Local	Privilege is scoped and temporary.
 711	29	CORE	Local	Provider/plugin ABI validates inputs and version.
 712	29	CORE	Local	Untrusted preview/metadata parsers are isolated or bounded where practical.
 713	29	CORE	Local	Search/semantic indexes respect file permissions and excluded locations.
@@ -471,7 +471,7 @@ v0.1.61 line	Section	Class	Review	Original requirement
 750	31	CORE	Local	Full-disk/no-space tests.
 751	31	CORE	Local	Source disappears mid-operation.
 752	31	CORE	Local	Destination disappears mid-operation.
-753	31	CORE	Platform	Removable device unplug during read/write.
+753	31	CORE	Local	Removable device unplug during read/write.
 754	31	CORE	Local	Network disconnect during enumeration/copy.
 755	31	CORE	Local	Application termination during staged copy/move.
 756	31	CORE	Local	Power-loss/durability-oriented qualification for Files-owned journals/state where relevant.
@@ -487,7 +487,7 @@ v0.1.61 line	Section	Class	Review	Original requirement
 771	32	CORE	Local	Desktop launcher/application metadata.
 772	32	CORE	Local	File/folder open handling.
 773	32	CORE	Local	System Settings integration for system-owned preferences rather than duplicate controls.
-774	32	CORE	Limited	Common design/temporal policy integration.
+774	32	CORE	Local	Common design/temporal policy integration.
 775	32	CORE	Local	Removable-media and mount-service integration.
 776	32	CORE	Local	Notifications only for meaningful long-running/background operation state; avoid notification spam.
 777	32	ADVANCED	Open	System-wide search integration using Files' exact/semantic index through a narrow query interface.
