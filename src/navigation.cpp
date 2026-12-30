@@ -33,10 +33,12 @@ void Browser::pin(View target, bool edit) {
         state.bookmarks[i] = p;
         state.labels[i].reset();
         ++state.pinned;
+        ++state.pins_changed;
         notice("Bookmarked.");
     } else if (!edit) {
         for (unsigned j = i + 1; j < state.pinned; ++j) state.swap_pins(j - 1, j);
         --state.pinned;
+        ++state.pins_changed;
         notice("Bookmark removed.");
     }
     if (edit) {

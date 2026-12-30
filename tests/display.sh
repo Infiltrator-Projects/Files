@@ -131,6 +131,9 @@ cmp "$root/test/sample.txt" "$root/test/graphical/sample.txt"
 echo "Passed X11 confirmed file drop between separate windows"
 xdotool windowfocus --sync "$other"
 sleep 0.35
+# A pin made in the secondary window must survive closing that window.
+xdotool key ctrl+d
+sleep .25
 # Leaving the first window open, send the sole tab back and restore its history.
 xdotool mousemove --window "$other" 70 83 mousedown 1
 xdotool mousemove --window "$wid" 120 83 mouseup 1
@@ -164,6 +167,9 @@ pid=
 cat "$root/errors"
 test ! -s "$root/errors"
 test -s "$root/state/files/workspace-v2"
+[[ $(awk -F '\t' 'NR==1{print $4}' "$root/state/files/workspace-v2") == 1 ]]
+[[ $(sed -n '2p' "$root/state/files/workspace-v2") == "$root/test/graphical" ]]
+echo 'Passed pin propagation from the secondary window to the persisted workspace'
 echo "Passed X11 window, resize, input, create, split, tabs, theme and close"
 # Start a fresh client without arguments to exercise the saved X11 geometry.
 "$bin" >>"$root/stdout" 2>>"$root/errors" &

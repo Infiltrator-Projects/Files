@@ -18,7 +18,7 @@ struct Applications {
     long error{};
     long execute() const;
     Source file;
-    Name choices[32];
+    Name association, choices[32];
     unsigned count{};
     bool has_default{};
     void discover(const Source &target);

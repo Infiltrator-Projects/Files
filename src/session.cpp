@@ -11,6 +11,7 @@ ViewMode Workspace::view(View path) const {
     return default_view;
 }
 void Workspace::set_view(View path, ViewMode mode) {
+    ++views_changed;
     unsigned i = 0;
     while (i < remembered && views[i].folder.view() != path) ++i;
     if (i == remembered && remembered < 128) ++remembered;
@@ -19,7 +20,8 @@ void Workspace::set_view(View path, ViewMode mode) {
     views[0].mode = mode;
 }
 void Workspace::swap_pins(unsigned a, unsigned b) {
-    if (a >= pinned || b >= pinned) return;
+    if (a >= pinned || b >= pinned || a == b) return;
+    ++pins_changed;
     auto id = pinned_ids[a];
     pinned_ids[a] = pinned_ids[b];
     pinned_ids[b] = id;

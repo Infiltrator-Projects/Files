@@ -25,6 +25,11 @@ printf '[Desktop Entry]\nType=Application\nExec=/usr/bin/true %%u\n' >"$root/sit
 printf '[MIME Cache]\ntext/plain=hidden.desktop;desktop-choice.desktop;\n' >"$root/site-data/applications/mimeinfo.cache"
 printf '[Removed Associations]\ntext/plain=hidden.desktop;\n' >>"$XDG_CONFIG_HOME/mimeapps.list"
 printf '[Desktop Entry]\nName=Files test\nIcon=fixture\nType=Application\nExec=/usr/bin/true %%c %%k %%i %%%% --file=%%f\nTryExec=true\nMimeType=text/plain;\n' >"$root/site-data/applications/discovered.desktop"
+mkdir -p "$root/site-data/mime" "$root/site-data/applications/local-tools"
+printf '50:application/x-fixture:*.sample\n60:application/x-exact:*.sample:cs\n' >"$root/site-data/mime/globs2"
+printf '[Desktop Entry]\nName=Example\nType=Application\nExec=/usr/bin/true %%k %%f\nMimeType=application/x-fixture;\n' >"$root/site-data/applications/local-tools/view.desktop"
+printf 'application/x-fixture=local-tools-view.desktop;\n' >>"$root/site-config/x-cinnamon-mimeapps.list"
+printf '\0fixture' > custom.SAMPLE
 printf sample >inspect.txt
 printf '#!/bin/sh\nexit 0\n' >different.txt
 mkdir -p devices/usb0/usb0p1 devices/fixed devices/empty aliases

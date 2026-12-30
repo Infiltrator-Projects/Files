@@ -183,6 +183,16 @@ int interaction(int argc, char **argv) {
                apps.launch(1, false) == 0,
            "desktop-specific XDG defaults, removals and URI handler");
     expect(apps.launch(0, true) == 0, "launch without shell");
+    {
+        Applications nested;
+        Source custom;
+        expect(custom.capture(join(cwd, "custom.SAMPLE")), "custom type fixture");
+        nested.discover(custom);
+        expect(nested.count == 1 && nested.has_default &&
+                   nested.choices[0].view() == "local-tools-view.desktop" &&
+                   nested.association.view() == "application/x-fixture" && !nested.launch(0, false),
+               "custom MIME globs and nested application discovery");
+    }
     auto choice = apps.choices[0];
     apps.choices[0].assign("missing-app.desktop");
     expect(apps.launch(0, true) == -ENOENT, "missing app surfaced");

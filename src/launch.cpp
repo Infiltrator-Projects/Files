@@ -30,6 +30,13 @@ View mime_type(View name) {
         {"svg", "image/svg+xml"},
         {"webp", "image/webp"},
         {"bmp", "image/bmp"},
+        {"tif tiff", "image/tiff"},
+        {"pbm", "image/x-portable-bitmap"},
+        {"pgm", "image/x-portable-graymap"},
+        {"ppm", "image/x-portable-pixmap"},
+        {"pnm", "image/x-portable-anymap"},
+        {"tga", "image/x-tga"},
+        {"ico", "image/vnd.microsoft.icon"},
         {"pdf", "application/pdf"},
         {"json", "application/json"},
         {"htm html", "text/html"},
@@ -106,6 +113,15 @@ long identify(int fd, const Source &file, FilePolicy &policy, bool sample) {
         t = "image/gif";
     else if (raw.starts_with("BM") && n >= 54)
         t = "image/bmp";
+    else if (raw.starts_with(View("II*\0", 4)) || raw.starts_with(View("MM\0*", 4)))
+        t = "image/tiff";
+    else if (raw.starts_with(View("\0\0\1\0", 4)) && n >= 22)
+        t = "image/vnd.microsoft.icon";
+    else if (n >= 3 && raw[0] == 'P' && raw[1] >= '1' && raw[1] <= '6' &&
+             View(" \t\r\n").find(raw[2]) != View::npos)
+        t = (raw[1] == '1' || raw[1] == '4')   ? "image/x-portable-bitmap"
+            : (raw[1] == '2' || raw[1] == '5') ? "image/x-portable-graymap"
+                                               : "image/x-portable-pixmap";
     else if (raw.starts_with("RIFF") && part(raw, 8, 4) == "AVI ")
         t = "video/x-msvideo";
     else if (raw.starts_with("RIFF") && part(raw, 8, 4) == "WEBP")
@@ -314,6 +330,75 @@ bool desktop_id(View id) {
             return false;
     return true;
 }
+// Desktop IDs flatten subdirectories with a dash. Try the direct name first
+// then walk only matching components. Bound ambiguous names and skip links.
+long desktop_file(View root, View id, Document &entry, Path &source, unsigned &budget,
+                  unsigned depth = 0) {
+    if (!budget || depth > 8 || !leaf(id)) return -ENOENT;
+    --budget;
+    source = join(root, id);
+    auto rc = entry.load(source);
+    if (rc != -ENOENT) return rc;
+    for (size_t sep = 1; budget && sep + 1 < id.size(); ++sep) {
+        if (id[sep] != '-' || !leaf(part(id, 0, sep))) continue;
+        auto dir = join(root, part(id, 0, sep));
+        Info info{};
+        if (os::stat(dir, info) || !folder(info) || (info.st_uid && !owned(info)) ||
+            (info.st_mode & 0022))
+            continue;
+        rc = desktop_file(dir, part(id, sep + 1), entry, source, budget, depth + 1);
+        if (rc != -ENOENT) return rc;
+    }
+    return -ENOENT;
+}
+// Only supply file associations for unknown formats. A matching glob must
+// never undo an executable, quarantine or content/extension conflict.
+Name association_for(const DesktopPaths &paths, View file, const FilePolicy &policy) {
+    Name result(policy.type);
+    if (policy.mismatch || mime_type(file) != "application/octet-stream" ||
+        (policy.type != "application/octet-stream" && policy.type != "text/plain"))
+        return result;
+    unsigned best = 0;
+    size_t length = 0;
+    for (unsigned i = paths.first_application; i < paths.count; ++i) {
+        Document globs;
+        if (globs.load(join(join(parent(paths.dirs[i]), "mime"), "globs2"))) continue;
+        auto lines = globs.data;
+        while (!lines.empty()) {
+            auto row = field(lines, '\n');
+            U64 weight{};
+            if (row.empty() || row.front() == '#' || !parse(field(row, ':'), weight) ||
+                weight > 100 || weight < best)
+                continue;
+            auto type = field(row, ':'), pattern = field(row, ':');
+            size_t slash = type.find('/');
+            if (type.empty() || type.size() > 255 || slash == 0 || slash == type.npos ||
+                slash + 1 == type.size() || type.rfind('/') != slash || pattern.empty() ||
+                (weight == best && pattern.size() <= length))
+                continue;
+            bool good = true;
+            for (char c : type)
+                if (!digit(c) && !(lower(c) >= 'a' && lower(c) <= 'z') &&
+                    View("/-.+_").find(c) == View::npos)
+                    good = false;
+            if (!good) continue;
+            bool suffix = pattern.starts_with("*.");
+            View text = suffix ? part(pattern, 1) : pattern;
+            if (text.size() > file.size() || (!suffix && file.size() != text.size())) continue;
+            auto tail = part(file, file.size() - text.size());
+            for (size_t j = 0; j < text.size(); ++j)
+                if (row == "cs" ? tail[j] != text[j] : lower(tail[j]) != lower(text[j])) {
+                    good = false;
+                    break;
+                }
+            if (!good) continue;
+            result.assign(type);
+            best = unsigned(weight);
+            length = pattern.size();
+        }
+    }
+    return result;
+}
 bool registered(Document &entry, View mime) {
     auto get = [&](View key) { return entry.value("[Desktop Entry]", key); };
     if (get("Type") != "Application" || get("Hidden") == "true" ||
@@ -407,8 +492,9 @@ void Applications::discover(const Source &target) {
     if (!fd && (fd.n == -EPERM || fd.n == -EINVAL)) fd = os::open(file.path);
     error = fd ? identify(fd.n, file, policy) : fd.n;
     if (error || policy.program || policy.origin || policy.unknown) return;
-    auto mime = policy.type;
     DesktopPaths paths;
+    association = association_for(paths, base(file.path), policy);
+    auto mime = association.view();
     Name excluded[64], alternatives[32];
     unsigned blocked = 0, extra = 0;
     auto collect = [&](View data, Name *items, unsigned &used, unsigned limit) {
@@ -442,21 +528,39 @@ void Applications::discover(const Source &target) {
             if (!cache.load(join(dir, "mimeinfo.cache")))
                 collect(cache.value("[MIME Cache]", mime), alternatives, extra, 32);
             // Installed desktop entries need not have a generated MIME cache.
-            Directory entries(directory(dir));
-            View id;
             unsigned seen = 0;
-            while (entries.fd && extra < 32 && seen++ < 4096 && entries.next(id)) {
-                if (!desktop_id(id)) continue;
-                Document entry;
-                if (!entry.load(join(dir, id)) && registered(entry, mime))
-                    collect(id, alternatives, extra, 32);
-            }
+            auto scan = [&](auto &&self, View root, View prefix, unsigned depth) -> void {
+                Directory entries(directory(root));
+                View name;
+                while (entries.fd && extra < 32 && seen++ < 4096 && entries.next(name)) {
+                    Name id(prefix);
+                    id.add(name);
+                    if (!id.good) continue;
+                    auto path = join(root, name);
+                    if (depth < 8 && (!entries.kind || entries.kind == 4)) {
+                        Info folder_info{};
+                        if (!os::stat(path, folder_info) && folder(folder_info) &&
+                            (!folder_info.st_uid || owned(folder_info)) &&
+                            !(folder_info.st_mode & 0022)) {
+                            self(self, path, id.ch('-'), depth + 1);
+                            continue;
+                        }
+                    }
+                    if (!desktop_id(id)) continue;
+                    Document entry;
+                    if (!entry.load(path) && registered(entry, mime))
+                        collect(id, alternatives, extra, 32);
+                }
+            };
+            scan(scan, dir, {}, 0);
         }
     }
     auto available = [&](View id) {
         for (unsigned j = paths.first_application; j < paths.count; ++j) {
             Document entry;
-            auto rc = entry.load(join(paths.dirs[j], id));
+            Path path;
+            unsigned budget = 64;
+            auto rc = desktop_file(paths.dirs[j], id, entry, path, budget);
             if (rc != -ENOENT) return !rc && registered(entry, {});
         }
         return false;
@@ -480,8 +584,8 @@ long Applications::launch(unsigned index, bool remember) const {
     Path source;
     bool found = false;
     for (unsigned i = paths.first_application; i < paths.count; ++i) {
-        source = join(paths.dirs[i], id);
-        auto rc = desktop.load(source);
+        unsigned budget = 64;
+        auto rc = desktop_file(paths.dirs[i], id, desktop, source, budget);
         if (rc == -ENOENT) continue;
         if (rc) return rc;
         found = true;
@@ -494,13 +598,14 @@ long Applications::launch(unsigned index, bool remember) const {
     if (!fd) return fd.n;
     FilePolicy latest;
     if (auto rc = identify(fd.n, file, latest)) return rc;
-    if (latest.program || latest.unknown || latest.origin || latest.type != policy.type)
+    if (latest.program || latest.unknown || latest.origin || latest.type != policy.type ||
+        association_for(paths, base(file.path), latest).view() != association.view())
         return -EACCES;
     auto uri = file_uri(file.path);
     if (!uri.good) return -E2BIG;
     if (value("DBusActivatable") == "true") {
         auto rc = activate(id, uri);
-        if (!rc) return remember ? set_default(policy.type, id) : 0;
+        if (!rc) return remember ? set_default(association, id) : 0;
         if (value("Exec").empty() || (rc != -EOPNOTSUPP && rc != -ENOENT)) return rc;
     }
     auto command = value("Exec");
@@ -612,7 +717,7 @@ long Applications::launch(unsigned index, bool remember) const {
         if (auto rc = spawn(terminal.c(), wrapped, working.n)) return rc;
     } else if (auto rc = spawn(executable.c(), args, working.n))
         return rc;
-    return remember ? set_default(policy.type, id) : 0;
+    return remember ? set_default(association, id) : 0;
 }
 long Applications::execute() const {
     if (error || !policy.can_run) return -EACCES;

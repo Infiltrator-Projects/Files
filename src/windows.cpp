@@ -47,7 +47,7 @@ struct Windows {
         sender.target_window.reset();
         bool move = sender.transfer_tab;
         sender.transfer_tab = false;
-        if (!path.good || !path.view().starts_with('/')) {
+        if (!path.good || (!path.view().starts_with('/') && !valid_remote(path))) {
             sender.notice("Select a valid folder.");
             return;
         }
@@ -192,6 +192,41 @@ struct Windows {
         }
         source.notice("Drop on an available Files window.");
     }
+    void share_preferences(Browser &app, unsigned pins, unsigned views) {
+        auto &from = app.state;
+        if (pins == from.pins_changed && views == from.views_changed) return;
+        for (auto peer : rows) {
+            if (!peer || &peer->app == &app || !peer->app.running) continue;
+            auto &to = peer->app.state;
+            if (pins != from.pins_changed) {
+                // Do not apply an in-progress label edit to a different pin.
+                if (peer->app.dialog == Dialog::Label) {
+                    auto &which = peer->app.edited_pin;
+                    unsigned found = 0;
+                    while (found < from.pinned && which < to.pinned &&
+                           to.bookmarks[which].view() != from.bookmarks[found].view())
+                        ++found;
+                    if (found == from.pinned || which >= to.pinned)
+                        peer->app.dismiss();
+                    else
+                        which = found;
+                }
+                if (peer->app.down >= pin_hit && peer->app.down < pin_hit + 128) peer->app.down = 0;
+                to.pinned = from.pinned;
+                for (unsigned i = 0; i < to.pinned; ++i) {
+                    to.bookmarks[i] = from.bookmarks[i];
+                    to.labels[i] = from.labels[i];
+                    to.pinned_ids[i] = from.pinned_ids[i];
+                }
+                peer->app.redraw = true;
+            }
+            if (views != from.views_changed) {
+                to.remembered = from.remembered;
+                for (unsigned i = 0; i < to.remembered; ++i) to.views[i] = from.views[i];
+            }
+            peer->app.schedule();
+        }
+    }
     void run() {
         for (;;) {
             Poll descriptors[limit]{};
@@ -216,10 +251,12 @@ struct Windows {
                                               !app.probe.pid;
                     auto event = window.display.next(0, app.screen);
                     if (event.key) {
+                        auto pins = app.state.pins_changed, views = app.state.views_changed;
                         if ((event.key & 65535) == WindowDrop)
                             drop(i, event);
                         else
                             app.input_event(event);
+                        share_preferences(app, pins, views);
                         delay = 0;
                     }
                     if (!app.target_window.empty()) route(i);

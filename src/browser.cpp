@@ -989,6 +989,7 @@ void Browser::complete() {
             return;
         }
         state.labels[edited_pin].assign(input);
+        ++state.pins_changed;
         schedule();
         return;
     }

@@ -155,6 +155,26 @@ struct Stage {
         }
     }
 };
+// The amd64 baseline includes SSE2. Compare complete cache lines without
+// speculative reads past the end. The last partial line uses the byte-ordered
+// primitive, and verification still checks every byte read back from storage.
+bool equal_data(const Byte *first, const Byte *second, size_t n) {
+    using Block [[gnu::vector_size(16)]] = char;
+    while (n >= 64) {
+        Block diff{};
+        for (unsigned j = 0; j < 64; j += 16) {
+            Block x, y;
+            __builtin_memcpy(&x, first + j, sizeof x);
+            __builtin_memcpy(&y, second + j, sizeof y);
+            diff |= x ^ y;
+        }
+        if (__builtin_ia32_pmovmskb128(diff == Block{}) != 65535) return false;
+        first += 64;
+        second += 64;
+        n -= 64;
+    }
+    return !n || !__builtin_memcmp(first, second, n);
+}
 struct Buffers {
     bool contents_only{}, metadata_failure{};
     // Sample verified throughput over neighbouring block sizes on this
@@ -262,7 +282,7 @@ struct Buffers {
                     }
                 }
             }
-            if (!pread(to, b, n, at) || __builtin_memcmp(a, b, n)) return -EIO;
+            if (!pread(to, b, n, at) || !equal_data(a, b, n)) return -EIO;
             at += n;
             if (sampling) elapsed += max<U64>(1, ticks() - begin);
             // Feed the device after the first verified MB, then amortise

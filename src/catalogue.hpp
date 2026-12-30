@@ -205,6 +205,8 @@ struct Workspace {
     ViewMode view(View folder) const;
     void set_view(View folder, ViewMode mode);
     void swap_pins(unsigned a, unsigned b);
+    // Ephemeral change counters for the in-process window router.
+    unsigned pins_changed{}, views_changed{};
     unsigned pinned{}, recents{};
     Options options;
     int appearance = 0;
