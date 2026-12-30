@@ -132,6 +132,12 @@ inline bool private_dir(View path) {
             long rc = sys(__NR_mkdirat, AT_FDCWD, p.c(), 0700);
             p.data[i] = save;
             if (rc && rc != -EEXIST) return false;
+            if (!rc) {
+                // Persist each new directory entry, including ancestors of a
+                // first-use journal. Flushing its contents alone is insufficient.
+                auto container = directory(parent(View(p.data, i)));
+                if (!container || !container.sync()) return false;
+            }
         }
     Info s{};
     return !stat(path, s) && folder(s) && owned(s) && !(s.st_mode & 0077);

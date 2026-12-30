@@ -81,7 +81,7 @@ def scenario(read, cold=False):
                 command("dmsetup", "suspend", "--nolockfs", name)
                 suspended = True
                 try:
-                    with open(loop, "rb", buffering=0) as original, (home/tag).open("xb") as snap:
+                    with image.open("rb", buffering=0) as original, (home/tag).open("xb") as snap:
                         shutil.copyfileobj(original, snap, 1024*1024)
                     assert (home/tag).stat().st_size == image.stat().st_size
                 finally:
@@ -126,7 +126,10 @@ def scenario(read, cold=False):
                 for tag in ("staging.img", "completed.img"):
                     command("mount", "-t", "ext4", "-o", "loop,nodev,nosuid,noexec", home/tag, mount)
                     mounted = True
-                    assert b"off:png" in run("--providers")
+                    providers = run("--providers")
+                    state = mount/"state/files"
+                    assert b"off:png" in providers, (tag, providers, list(mount.iterdir()),
+                                                       list(state.iterdir()) if state.exists() else None)
                     if tag == "staging.img":
                         pending = run("--pending", status=2)
                         assert b"check="+os.fsencode(stage) in pending, pending
