@@ -1,0 +1,30 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+name: Files independent build
+on:
+  push:
+    branches: [rewrite/cpp20]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  acceptance:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Build and verify the portable package
+        run: make -j3 deb
+      - name: Provision the isolated display test
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool
+      - name: Exercise the actual desktop executable
+        run: xvfb-run -a bash tests/display.sh build/portable/files
+      - name: Train and verify the native package
+        run: make -j3 native-deb
+      - name: Check packed checksums
+        run: for sum in dist/*.sha256; do sha256sum --check "$sum"; done

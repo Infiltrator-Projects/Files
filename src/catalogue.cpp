@@ -1,0 +1,384 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "catalogue.hpp"
+#include "commands.hpp"
+namespace files {
+using namespace os;
+bool glob(View text, View pattern) {
+    size_t i = 0, j = 0, star = View::npos, resume = 0;
+    while (i < text.size()) {
+        if (j < pattern.size() && pattern[j] == '*') {
+            star = j++;
+            resume = i;
+            continue;
+        }
+        if (j < pattern.size() && (pattern[j] == '?' || lower(text[i]) == lower(pattern[j]))) {
+            ++i;
+            if (pattern[j++] == '?')
+                while (i < text.size() && (Byte(text[i]) & 192) == 128)
+                    ++i;
+            continue;
+        }
+        if (star == View::npos) return false;
+        i = ++resume;
+        j = star + 1;
+    }
+    while (j < pattern.size() && pattern[j] == '*')
+        ++j;
+    return j == pattern.size();
+}
+namespace {
+struct Query {
+    View needle;
+    bool recursive = false;
+    enum Mode { Contains, Exact, Pattern, Content, Directory, Regular, Larger, Smaller } mode{};
+    U64 bound{};
+    explicit Query(View q, bool deep) : needle(q), recursive(deep) {
+        if (q.starts_with("text:")) {
+            mode = Content;
+            needle.remove_prefix(5);
+        } else if (q.starts_with("dir:")) {
+            mode = Directory;
+            needle.remove_prefix(4);
+        } else if (q.starts_with("file:")) {
+            mode = Regular;
+            needle.remove_prefix(5);
+        } else if (q.starts_with('=')) {
+            mode = Exact;
+            needle.remove_prefix(1);
+        } else if ((q.starts_with('>') || q.starts_with('<')) && parse(part(q, 1), bound))
+            mode = q.front() == '>' ? Larger : Smaller;
+        else if (q.find('*') != q.npos || q.find('?') != q.npos)
+            mode = Pattern;
+    }
+    bool accepts(int dir, View name, const Info &s, unsigned &skipped) const {
+        switch (mode) {
+        case Exact:
+            return needle.size() == name.size() && match(name, needle);
+        case Pattern:
+            return glob(name, needle);
+        case Directory:
+            return folder(s) && match(name, needle);
+        case Regular:
+            return regular(s) && match(name, needle);
+        case Larger:
+            return regular(s) && U64(s.st_size) > bound;
+        case Smaller:
+            return regular(s) && U64(s.st_size) < bound;
+        case Content: {
+            if (!regular(s)) return false;
+            if (s.st_size < 0 || s.st_size > 1048576) {
+                ++skipped;
+                return false;
+            }
+            auto fd = openat(dir, name.data());
+            Info id{};
+            Map memory(size_t(s.st_size) + 1);
+            if (!fd || !memory.p || !inspect(fd.n, id) || !stable(s, id) ||
+                !pread(fd.n, memory.p, size_t(s.st_size), 0)) {
+                ++skipped;
+                return false;
+            }
+            View body(reinterpret_cast<char *>(memory.p), size_t(s.st_size));
+            if (!inspect(fd.n, id) || !stable(s, id) || s.st_ctime != id.st_ctime ||
+                s.st_ctime_nsec != id.st_ctime_nsec || body.find('\0') != body.npos ||
+                !valid_utf8(body)) {
+                ++skipped;
+                return false;
+            }
+            return match(body, needle);
+        }
+        default:
+            return match(name, needle);
+        }
+    }
+};
+bool descend(Catalogue &c, Directory &d, const Query &q, const Options &options, View prefix,
+             U64 volume, unsigned depth) {
+    View raw;
+    while (d.next(raw)) {
+        if (c.visited == c.capacity) {
+            c.error = -E2BIG;
+            return false;
+        }
+        ++c.visited;
+        if (!options.hidden && raw.starts_with('.')) continue;
+        Info s{};
+        if (info(d.fd.n, raw.data(), s)) {
+            ++c.skipped;
+            continue;
+        }
+        Path relative(prefix);
+        if (!prefix.empty()) relative.ch('/');
+        relative.add(raw);
+        if (!relative.good) {
+            ++c.skipped;
+            continue;
+        }
+        if (q.accepts(d.fd.n, raw, s, c.skipped)) {
+            if (c.space - c.used <= relative.used || (q.recursive && c.count == 500)) {
+                c.error = -E2BIG;
+                return false;
+            }
+            auto &row = c.rows[c.count++];
+            row = {s, c.used, U16(relative.used), false};
+            __builtin_memcpy(c.names + c.used, relative.c(), relative.used + 1);
+            c.used += unsigned(relative.used) + 1;
+        }
+        if (q.recursive && folder(s) && volume == s.st_dev) {
+            if (depth >= 63) {
+                ++c.skipped;
+                continue;
+            }
+            Directory sub(openat(d.fd.n, raw.data(), O_DIRECTORY | O_RDONLY));
+            Info held{};
+            if (!sub.fd || !inspect(sub.fd.n, held) || !same(held, s)) {
+                ++c.skipped;
+                continue;
+            }
+            if (!descend(c, sub, q, options, relative, volume, depth + 1)) return false;
+        }
+    }
+    if (d.error) {
+        if (depth)
+            ++c.skipped;
+        else
+            c.error = d.error;
+    }
+    return true;
+}
+} // namespace
+void Catalogue::scan(View root, View query, const Options &options, bool recursive) {
+    count = used = visited = skipped = 0;
+    error = 0;
+    Directory d(directory(root));
+    Info s{};
+    if (!d.fd)
+        error = d.fd.n;
+    else if (!inspect(d.fd.n, s))
+        error = -EIO;
+    else
+        descend(*this, d, Query(query, recursive), options, {}, s.st_dev, 0);
+    __atomic_store_n(&ready, 1, __ATOMIC_RELEASE);
+}
+void Catalogue::sort(unsigned *indices, unsigned n, const Options &opts) const {
+    for (unsigned i = 0; i < n; i++)
+        indices[i] = i;
+    auto less = [&](unsigned x, unsigned y) {
+        const auto &a = rows[x].id;
+        const auto &b = rows[y].id;
+        if (opts.folders_first && folder(a) != folder(b)) return folder(a);
+        int cmp = 0;
+        auto compare = [](U64 u, U64 v) { return u > v ? 1 : u < v ? -1 : 0; };
+        switch (opts.sort) {
+        case Order::Kind:
+            cmp = compare(type(a), type(b));
+            break;
+        case Order::Size:
+            cmp = compare(a.st_size, b.st_size);
+            break;
+        case Order::Modified:
+            cmp = compare(b.st_mtime, a.st_mtime);
+            break;
+        default:
+            break;
+        }
+        if (!cmp) cmp = natural(name(x), name(y));
+        return opts.reverse ? cmp > 0 : cmp < 0;
+    };
+    // Heap-sort indices. Entry identity and selection never move.
+    auto sink = [&](unsigned i, unsigned length) {
+        auto value = indices[i];
+        while (2 * i + 1 < length) {
+            unsigned j = 2 * i + 1;
+            if (j + 1 < length && less(indices[j], indices[j + 1])) ++j;
+            if (!less(value, indices[j])) break;
+            indices[i] = indices[j];
+            i = j;
+        }
+        indices[i] = value;
+    };
+    for (unsigned i = n / 2; i;)
+        sink(--i, n);
+    while (n > 1) {
+        --n;
+        auto save = indices[0];
+        indices[0] = indices[n];
+        indices[n] = save;
+        sink(0, n);
+    }
+}
+unsigned List::marked() const {
+    unsigned n = 0;
+    for (unsigned i = 0; i < size; i++)
+        n += item(i).marked;
+    return n;
+}
+void List::clear() {
+    for (unsigned i = 0; i < size; i++)
+        item(i).marked = false;
+}
+bool List::select(View raw) {
+    for (unsigned i = 0; i < size; i++)
+        if (name(i) == raw) {
+            cursor = anchor = i;
+            return true;
+        }
+    return false;
+}
+Path List::full(unsigned n) const {
+    Path path(location);
+    if (path.view() != "/") path.ch('/');
+    path.add(name(n));
+    return path;
+}
+void List::move(int pos, bool extend) {
+    if (!size) return;
+    cursor = unsigned(max(0, min(pos, int(size - 1))));
+    if (extend) {
+        for (unsigned i = 0; i < size; i++)
+            item(i).marked = i >= min(cursor, anchor) && i <= max(cursor, anchor);
+    } else {
+        anchor = cursor;
+        clear();
+    }
+}
+void List::cancel() {
+    if (child > 0) {
+        if (!__atomic_load_n(&catalogue->ready, __ATOMIC_ACQUIRE)) sys(__NR_kill, child, 9);
+        while (sys(__NR_wait4, child, 0, 0, 0) == -EINTR) {
+        }
+    }
+    child = 0;
+    loading = false;
+    size = 0;
+    catalogue = nullptr;
+    shared.release();
+}
+bool List::start(View root, View query, const Options &options, bool recursive) {
+    saved = 0;
+    if (location.view() == root)
+        for (unsigned i = 0; i < size && saved < batch_limit; i++)
+            if (item(i).marked && leaf(name(i))) restore[saved++].assign(name(i));
+    cancel();
+    location.assign(root);
+    cursor = anchor = 0;
+    error = 0;
+    partial = false;
+    if (!shared.allocate(sizeof(Catalogue))) {
+        error = -ENOMEM;
+        return false;
+    }
+    catalogue = ::new (shared.data) Catalogue;
+    catalogue->ready = 0;
+    loading = true;
+    child = sys(__NR_fork);
+    if (child == 0) {
+        catalogue->scan(root, query, options, recursive);
+        quit(0);
+    }
+    if (child < 0) {
+        error = child;
+        loading = false;
+        return false;
+    }
+    return true;
+}
+bool List::collect(const Options &options) {
+    if (!loading) return false;
+    int status = 0;
+    auto done = sys(__NR_wait4, child, &status, 1, 0);
+    if (!done || done == -EINTR) return false;
+    loading = false;
+    child = 0;
+    if (done < 0 || status || !__atomic_load_n(&catalogue->ready, __ATOMIC_ACQUIRE)) {
+        error = -EIO;
+        return true;
+    }
+    size = catalogue->count;
+    error = catalogue->error;
+    partial = catalogue->skipped != 0 || error != 0;
+    catalogue->sort(order, size, options);
+    if (!focus.empty()) select(focus);
+    if (saved) {
+        // Resolve a saved selection with an open-addressed name index.
+        unsigned table[1024]{};
+        auto hash = [](View v) {
+            U32 n = 0;
+            for (char b : v)
+                n = n * 16777619u + Byte(b);
+            return n % 1024;
+        };
+        for (unsigned j = 0; j < saved; j++) {
+            auto slot = hash(restore[j]);
+            while (table[slot])
+                slot = (slot + 1) % 1024;
+            table[slot] = j + 1;
+        }
+        for (unsigned i = 0; i < size; i++) {
+            View value = name(i);
+            auto slot = hash(value);
+            while (table[slot]) {
+                if (value == restore[table[slot] - 1].view()) {
+                    item(i).marked = true;
+                    break;
+                }
+                slot = (slot + 1) % 1024;
+            }
+        }
+    }
+    return true;
+}
+void History::go(View path) {
+    if (length && this->path() == path) return;
+    if (length) length = pos + 1;
+    if (length == 32) {
+        for (unsigned i = 1; i < 32; i++)
+            visits[i - 1] = visits[i];
+        --length;
+    }
+    pos = length++;
+    visits[pos] = {};
+    visits[pos].directory.assign(path);
+}
+bool History::step(int delta) {
+    int next = int(pos) + delta;
+    if (next < 0 || next >= int(length)) return false;
+    pos = unsigned(next);
+    return true;
+}
+int listing(View path, View filter, bool recursive, bool hidden) {
+    Map data(sizeof(Catalogue)), order(sizeof(unsigned) * Catalogue::capacity);
+    if (!data.p || !order.p) return 1;
+    auto c = ::new (data.p) Catalogue;
+    auto indices = reinterpret_cast<unsigned *>(order.p);
+    Options opts;
+    opts.hidden = hidden;
+    c->scan(path, filter, opts, recursive);
+    c->sort(indices, c->count, opts);
+    for (unsigned i = 0; i < c->count; i++) {
+        Path p(path);
+        if (path != "/") p.ch('/');
+        p.add(c->name(indices[i]));
+        if (!p.good) {
+            ++c->skipped;
+            continue;
+        }
+        Text<16384> safe;
+        for (char ch : p.view()) {
+            if (Byte(ch) < 32 || Byte(ch) == 127)
+                safe.add("\\x").number(Byte(ch), 16, 2);
+            else
+                safe.ch(ch);
+        }
+        safe.ch('\n');
+        print(safe);
+    }
+    if (c->error || c->skipped) {
+        print("Incomplete listing. ", 2);
+        print(c->error ? describe(c->error) : "Some items were skipped", 2);
+        print("\n", 2);
+        return 1;
+    }
+    return 0;
+}
+} // namespace files

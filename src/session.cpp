@@ -1,0 +1,169 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "catalogue.hpp"
+namespace files {
+using namespace os;
+bool Workspace::add(View p) {
+    if (count == limit || !p.starts_with('/') || p.size() >= 4096) return false;
+    active = count++;
+    Tab &t = tab();
+    t.active = 0;
+    t.split = false;
+    for (auto &pane : t.panes) {
+        pane.history.length = 0;
+        pane.history.pos = 0;
+        pane.history.go(p);
+        pane.mode = ViewMode::Details;
+        pane.recursive = false;
+        pane.filter.reset();
+    }
+    return true;
+}
+void Workspace::remember(View path) {
+    if (!path.starts_with('/') || path.size() > 4095) return;
+    unsigned n = 0;
+    while (n < recents && recent[n].view() != path)
+        n++;
+    if (n == recents && recents < 24) ++recents;
+    for (unsigned i = min(n, 23u); i > 0; --i)
+        recent[i] = recent[i - 1];
+    recent[0].assign(path);
+}
+namespace {
+constexpr size_t max_session = 2 * 1024 * 1024;
+using Record = Text<16384>;
+bool take_number(View &rest, unsigned &result, unsigned limit) {
+    U64 parsed = 0;
+    if (!parse(field(rest), parsed) || parsed > limit) return false;
+    result = unsigned(parsed);
+    return true;
+}
+bool read_path(View value, Path &p) {
+    return decode(p, value) && p.view().starts_with('/') && resolve("/", p).view() == p.view();
+}
+} // namespace
+bool Workspace::store() const {
+    if (!can_save || !count || active >= count) return false;
+    auto path = state();
+    if (!private_dir(path)) return false;
+    auto root = directory(path);
+    if (!root) return false;
+    Line name(".session-");
+    name.number(random(), 16);
+    auto dest = openat(root.n, name.c(), O_CREAT | O_EXCL | O_WRONLY);
+    if (!dest) return false;
+    size_t total = 0;
+    auto save = [&](Record &row) {
+        row.ch('\n');
+        total += row.used;
+        return row.good && total <= max_session && print(row, dest.n);
+    };
+    auto emit = [&] {
+        Record r("Files2\t");
+        r.number(count)
+            .ch('\t')
+            .number(active)
+            .ch('\t')
+            .number(pinned)
+            .ch('\t')
+            .number(recents)
+            .ch('\t')
+            .number(appearance)
+            .ch('\t')
+            .number(unsigned(options.sort))
+            .ch('\t')
+            .number(options.hidden | options.folders_first << 1 | options.reverse << 2 |
+                    options.extensions << 3 | sidebar << 4);
+        if (!save(r)) return false;
+        for (unsigned i = 0; i < pinned + recents; i++) {
+            r.reset();
+            encode(r, i < pinned ? bookmarks[i] : recent[i - pinned]);
+            if (!save(r)) return false;
+        }
+        for (unsigned i = 0; i < count; ++i) {
+            const auto &t = tabs[i];
+            r.reset();
+            r.number(t.split).ch('\t').number(t.active);
+            if (!save(r)) return false;
+            for (unsigned j = 0; j <= unsigned(t.split); j++) {
+                const auto &pane = t.panes[j];
+                const auto &h = pane.history;
+                r.reset();
+                r.number(unsigned(pane.mode)).ch('\t').number(h.length).ch('\t').number(h.pos);
+                if (!save(r)) return false;
+                for (unsigned k = 0; k < h.length; k++) {
+                    auto &visit = h.visits[k];
+                    r.reset();
+                    r.number(visit.first).ch('\t');
+                    encode(r, visit.focus);
+                    r.ch('\t');
+                    encode(r, visit.directory);
+                    if (!save(r)) return false;
+                }
+            }
+        }
+        return true;
+    };
+    bool ok = emit() && dest.sync() &&
+              !sys(__NR_renameat, root.n, name.c(), root.n, "workspace-v2") && root.sync();
+    if (!ok) sys(__NR_unlinkat, root.n, name.c(), 0);
+    return ok;
+}
+bool Workspace::restore() {
+    auto fd = os::open(join(state(), "workspace-v2"));
+    if (fd.n == -ENOENT) return false;
+    can_save = false;
+    Info st{};
+    if (!fd || !inspect(fd.n, st) || !regular(st) || !owned(st) || (st.st_mode & 077) ||
+        st.st_size <= 0 || U64(st.st_size) > max_session)
+        return false;
+    Map data(size_t(st.st_size));
+    if (!data.p || !pread(fd.n, data.p, data.size, 0)) return false;
+    View raw(reinterpret_cast<char *>(data.p), data.size);
+    if (raw.back() != '\n') return false;
+    auto line = field(raw, '\n');
+    unsigned nt, at, b, r, light, sort, flags;
+    if (field(line) != "Files2" || !take_number(line, nt, limit) || !nt ||
+        !take_number(line, at, nt - 1) || !take_number(line, b, 32) || !take_number(line, r, 24) ||
+        !take_number(line, light, 2) || !take_number(line, sort, 3) ||
+        !take_number(line, flags, 31) || !line.empty())
+        return false;
+    for (unsigned i = 0; i < b + r; i++)
+        if (!read_path(field(raw, '\n'), i < b ? bookmarks[i] : recent[i - b])) return false;
+    for (unsigned i = 0; i < nt; i++) {
+        auto &t = tabs[i];
+        line = field(raw, '\n');
+        unsigned split;
+        if (!take_number(line, split, 1) || !take_number(line, t.active, split) || !line.empty())
+            return false;
+        t.split = split;
+        for (unsigned j = 0; j <= split; j++) {
+            auto &pane = t.panes[j];
+            auto &h = pane.history;
+            unsigned mode;
+            line = field(raw, '\n');
+            if (!take_number(line, mode, 2) || !take_number(line, h.length, 32) || !h.length ||
+                !take_number(line, h.pos, h.length - 1) || !line.empty())
+                return false;
+            pane.mode = ViewMode(mode);
+            for (unsigned k = 0; k < h.length; k++) {
+                auto &v = h.visits[k];
+                line = field(raw, '\n');
+                if (!take_number(line, v.first, Catalogue::capacity) ||
+                    !decode(v.focus, field(line)) || (!v.focus.empty() && !leaf(v.focus)) ||
+                    !read_path(line, v.directory))
+                    return false;
+            }
+        }
+    }
+    if (!raw.empty()) return false;
+    count = nt;
+    active = at;
+    pinned = b;
+    recents = r;
+    appearance = int(light);
+    options = {bool(flags & 1), bool(flags & 2), bool(flags & 4), bool(flags & 8), Order(sort)};
+    sidebar = flags & 16;
+    can_save = true;
+    return true;
+}
+} // namespace files

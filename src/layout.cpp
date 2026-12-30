@@ -1,0 +1,286 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "browser.hpp"
+namespace files {
+using P = Paint;
+Line summary(U64 bytes) {
+    constexpr View units[] = {" B", " KiB", " MiB", " GiB", " TiB", " PiB", " EiB"};
+    unsigned unit = 0;
+    U64 rem = 0;
+    while (bytes >= 1024 && unit < 6) {
+        rem = bytes % 1024;
+        bytes /= 1024;
+        ++unit;
+    }
+    Line result;
+    result.number(bytes);
+    if (bytes < 100 && unit) result.ch('.').number(rem * 10 / 1024);
+    result.add(units[unit]);
+    return result;
+}
+namespace {
+View type_name(const os::Info &f, View name) {
+    if (os::folder(f)) return "Folder";
+    if (os::link(f)) return "Link";
+    if (!os::regular(f)) return "Special";
+    if (name.ends_with(".zip")) return "ZIP";
+    if (name.ends_with(".pdf")) return "PDF";
+    if (name.ends_with(".jpg") || name.ends_with(".png")) return "Image";
+    if (name.ends_with(".cpp") || name.ends_with(".hpp") || name.ends_with(".c")) return "Source";
+    if (name.ends_with(".txt") || name.ends_with(".md")) return "Text";
+    return "File";
+}
+} // namespace
+void Browser::draw_list(unsigned side, int left, int width) {
+    auto &l = lists[side];
+    auto &p = tab().panes[side];
+    auto &s = screen;
+    bool active = side == tab().active;
+    auto style = active ? P::Focus : P::Muted;
+    s.bar(left, 4, width, style);
+    s.draw(left + 2, 4, p.history.path(), style, ctrl('l'), width - 4);
+    if (!p.filter.empty() || p.recursive) {
+        s.bar(left, 5, width, P::Hint);
+        Line text(p.recursive ? "Search   " : "Filter   ");
+        text.add(p.filter);
+        s.draw(left + 2, 5, text, P::Accent, Esc, width - 5);
+    } else {
+        s.bar(left, 5, width, P::Hint);
+        s.draw(left + 2, 5, "Name", P::Hint, ctrl('4'));
+        if (p.mode == ViewMode::Details) {
+            if (width > 77) s.draw(left + width - 45, 5, "Type", P::Hint, ctrl('7'));
+            if (width > 52) s.draw(left + width - 34, 5, "Size", P::Hint, ctrl('5'));
+            if (width > 36) s.draw(left + width - 20, 5, "Modified (UTC)", P::Hint, ctrl('6'));
+        }
+    }
+    if (!l.size) {
+        auto msg = l.loading          ? "Reading folder..."
+                   : l.error          ? describe(l.error)
+                   : p.filter.empty() ? "This folder is empty"
+                                      : "No matches";
+        s.draw(left + 3, 8, msg, l.error ? P::Warning : P::Muted, 0, width - 5);
+        return;
+    }
+    int cols =
+        p.mode == ViewMode::Details ? 1 : max(1, width / (p.mode == ViewMode::Icons ? 22 : 32));
+    int lines = p.mode == ViewMode::Icons ? 4 : 1;
+    int rows = max(1, (s.h - 9) / lines);
+    if (active) {
+        page = rows * cols;
+        columns = cols;
+    }
+    int row = int(l.cursor) / cols;
+    int top = int(l.first) / cols;
+    if (row < top)
+        top = row;
+    else if (row >= top + rows)
+        top = row - rows + 1;
+    l.first = unsigned(top * cols);
+    for (int j = 0; j < rows * cols; j++) {
+        unsigned i = l.first + unsigned(j);
+        if (i >= l.size) break;
+        int x = left + (j % cols) * (width / cols), y = 6 + (j / cols) * lines, w = width / cols;
+        auto &e = l.item(i);
+        auto &f = e.id;
+        View name = l.name(i);
+        bool selected = l.cursor == i;
+        P paint = e.marked ? P::Mark : selected ? (active ? P::Selected : P::Field) : P::Body;
+        int hit = row_hit + int(side) * side_stride + int(i);
+        for (int k = 0; k < lines; k++)
+            s.bar(x, y + k, w, paint, hit);
+        auto kind = type_name(f, name);
+        if (!state.options.extensions && !os::folder(f)) {
+            auto dot = name.rfind('.');
+            if (dot != name.npos && dot > name.rfind('/') + 1) name = part(name, 0, dot);
+        }
+        if (lines > 1) {
+            s.draw(x + 2, y + 1,
+                   os::folder(f) ? "[ Folder ]"
+                   : os::link(f) ? "[ Link ]"
+                                 : kind,
+                   selected || e.marked ? paint : P::Accent, hit, w - 4);
+            s.draw(x + 2, y + 2, name, paint, hit, w - 4);
+        } else {
+            s.draw(x + 1, y,
+                   e.marked             ? "+ "
+                   : selected && active ? "> "
+                   : os::folder(f)      ? "/ "
+                   : os::link(f)        ? "@ "
+                                        : "  ",
+                   paint, hit);
+            int tail = p.mode != ViewMode::Details ? 1
+                       : width > 77                ? 46
+                       : width > 52                ? 35
+                       : width > 36                ? 21
+                                                   : 1;
+            s.draw(x + 4, y, name, paint, hit, w - tail - 5);
+            if (p.mode == ViewMode::Details) {
+                auto dim = (selected || e.marked) ? paint : P::Muted;
+                if (width > 77) s.draw(x + w - 45, y, kind, dim, hit, 9);
+                if (width > 52 && os::regular(f))
+                    s.draw(x + w - 34, y, summary(f.st_size), dim, hit, 12);
+                if (width > 36) s.draw(x + w - 20, y, timestamp(f.st_mtime), dim, hit, 18);
+            }
+        }
+    }
+}
+void Browser::draw_dialog() {
+    auto &s = screen;
+    int w = min(104, s.w - 6), x = (s.w - w) / 2;
+    bool edit = dialog >= Dialog::PathEntry && dialog <= Dialog::Soft;
+    edit |= dialog == Dialog::CopyTo || dialog == Dialog::MoveTo;
+    bool confirm = dialog == Dialog::Erase || dialog == Dialog::Trash;
+    int h = edit ? 7
+                 : min(s.h - 4, confirm                  ? 12
+                                : dialog == Dialog::Menu ? int(action_count) + 5
+                                                         : 32);
+    int y = (s.h - h) / 2;
+    for (int i = 0; i < h; i++)
+        s.bar(x, y + i, w, i ? P::Panel : P::Bar);
+    s.draw(x + 2, y, title, P::Bar, 0, w - 9);
+    s.draw(x + w - 5, y, "[x]", P::Bar, Esc);
+    if (edit) {
+        s.bar(x + 2, y + 3, w - 4, P::Field);
+        View value = input;
+        size_t cap = size_t(w - 8);
+        if (value.size() > cap) value.remove_prefix(value.size() - cap);
+        s.draw(x + 3, y + 3, value, P::Field);
+        s.draw(x + 3 + int(value.size()), y + 3, "_", P::Focus);
+    } else {
+        auto content = body.view();
+        if (dialog == Dialog::Menu) scroll = max(0, int(menu_pos) - (h - 5));
+        int row = 0;
+        while (!content.empty()) {
+            View v = field(content, '\n');
+            do {
+                if (row >= scroll && row < scroll + h - 4) {
+                    int col = y + 2 + row - scroll;
+                    int hit = dialog == Dialog::Menu ? menu_hit + row : 0;
+                    auto style = hit && int(menu_pos) == row ? P::Selected : P::Panel;
+                    s.bar(x + 1, col, w - 2, style, hit);
+                    s.draw(x + 3, col, v, style, hit, w - 6);
+                }
+                ++row;
+                v = part(v, size_t(w - 6));
+            } while (!v.empty());
+        }
+        if (scroll >= row && row) {
+            scroll = max(0, row - 2);
+            redraw = true;
+        }
+    }
+    s.draw(x + 2, y + h - 1, "Esc  Close", P::Hint, Esc);
+    if (edit || confirm || dialog == Dialog::Menu)
+        s.draw(x + w - 21, y + h - 1, confirm ? " Enter  Confirm " : " Enter  Apply ",
+               confirm ? P::Warning : P::Bar, Enter);
+}
+void Browser::paint() {
+    redraw = false;
+    last_paint = os::now();
+    auto &s = screen;
+    s.theme = infiltratr_theme_resolve(InfiltratrThemeMode(state.appearance),
+                                       os::env("COLORFGBG").ends_with(";0"));
+    for (int i = 0; i < s.h; i++)
+        s.bar(0, i, s.w, P::Body);
+    if (s.w < 52 || s.h < 13) {
+        s.draw(1, 1, "Enlarge the window to use Files", P::Warning);
+        return;
+    }
+    s.bar(0, 0, s.w, P::Panel);
+    s.bar(0, 1, s.w, P::Panel);
+    s.bar(0, 2, s.w, P::Panel);
+    s.draw(2, 1, "FILES", P::Heading);
+    s.draw(11, 1, "< Back", P::Panel, meta(Left));
+    s.draw(20, 1, "Forward >", P::Panel, meta(Right));
+    s.draw(32, 1, "Up", P::Panel, Back);
+    if (s.w >= 80) {
+        s.draw(s.w - 43, 1, "+ Folder", P::Panel, F7);
+        s.draw(s.w - 31, 1, "Find", P::Panel, F4);
+    }
+    s.draw(s.w - 21, 1, tab().split ? "Join" : "Split", P::Panel, F9);
+    s.draw(s.w - 12, 1, " Actions ", P::Bar, F12);
+    int tabwidth = max(10, min(27, (s.w - 7) / int(state.count)));
+    int x = 1;
+    unsigned first = state.active >= unsigned((s.w - 7) / tabwidth)
+                         ? state.active - unsigned((s.w - 7) / tabwidth) + 1
+                         : 0;
+    for (unsigned i = first; i < state.count && x + tabwidth <= s.w - 4; i++) {
+        auto u = state.tabs[i].pane().history.path();
+        auto style = i == state.active ? P::Selected : P::Panel;
+        s.bar(x, 3, tabwidth - 1, style, tab_hit + int(i));
+        s.draw(x + 2, 3, u == "/" ? View("Computer") : base(u), style, tab_hit + int(i),
+               tabwidth - 4);
+        x += tabwidth;
+    }
+    s.draw(s.w - 4, 3, " + ", P::Panel, ctrl('t'));
+    int margin = state.sidebar && s.w >= 85 ? 22 : 0;
+    if (margin) {
+        for (int i = 4; i < s.h - 2; i++)
+            s.bar(0, i, margin, P::Panel);
+        s.draw(2, 4, "PLACES", P::Hint);
+        int row = 5;
+        auto place = [&](View label, View target, int hit) {
+            if (row >= s.h - 4) return;
+            auto style = path() == target ? P::Selected : P::Panel;
+            s.bar(1, row, margin - 2, style, hit);
+            s.draw(3, row, label, style, hit, margin - 5);
+            row++;
+        };
+        for (int i = 0; i < 7; i++)
+            place(places[i], special[i], place_hit + i);
+        if (state.pinned && row < s.h - 5) {
+            s.draw(2, ++row, "BOOKMARKS", P::Hint);
+            row++;
+            for (unsigned i = 0; i < state.pinned; i++)
+                place(base(state.bookmarks[i]), state.bookmarks[i], pin_hit + int(i));
+        }
+        if (state.recents && row < s.h - 5) {
+            s.draw(2, ++row, "RECENT", P::Hint);
+            row++;
+            for (unsigned i = 0; i < state.recents; i++)
+                place(state.recent[i].view() == "/" ? View("Computer") : base(state.recent[i]),
+                      state.recent[i], recent_hit + int(i));
+        }
+    }
+    if (tab().split) {
+        int width = (s.w - margin) / 2;
+        draw_list(0, margin, width - 1);
+        draw_list(1, margin + width, s.w - margin - width);
+    } else
+        draw_list(0, margin, s.w - margin);
+    s.bar(0, s.h - 2, s.w, P::Panel);
+    auto &l = list();
+    Line details;
+    if (worker) {
+        details.add(verbs[unsigned(work.op)])
+            .add("    ")
+            .number(__atomic_load_n(&channel->completed, __ATOMIC_ACQUIRE))
+            .ch('/')
+            .number(work.count)
+            .add("    ")
+            .add(summary(__atomic_load_n(&channel->bytes, __ATOMIC_RELAXED)))
+            .add("    Esc cancels");
+    } else if (!status.empty())
+        details.add(part(status, 0, 500));
+    else if (l.loading)
+        details.add("Loading...");
+    else {
+        details.number(l.size).add(l.size == 1 ? " item" : " items");
+        if (auto marked = l.marked()) details.add("    ").number(marked).add(" selected");
+        if (l.partial) details.add("    Partial listing");
+    }
+    s.draw(2, s.h - 2, details, l.partial ? P::Warning : P::Panel, 0, s.w - 44);
+    s.draw(s.w - 39, s.h - 2, "Details", P::Panel, ctrl('1'));
+    s.draw(s.w - 28, s.h - 2, "Icons", P::Panel, ctrl('2'));
+    s.draw(s.w - 19, s.h - 2, "Compact", P::Panel, ctrl('3'));
+    s.draw(s.w - 9, s.h - 2,
+           state.appearance == 1   ? "Day"
+           : state.appearance == 2 ? "Night"
+                                   : "System",
+           P::Accent, F10);
+    s.bar(0, s.h - 1, s.w, P::Field);
+    s.draw(2, s.h - 1,
+           "F1 Help    F2 Rename    F3 Preview    F4 Search    F6 Move    F8 Trash    F12 Actions",
+           P::Field, 0, s.w - 4);
+    if (dialog != Dialog::None) draw_dialog();
+}
+} // namespace files

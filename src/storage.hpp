@@ -1,0 +1,78 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "system.hpp"
+namespace files {
+enum class Op {
+    Folder,
+    Empty,
+    Sparse,
+    Rename,
+    HardLink,
+    SymLink,
+    Mode,
+    Copy,
+    Move,
+    Trash,
+    Restore,
+    Delete,
+    Zip,
+    Extract
+};
+inline constexpr View verbs[] = {"folder",  "new-file",    "sparse", "rename", "hard-link",
+                                 "symlink", "permissions", "copy",   "move",   "trash",
+                                 "restore", "delete",      "zip",    "extract"};
+enum class Conflict { Ask, Keep, Skip, Replace };
+constexpr unsigned batch_limit = 512;
+struct Source {
+    Path path;
+    os::Info id{};
+    bool capture(View name) {
+        path.assign(name);
+        return leaf(base(path)) && path.view().starts_with('/') && !os::stat(path, id);
+    }
+};
+struct Request {
+    Op op{};
+    Conflict conflict{};
+    Path destination;
+    U64 parameter{};
+    unsigned count{};
+    Source items[batch_limit];
+};
+struct Outcome {
+    long error{};
+    unsigned completed{}, skipped{};
+    Path target, retained;
+    bool uncertain{};
+};
+struct Channel {
+    alignas(8) U64 bytes;
+    alignas(4) unsigned completed, stop, ready;
+    Outcome result;
+    void advance(U64 n) { __atomic_fetch_add(&bytes, n, __ATOMIC_RELAXED); }
+    bool cancelled() const { return __atomic_load_n(&stop, __ATOMIC_ACQUIRE); }
+};
+Outcome perform(const Request &request, Channel &progress);
+View describe(long status);
+struct Pending {
+    Line id, kind;
+    Path source, destination;
+};
+class Journal {
+    os::Fd log, dir;
+    long end{};
+    bool append(View line);
+    bool scan(Pending *operations, unsigned &count);
+
+  public:
+    bool open();
+    bool inspect(Pending *operations, unsigned &count);
+    bool start(Pending &op);
+    bool finish(const Pending &op, long code, bool changed);
+};
+Path trash_folder();
+bool original_path(View trashed, Path &original);
+long zip_write(int input, const char *name, int stage, Channel &channel);
+long zip_read(int input, const char *name, int stage, Channel &channel);
+bool archive_list(int fd, Text<32768> &dest);
+} // namespace files

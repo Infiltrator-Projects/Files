@@ -1,0 +1,451 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "browser.hpp"
+#include <linux/inotify.h>
+namespace files {
+using namespace os;
+void Browser::init(int argc, char **argv, int start_index, bool snapshot) {
+    places[0] = "Computer";
+    special[0].assign("/");
+    places[1] = "Home";
+    special[1] = home();
+    places[2] = "Desktop";
+    special[2] = join(home(), "Desktop");
+    places[3] = "Documents";
+    special[3] = join(home(), "Documents");
+    places[4] = "Downloads";
+    special[4] = join(home(), "Downloads");
+    places[5] = "Volumes";
+    special[5].assign("/Volumes");
+    places[6] = "Trash";
+    special[6] = trash_folder();
+    if (!snapshot) (void)state.restore();
+    if (start_index < argc) {
+        state.count = 0;
+        Path root = cwd();
+        for (int i = start_index; i < argc; i++) {
+            Path arg = argument(root, argv[i]);
+            Info f{};
+            if (!arg.good || os::stat(arg, f)) {
+                notice("A requested location could not be opened.");
+                continue;
+            }
+            if (!state.add(folder(f) ? arg.view() : parent(arg))) break;
+            if (!folder(f)) pane().history.visits[0].focus.assign(base(arg));
+        }
+    }
+    if (!state.count) state.add("/");
+    if (!state.can_save) notice("The previous session is unreadable. It will be preserved.");
+    refresh(true);
+    if (!snapshot) {
+        Map pending(64 * sizeof(Pending));
+        Journal journal;
+        unsigned count = 0;
+        auto records = reinterpret_cast<Pending *>(pending.p);
+        if (!records || !journal.open() || !journal.inspect(records, count))
+            notice("Cannot inspect the journal. Check permissions or active operations.");
+        else if (count) {
+            body.reset();
+            for (unsigned i = 0; i < count; i++)
+                if (body.used + 9000 < sizeof(body.data))
+                    body.add(records[i].kind)
+                        .add("\n   From  ")
+                        .add(records[i].source)
+                        .add("\n   To    ")
+                        .add(records[i].destination)
+                        .add("\n\n");
+            dialog = Dialog::Info;
+            title.assign("Unfinished operations   /   Check both locations before proceeding");
+        }
+    }
+}
+void Browser::save_view() {
+    for (unsigned i = 0; i <= unsigned(tab().split); i++) {
+        auto &l = lists[i];
+        auto &p = tab().panes[i];
+        auto &visit = p.history.visits[p.history.pos];
+        if (l.loading || l.error || p.recursive || p.history.path() != l.location.view()) continue;
+        visit.first = l.first;
+        visit.focus.reset();
+        if (l.size) visit.focus.assign(l.name(l.cursor));
+    }
+    schedule();
+}
+void Browser::refresh(bool switch_tab) {
+    monitor.reset(int(sys(__NR_inotify_init1, O_CLOEXEC | O_NONBLOCK)));
+    for (unsigned i = 0; i < 2; ++i) {
+        List &l = lists[i];
+        auto &p = tab().panes[i];
+        auto &h = p.history;
+        if (i == 1 && !tab().split) {
+            l.cancel();
+            l.location.reset();
+            continue;
+        }
+        if (switch_tab) l.location.reset();
+        l.first = h.visits[h.pos].first;
+        l.focus.assign(h.visits[h.pos].focus);
+        l.start(h.path(), p.filter, state.options, p.recursive);
+        if (monitor)
+            sys(__NR_inotify_add_watch, monitor.n, h.visits[h.pos].directory.c(),
+                IN_ATTRIB | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_CLOSE_WRITE |
+                    IN_DELETE_SELF | IN_MOVE_SELF);
+    }
+    refresh_at = 0;
+    redraw = true;
+}
+void Browser::go(View location, View select_name) {
+    Path stable_path(location);
+    Path focus(select_name);
+    Info s{};
+    if (stable_path.empty() || os::stat(stable_path, s) || !folder(s)) {
+        notice("This folder is unavailable.");
+        return;
+    }
+    save_view();
+    auto &p = pane();
+    auto &h = p.history;
+    p.filter.reset();
+    p.recursive = false;
+    h.go(stable_path);
+    if (!focus.empty()) h.visits[h.pos].focus.assign(focus);
+    state.remember(stable_path);
+    status.reset();
+    refresh();
+}
+void Browser::step(int delta) {
+    save_view();
+    if (!pane().history.step(delta)) return;
+    pane().filter.reset();
+    pane().recursive = false;
+    status.reset();
+    refresh();
+}
+void Browser::new_tab(View target) {
+    Path p(target);
+    save_view();
+    if (!state.add(p)) {
+        notice("This window has reached 16 tabs.");
+        return;
+    }
+    refresh(true);
+}
+void Browser::close_tab() {
+    if (state.count == 1) {
+        running = false;
+        return;
+    }
+    for (unsigned i = state.active + 1; i < state.count; i++)
+        state.tabs[i - 1] = state.tabs[i];
+    --state.count;
+    state.active = min(state.active, state.count - 1);
+    schedule();
+    refresh(true);
+}
+void Browser::poll() {
+    for (unsigned i = 0; i <= unsigned(tab().split); i++)
+        if (lists[i].collect(state.options)) redraw = true;
+    if (monitor) {
+        char events[8192];
+        if (read(monitor.n, events, sizeof events) > 0) refresh_at = now() + 240;
+    }
+    if (worker) {
+        int exitcode = 0;
+        auto pid = sys(__NR_wait4, worker, &exitcode, 1, 0);
+        if (pid > 0 || pid == -ECHILD) {
+            worker = 0;
+            if (exitcode || !__atomic_load_n(&channel->ready, __ATOMIC_ACQUIRE)) {
+                notice("Worker stopped. Inspect both locations and the journal.");
+                refresh();
+            } else
+                result();
+            redraw = true;
+        } else if (now() - last_paint > 180)
+            redraw = true;
+    }
+    if (refresh_at && now() >= refresh_at && !worker && !lists[0].loading && !lists[1].loading &&
+        dialog == Dialog::None) {
+        save_view();
+        refresh();
+    }
+    if (dirty && now() >= save_at && !worker && dialog == Dialog::None) {
+        save_view();
+        dirty = false;
+        if (!state.store()) notice("Session could not be saved.");
+    }
+}
+void Browser::activate() {
+    auto &l = list();
+    if (!l.size) return;
+    auto selected = l.full(l.cursor);
+    if (pane().recursive) {
+        go(parent(selected), base(selected));
+        return;
+    }
+    if (folder(l.item(l.cursor).id))
+        go(selected);
+    else
+        inspect_item(true);
+}
+void Browser::prompt(Dialog which, View heading, View initial) {
+    dialog = which;
+    title.assign(heading);
+    input.assign(initial);
+    redraw = true;
+}
+void Browser::show(Dialog which, View heading, View message) {
+    title.assign(heading);
+    dialog = which;
+    body.assign(message);
+    scroll = 0;
+    redraw = true;
+}
+void Browser::capture(Op op, bool stash) {
+    if (worker) {
+        notice("An operation is already running.");
+        return;
+    }
+    auto &l = list();
+    auto &r = stash ? clipboard : work;
+    r.op = op;
+    r.count = 0;
+    r.conflict = Conflict::Ask;
+    r.destination.reset();
+    r.parameter = 0;
+    if (creating(op)) {
+        Source &s = r.items[0];
+        s.path.assign(path());
+        if (os::stat(s.path, s.id) || !folder(s.id)) {
+            notice("Choose a folder.");
+            return;
+        }
+        r.count = 1;
+    } else {
+        auto count = l.marked();
+        if (count > batch_limit) {
+            notice("Choose up to 512 items.");
+            return;
+        }
+        if (!l.size || l.loading || pane().recursive) {
+            notice("Select items in their original folder first.");
+            return;
+        }
+        for (unsigned i = 0; i < l.size; i++)
+            if (count ? l.item(i).marked : i == l.cursor) {
+                auto &s = r.items[r.count++];
+                s.path = l.full(i);
+                s.id = l.item(i).id;
+            }
+    }
+    if (stash) {
+        Line m;
+        m.number(r.count).add(op == Op::Move ? " ready to move" : " ready to copy");
+        notice(m);
+        return;
+    }
+    if (r.count != 1 && op != Op::Copy && op != Op::Move && op != Op::Trash && op != Op::Delete &&
+        op != Op::Restore) {
+        notice("Select a single item.");
+        return;
+    }
+    switch (op) {
+    case Op::Folder:
+        prompt(Dialog::Folder, "New folder");
+        return;
+    case Op::Empty:
+        prompt(Dialog::Empty, "New file");
+        return;
+    case Op::Sparse:
+        prompt(Dialog::Sparse, "Sparse file    /    Size in bytes, a space, then the name");
+        return;
+    case Op::Rename:
+        prompt(Dialog::Rename, "Rename", base(r.items[0].path));
+        return;
+    case Op::HardLink:
+        prompt(Dialog::Hard, "New hard link");
+        return;
+    case Op::SymLink:
+        prompt(Dialog::Soft, "New symbolic link");
+        return;
+    case Op::Mode: {
+        Line mode;
+        mode.number(r.items[0].id.st_mode & 0777, 8, 3);
+        prompt(Dialog::Mode, "Permissions    /    Octal mode", mode);
+        return;
+    }
+    case Op::Trash:
+    case Op::Delete: {
+        Line m;
+        m.add(op == Op::Delete ? "Permanently delete " : "Move to Trash    ")
+            .number(r.count)
+            .add(r.count == 1 ? " item?" : " items?");
+        Text<32768> details;
+        for (unsigned i = 0; i < r.count && details.used < 29000; i++)
+            details.add(r.items[i].path).ch('\n');
+        show(op == Op::Delete ? Dialog::Erase : Dialog::Trash, m, details);
+        return;
+    }
+    case Op::Copy:
+    case Op::Move: {
+        auto other = tab().split ? tab().panes[1 - tab().active].history.path() : path();
+        prompt(op == Op::Copy ? Dialog::CopyTo : Dialog::MoveTo,
+               op == Op::Copy ? "Copy to folder" : "Move to folder", other);
+        return;
+    }
+    case Op::Extract:
+    case Op::Zip:
+        r.destination.assign(path());
+        break;
+    default:
+        break;
+    }
+    start();
+}
+void Browser::start() {
+    if (worker) return;
+    dialog = Dialog::None;
+    if (!shared.allocate(sizeof(Channel))) {
+        notice("Insufficient memory.");
+        return;
+    }
+    channel = ::new (shared.data) Channel{};
+    worker = sys(__NR_fork);
+    if (worker < 0) {
+        worker = 0;
+        notice("Could not start file operation.");
+        return;
+    }
+    if (!worker) {
+        channel->result = perform(work, *channel);
+        __atomic_store_n(&channel->ready, 1, __ATOMIC_RELEASE);
+        quit(0);
+    }
+    status.reset();
+    redraw = true;
+}
+void Browser::result() {
+    auto &r = channel->result;
+    if (r.error == -EEXIST && !r.completed && !r.uncertain && work.conflict == Conflict::Ask &&
+        (work.op == Op::Copy || work.op == Op::Move)) {
+        show(Dialog::Conflict, "Destination conflict",
+             "K   Keep both\nS   Skip conflicts\nR   Replace existing items\n\nEsc cancels the "
+             "batch.");
+        return;
+    }
+    save_view();
+    if (r.error) {
+        Text<32768> details;
+        details.add(describe(r.error));
+        if (r.uncertain) details.add("\nInspect the source and destination.");
+        if (r.completed) details.add("\nAlready completed    ").number(r.completed);
+        if (!r.retained.empty()) details.add("\nRetained at    ").add(r.retained);
+        show(Dialog::Info, "Operation stopped", details);
+    } else {
+        if (work.op == Op::Move && clipboard.op == Op::Move) clipboard.count = 0;
+        Line message;
+        message.number(r.completed).add(" completed");
+        if (r.skipped) message.add("    ").number(r.skipped).add(" skipped");
+        notice(message);
+        for (unsigned i = 0; i <= unsigned(tab().split); i++) {
+            auto &h = tab().panes[i].history;
+            if (parent(r.target) == h.path()) h.visits[h.pos].focus.assign(base(r.target));
+            lists[i].clear();
+        }
+    }
+    refresh();
+}
+void Browser::complete() {
+    auto which = dialog;
+    dialog = Dialog::None;
+    if (input.empty() && which != Dialog::Filter && which != Dialog::Search) {
+        notice("Enter a valid value.");
+        return;
+    }
+    if (which == Dialog::PathEntry || which == Dialog::CopyTo || which == Dialog::MoveTo) {
+        auto target = argument(path(), input);
+        if (which == Dialog::PathEntry) {
+            Info s{};
+            if (!os::stat(target, s) && !folder(s))
+                go(parent(target), base(target));
+            else
+                go(target);
+        } else {
+            work.destination = target;
+            start();
+        }
+        return;
+    }
+    if (which == Dialog::Search || which == Dialog::Filter) {
+        if (input.used > 510) {
+            notice("Shorten the search.");
+            return;
+        }
+        save_view();
+        pane().recursive = which == Dialog::Search;
+        pane().filter.assign(input);
+        refresh();
+        return;
+    }
+    if (which == Dialog::Mode) {
+        if (!parse(input, work.parameter, 8) || work.parameter > 0777) {
+            notice("Enter an octal mode such as 640.");
+            return;
+        }
+    } else {
+        View name = input;
+        if (which == Dialog::Sparse && !parse(field(name, ' '), work.parameter)) {
+            notice("Invalid size.");
+            return;
+        }
+        if (!leaf(name)) {
+            notice("Enter one name without a slash.");
+            return;
+        }
+        work.destination = join(path(), name);
+    }
+    start();
+}
+int desktop(int argc, char **argv) {
+    bool tty = argc > 1 && View(argv[1]) == "--terminal";
+    bool snapshot = argc > 1 && View(argv[1]) == "--snapshot";
+    Map memory(sizeof(Browser));
+    if (!memory.p) return 1;
+    auto &app = *::new (memory.p) Browser{};
+    Display display;
+    if (!snapshot && !display.open(tty, app.screen)) {
+        print("Files requires a local X11 display or an interactive terminal.\n", 2);
+        app.~Browser();
+        return 1;
+    }
+    app.init(argc, argv, (tty || snapshot) ? 2 : 1, snapshot);
+    if (snapshot) {
+        while (app.list().loading) {
+            app.poll();
+            wait(nullptr, 0, 2);
+        }
+        app.paint();
+        app.screen.dump();
+        int rc = app.list().error ? 1 : 0;
+        app.~Browser();
+        return rc;
+    }
+    bool connected = true;
+    while (app.running || app.worker) {
+        app.poll();
+        if (app.redraw && connected) {
+            app.paint();
+            connected = display.render(app.screen);
+            if (!connected) app.running = false;
+        }
+        if (!app.running) {
+            if (app.worker) wait(nullptr, 0, 20);
+            continue;
+        }
+        auto e = display.next(app.list().loading ? 12 : 100, app.screen);
+        if (e.key) app.input_event(e);
+    }
+    app.save_view();
+    (void)app.state.store();
+    app.~Browser();
+    return 0;
+}
+} // namespace files

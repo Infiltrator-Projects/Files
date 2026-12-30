@@ -1,0 +1,554 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "browser.hpp"
+
+namespace files {
+using namespace os;
+namespace {
+struct Choice {
+    int action;
+    View text;
+};
+constexpr Choice actions_list[] = {
+    {F2, "Rename                          F2"},
+    {F3, "Quick look                      Space"},
+    {meta(Enter), "Properties                      Alt+Enter"},
+    {ctrl('c'), "Copy                            Ctrl+C"},
+    {ctrl('x'), "Cut                             Ctrl+X"},
+    {ctrl('v'), "Paste                           Ctrl+V"},
+    {ctrl('y'), "Copy to folder                  Ctrl+Y"},
+    {F6, "Move to folder                  F6"},
+    {F7, "New folder                      F7"},
+    {ctrl('n'), "New empty file                  Ctrl+N"},
+    {ctrl('s'), "New sparse file                 Ctrl+S"},
+    {ctrl('k'), "Create symbolic link            Ctrl+K"},
+    {ctrl('j'), "Create hard link                Ctrl+J"},
+    {ctrl('m'), "Change permissions              Ctrl+M"},
+    {ctrl('z'), "Create ZIP                      Ctrl+Z"},
+    {ctrl('e'), "Extract ZIP                     Ctrl+E"},
+    {F8, "Move to Trash                   Delete"},
+    {ctrl('u'), "Restore from Trash              Ctrl+U"},
+    {shift | DeleteKey, "Delete permanently              Shift+Delete"},
+    {F4, "Search in subfolders            F4"},
+    {F9, "Split view                      F9"},
+    {ctrl('d'), "Toggle bookmark                 Ctrl+D"},
+    {F10, "Change appearance               F10"},
+    {F1, "Keyboard shortcuts              F1"}};
+constexpr View help =
+    "Navigate\n"
+    "Enter opens a folder or previews a file. Backspace goes up.\n"
+    "Alt+Left / Right goes back and forward. Ctrl+L edits a path.\n"
+    "Ctrl+T opens a tab, Ctrl+W closes it. Ctrl+PageUp / PageDown switches tabs.\n"
+    "F9 splits the view. Tab changes the active side.\n\n"
+    "Find\n"
+    "Ctrl+F filters this folder. F4 searches below it. Esc clears.\n"
+    "Use =name, *.txt, file:notes, dir:work, text:words or >4096 and <4096 for size.\n"
+    "Enter reveals a search result in its parent folder.\n\n"
+    "Organise\n"
+    "Insert toggles selection. Shift+arrows extends it. Ctrl+A selects all.\n"
+    "Ctrl+C / X / V copies, cuts and pastes inside Files. F2 renames.\n"
+    "F7 creates a folder. F8 moves to Trash. Ctrl+U restores.\n"
+    "F3 previews a file. Alt+Enter shows properties.\n\n"
+    "Appearance\n"
+    "Ctrl+1, 2 or 3 changes view. Ctrl+B toggles Places. Ctrl+H shows hidden files.\n"
+    "F10 changes the theme. Ctrl+G sorts folders first. Ctrl+I toggles extensions.\n"
+    "F5 refreshes. F12 opens the action menu. Ctrl+Q quits.";
+} // namespace
+void Browser::menu() {
+    action_count = menu_pos = 0;
+    body.reset();
+    for (const auto &option : actions_list) {
+        actions[action_count++] = option.action;
+        body.add(option.text).ch('\n');
+    }
+    title.assign("File actions");
+    dialog = Dialog::Menu;
+    scroll = 0;
+    redraw = true;
+}
+void Browser::inspect_item(bool preview) {
+    auto &l = list();
+    if (!l.size) return;
+    auto target = l.full(l.cursor);
+    Info id{};
+    if (os::stat(target, id) || !stable(id, l.item(l.cursor).id)) {
+        notice("Item changed. Refresh the folder.");
+        return;
+    }
+    dialog = Dialog::Preview;
+    title.assign(base(target));
+    body.reset();
+    scroll = 0;
+    if (!preview || !regular(id)) {
+        body.add("Path           ")
+            .add(target)
+            .add("\nType           ")
+            .add(folder(id)    ? "Folder"
+                 : link(id)    ? "Symbolic link"
+                 : regular(id) ? "Regular file"
+                               : "Special item")
+            .add("\nSize           ")
+            .number(id.st_size)
+            .add(" bytes\nDisk usage     ")
+            .number(id.st_blocks * 512)
+            .add(" bytes")
+            .add("\nPermissions    ")
+            .number(id.st_mode & 07777, 8, 4)
+            .add("\nOwner / group  ")
+            .number(id.st_uid)
+            .add(" / ")
+            .number(id.st_gid)
+            .add("\nModified       ")
+            .add(timestamp(id.st_mtime))
+            .add("\nDevice         ")
+            .number(id.st_dev)
+            .add("\nInode          ")
+            .number(id.st_ino);
+        if (link(id)) {
+            char buf[4096];
+            auto n = sys(__NR_readlinkat, AT_FDCWD, target.c(), buf, sizeof buf);
+            if (n > 0) body.add("\nLink target    ").add(View(buf, size_t(n)));
+        }
+        if (path() == trash_folder().view()) {
+            Path original;
+            if (original_path(target, original)) body.add("\nOriginal       ").add(original);
+        }
+        return;
+    }
+    auto input_file = os::open(target);
+    Info held{};
+    if (!input_file || !inspect(input_file.n, held) || !stable(id, held)) {
+        body.add("Cannot open this file.");
+        return;
+    }
+    if (target.view().ends_with(".zip")) {
+        if (!archive_list(input_file.n, body))
+            body.assign("This ZIP archive is unsupported or invalid.");
+        return;
+    }
+    char bytes[30000];
+    auto count = read(input_file.n, bytes, sizeof bytes);
+    if (count < 0) {
+        body.add("Read failed.");
+        return;
+    }
+    View sample(bytes, size_t(count));
+    if (valid_utf8(sample) && sample.find('\0') == sample.npos) {
+        body.add(sample);
+        if (id.st_size > count) body.add("\n\n[Preview limited to 30,000 bytes]");
+    } else {
+        for (size_t i = 0; i < min(sample.size(), size_t(4096)); i += 16) {
+            body.number(i, 16, 8).add("   ");
+            auto line = part(sample, i, 16);
+            for (char c : line)
+                body.number(Byte(c), 16, 2).ch(' ');
+            body.add("  ");
+            for (char c : line)
+                body.ch(c >= 32 && c < 127 ? c : '.');
+            body.ch('\n');
+        }
+    }
+    if (body.empty()) body.add("Empty file");
+}
+void Browser::input_event(Event event) {
+    redraw = true;
+    int k = event.key, key = k & 65535;
+    bool ctrl_down = k & control, ext = k & shift;
+    if (key == Close) {
+        running = false;
+        return;
+    }
+    if (key == Redraw) return;
+    int hit = 0;
+    if (key == Click && event.y >= 0 && event.x >= 0 && event.x < screen.w && event.y < screen.h)
+        hit = screen.grid[event.y][event.x].hit;
+    if (dialog != Dialog::None) {
+        if (k == Esc) {
+            dialog = Dialog::None;
+            return;
+        }
+        if (dialog == Dialog::Menu) {
+            if (key == Click && hit >= menu_hit && hit < menu_hit + int(action_count)) {
+                menu_pos = unsigned(hit - menu_hit);
+                k = Enter;
+            }
+            if (k == Up || k == WheelUp) {
+                if (menu_pos) --menu_pos;
+                return;
+            }
+            if (k == Down || k == WheelDown) {
+                menu_pos = min(action_count - 1, menu_pos + 1);
+                return;
+            }
+            if (k != Enter) return;
+            auto next = actions[menu_pos];
+            dialog = Dialog::None;
+            input_event({next});
+            return;
+        }
+        if (key == Click) {
+            if (hit == Esc) {
+                dialog = Dialog::None;
+                return;
+            }
+            if (hit == Enter)
+                k = Enter;
+            else
+                return;
+        }
+        if (dialog == Dialog::Help || dialog == Dialog::Info || dialog == Dialog::Preview) {
+            if (k == Down || k == WheelDown || k == PgDown)
+                scroll += k == PgDown ? 10 : 2;
+            else if (k == Up || k == WheelUp || k == PgUp)
+                scroll = max(0, scroll - (k == PgUp ? 10 : 2));
+            else if (k == ' ' || k == Enter || k == F3)
+                dialog = Dialog::None;
+            return;
+        }
+        if (dialog == Dialog::Trash || dialog == Dialog::Erase) {
+            if (k == Enter || k == 'y') start();
+            return;
+        }
+        if (dialog == Dialog::Conflict) {
+            if (k == 'r') {
+                work.conflict = Conflict::Replace;
+                show(Dialog::Erase, "Replace the existing destinations?",
+                     "Existing items will be removed after the new items have been published.");
+            } else if (k == 'k' || k == 's') {
+                work.conflict = k == 'k' ? Conflict::Keep : Conflict::Skip;
+                start();
+            }
+            return;
+        }
+        if (k == Enter) {
+            complete();
+            return;
+        }
+        if (k == Back) {
+            input.backspace();
+            return;
+        }
+        if (k == ctrl('u') || k == ctrl('a')) {
+            input.reset();
+            return;
+        }
+        if (k >= 32 && k < 256 && input.used + 1 < sizeof input.data) input.ch(char(k));
+        return;
+    }
+    auto &l = list();
+    auto &p = pane();
+    if (key == Click) {
+        if (event.button == 3 && hit < row_hit) {
+            menu();
+            return;
+        }
+        if (hit >= row_hit) {
+            unsigned n = unsigned(hit - row_hit);
+            unsigned side = n / side_stride;
+            n %= side_stride;
+            if (side > unsigned(tab().split) || n >= lists[side].size) return;
+            tab().active = side;
+            auto &target = lists[side];
+            if (ctrl_down) {
+                target.cursor = n;
+                target.item(n).marked = !target.item(n).marked;
+            } else if (event.button != 3 || !target.item(n).marked)
+                target.move(int(n), ext);
+            if (event.button == 3) {
+                menu();
+                return;
+            }
+            if (!ctrl_down && last_hit == hit && now() - last_click < 400) {
+                last_click = 0;
+                activate();
+            } else {
+                last_click = now();
+                last_hit = hit;
+            }
+            return;
+        }
+        if (hit >= recent_hit && hit < recent_hit + int(state.recents)) {
+            go(state.recent[hit - recent_hit]);
+            return;
+        }
+        if (hit >= pin_hit && hit < pin_hit + int(state.pinned)) {
+            go(state.bookmarks[hit - pin_hit]);
+            return;
+        }
+        if (hit >= place_hit && hit < place_hit + 7) {
+            if (hit == place_hit + 6 && !private_dir(special[6])) {
+                notice("Trash is unavailable.");
+                return;
+            }
+            go(special[hit - place_hit]);
+            return;
+        }
+        if (hit >= tab_hit && hit < tab_hit + int(state.count)) {
+            save_view();
+            state.active = unsigned(hit - tab_hit);
+            refresh(true);
+            return;
+        }
+        if (hit > 0) input_event({hit});
+        return;
+    }
+    if (k == ctrl('q')) {
+        running = false;
+        return;
+    }
+    if (k == Esc) {
+        if (worker)
+            __atomic_store_n(&channel->stop, 1, __ATOMIC_RELEASE);
+        else if (!p.filter.empty() || p.recursive) {
+            p.filter.reset();
+            p.recursive = false;
+            refresh();
+        } else if (l.loading) {
+            l.cancel();
+            notice("Cancelled.");
+        } else {
+            l.clear();
+            status.reset();
+        }
+        return;
+    }
+    if (k == ctrl('t')) {
+        new_tab(path());
+        return;
+    }
+    if (k == ctrl('w')) {
+        close_tab();
+        return;
+    }
+    if (k == ctrl(PgUp) || k == ctrl(PgDown) || k == ctrl(TabKey)) {
+        save_view();
+        state.active = (state.active + (k == ctrl(PgUp) ? state.count - 1 : 1)) % state.count;
+        refresh(true);
+        return;
+    }
+    if (k == F9) {
+        save_view();
+        auto &t = tab();
+        t.split = !t.split;
+        if (t.split && !t.panes[1].history.length) t.panes[1] = t.panes[0];
+        t.active = 0;
+        refresh(true);
+        return;
+    }
+    if (k == TabKey && tab().split) {
+        tab().active ^= 1;
+        schedule();
+        return;
+    }
+    if (k == meta(Left)) {
+        step(-1);
+        return;
+    }
+    if (k == meta(Right)) {
+        step(1);
+        return;
+    }
+    if (k == meta(Home)) {
+        go(home());
+        return;
+    }
+    if (k == Back || k == meta(Up)) {
+        go(parent(path()), base(path()));
+        return;
+    }
+    if (k == Enter) {
+        activate();
+        return;
+    }
+    if (k == F1) {
+        show(Dialog::Help, "Files   /   Keyboard shortcuts", help);
+        return;
+    }
+    if (k == F12) {
+        menu();
+        return;
+    }
+    if (k == F3 || k == ' ' || k == meta(Enter)) {
+        inspect_item(k != meta(Enter));
+        return;
+    }
+    if (k == ctrl('l')) {
+        prompt(Dialog::PathEntry, "Location    /    Ctrl+U clears", path());
+        return;
+    }
+    if (k == ctrl('f') || k == '/' || k == F4) {
+        prompt(k == F4 ? Dialog::Search : Dialog::Filter,
+               k == F4 ? "Search subfolders    /    =name   *.txt   text:word   dir:work   >4096"
+                       : "Filter folder",
+               p.filter);
+        return;
+    }
+    if (k == ctrl('a')) {
+        for (unsigned i = 0; i < l.size; i++)
+            l.item(i).marked = true;
+        return;
+    }
+    if (k == Insert && l.size) {
+        l.item(l.cursor).marked = !l.item(l.cursor).marked;
+        if (l.cursor + 1 < l.size) l.cursor++;
+        return;
+    }
+    if (k == ctrl('b')) {
+        state.sidebar = !state.sidebar;
+        schedule();
+        return;
+    }
+    if (k == F10) {
+        state.appearance = (state.appearance + 1) % 3;
+        schedule();
+        return;
+    }
+    if (k == ctrl('i')) {
+        state.options.extensions = !state.options.extensions;
+        schedule();
+        return;
+    }
+    if (k >= ctrl('1') && k <= ctrl('3')) {
+        p.mode = ViewMode(k - ctrl('1'));
+        schedule();
+        return;
+    }
+    if (k == ctrl('d')) {
+        for (unsigned i = 0; i < state.pinned; i++)
+            if (state.bookmarks[i].view() == path()) {
+                for (unsigned j = i + 1; j < state.pinned; j++)
+                    state.bookmarks[j - 1] = state.bookmarks[j];
+                --state.pinned;
+                notice("Bookmark removed.");
+                schedule();
+                return;
+            }
+        if (state.pinned < 32) {
+            state.bookmarks[state.pinned++].assign(path());
+            notice("Bookmarked.");
+            schedule();
+        } else
+            notice("Bookmark list full.");
+        return;
+    }
+    if (k == F5 || k == ctrl('r') || k == ctrl('h') || k == ctrl('g') ||
+        (k >= ctrl('4') && k <= ctrl('7'))) {
+        save_view();
+        auto &o = state.options;
+        if (k == ctrl('h')) o.hidden = !o.hidden;
+        if (k == ctrl('g')) o.folders_first = !o.folders_first;
+        if (k >= ctrl('4') && k <= ctrl('7')) {
+            auto order = Order(k - ctrl('4'));
+            o.reverse = o.sort == order ? !o.reverse : false;
+            o.sort = order;
+        }
+        refresh();
+        return;
+    }
+    if (key == Up || key == Down || key == Left || key == Right || key == Home || key == End ||
+        key == PgUp || key == PgDown || key == WheelUp || key == WheelDown) {
+        int next = int(l.cursor);
+        switch (key) {
+        case Home:
+            next = 0;
+            break;
+        case End:
+            next = int(l.size) - 1;
+            break;
+        case Left:
+            --next;
+            break;
+        case Right:
+            ++next;
+            break;
+        case Up:
+            next -= columns;
+            break;
+        case Down:
+            next += columns;
+            break;
+        case PgUp:
+            next -= page;
+            break;
+        case PgDown:
+            next += page;
+            break;
+        case WheelUp:
+            next -= 3 * columns;
+            break;
+        case WheelDown:
+            next += 3 * columns;
+            break;
+        }
+        l.move(next, ext);
+        return;
+    }
+    if (worker) {
+        notice("Wait for the active operation, or press Esc to cancel.");
+        return;
+    }
+    if (k == ctrl('v')) {
+        if (!clipboard.count) {
+            notice("Copy or cut some items first.");
+            return;
+        }
+        work = clipboard;
+        work.destination.assign(path());
+        start();
+        return;
+    }
+    switch (k) {
+    case ctrl('c'):
+        capture(Op::Copy, true);
+        break;
+    case ctrl('x'):
+        capture(Op::Move, true);
+        break;
+    case ctrl('y'):
+        capture(Op::Copy);
+        break;
+    case F6:
+        capture(Op::Move);
+        break;
+    case F7:
+    case ctrl('n') | shift:
+        capture(Op::Folder);
+        break;
+    case ctrl('n'):
+        capture(Op::Empty);
+        break;
+    case ctrl('s'):
+        capture(Op::Sparse);
+        break;
+    case F2:
+        capture(Op::Rename);
+        break;
+    case ctrl('j'):
+        capture(Op::HardLink);
+        break;
+    case ctrl('k'):
+        capture(Op::SymLink);
+        break;
+    case ctrl('m'):
+        capture(Op::Mode);
+        break;
+    case F8:
+    case DeleteKey:
+        capture(Op::Trash);
+        break;
+    case DeleteKey | shift:
+        capture(Op::Delete);
+        break;
+    case ctrl('u'):
+        capture(Op::Restore);
+        break;
+    case ctrl('z'):
+        capture(Op::Zip);
+        break;
+    case ctrl('e'):
+        capture(Op::Extract);
+        break;
+    default:
+        break;
+    }
+}
+} // namespace files

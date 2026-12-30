@@ -1,0 +1,113 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "storage.hpp"
+#include <new>
+
+namespace files {
+struct Shared {
+    Byte *data{};
+    size_t bytes{};
+    Shared() = default;
+    Shared(const Shared &) = delete;
+    bool allocate(size_t length) {
+        release();
+        long p = os::sys(__NR_mmap, 0, length, 3, 0x21, -1, 0);
+        if (p < 0) return false;
+        data = reinterpret_cast<Byte *>(p);
+        bytes = length;
+        return true;
+    }
+    void release() {
+        if (data) os::sys(__NR_munmap, data, bytes);
+        data = nullptr;
+        bytes = 0;
+    }
+    ~Shared() { release(); }
+};
+struct Entry {
+    os::Info id;
+    unsigned offset;
+    U16 length;
+    bool marked;
+};
+enum class Order { Filename, Size, Modified, Kind };
+enum class ViewMode { Details, Icons, Compact };
+struct Options {
+    bool hidden = false, folders_first = true, reverse = false, extensions = true;
+    Order sort = Order::Filename;
+};
+struct Catalogue {
+    static constexpr unsigned capacity = 100000, space = 16 * 1024 * 1024;
+    unsigned count, used, visited, ready, skipped;
+    long error;
+    Entry rows[capacity];
+    char names[space];
+    View name(unsigned i) const { return {names + rows[i].offset, rows[i].length}; }
+    void scan(View root, View query, const Options &options, bool recursive);
+    void sort(unsigned *order, unsigned n, const Options &options) const;
+};
+struct List {
+    Shared shared;
+    Catalogue *catalogue{};
+    long child{};
+    unsigned size{}, cursor{}, first{}, anchor{};
+    unsigned order[Catalogue::capacity]{};
+    bool loading{}, partial{};
+    long error{};
+    Path focus, location;
+    Name restore[batch_limit];
+    unsigned saved{};
+    bool start(View root, View query, const Options &options, bool recursive);
+    bool collect(const Options &options);
+    void cancel();
+    ~List() { cancel(); }
+    Entry &item(unsigned n) const { return catalogue->rows[order[n]]; }
+    View name(unsigned n) const { return catalogue->name(order[n]); }
+    unsigned marked() const;
+    void clear();
+    bool select(View raw);
+    Path full(unsigned n) const;
+    void move(int pos, bool extend);
+};
+struct Visit {
+    Path directory;
+    Name focus;
+    unsigned first{};
+};
+struct History {
+    Visit visits[32];
+    unsigned pos{}, length{};
+    View path() const { return visits[pos].directory; }
+    void go(View path);
+    bool step(int delta);
+};
+struct Pane {
+    History history;
+    ViewMode mode{};
+    Line filter;
+    bool recursive{};
+};
+struct Tab {
+    Pane panes[2];
+    unsigned active{};
+    bool split{};
+    Pane &pane() { return panes[active]; }
+};
+struct Workspace {
+    static constexpr unsigned limit = 16;
+    Tab tabs[limit];
+    unsigned count{}, active{};
+    Path bookmarks[32], recent[24];
+    unsigned pinned{}, recents{};
+    Options options;
+    int appearance = 0;
+    bool sidebar = true, can_save = true;
+    Tab &tab() { return tabs[active]; }
+    Pane &pane() { return tab().pane(); }
+    bool add(View path);
+    void remember(View path);
+    bool store() const;
+    bool restore();
+};
+bool glob(View name, View pattern);
+} // namespace files

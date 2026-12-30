@@ -1,0 +1,317 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "surface.hpp"
+
+// Local X11 transport. No Xlib, XCB, toolkit, TCP connection or shell.
+// All server-provided lengths are bounded before indexing a reply.
+namespace files {
+using namespace os;
+void terminal_size(Surface &);
+namespace {
+void store(Byte *p, U32 value, int bytes = 4) {
+    while (bytes--) {
+        *p++ = Byte(value);
+        value >>= 8;
+    }
+}
+unsigned load(const Byte *p, int bytes = 4) {
+    unsigned value = 0;
+    while (bytes--)
+        value = value * 256 + p[bytes];
+    return value;
+}
+size_t pad(size_t n) {
+    return (n + 3) & ~size_t(3);
+}
+bool cookie(View display, Byte *dest) {
+    auto auth = env("XAUTHORITY");
+    auto source = os::open(auth.empty() ? join(home(), ".Xauthority").view() : auth);
+    Info s{};
+    if (!source || !inspect(source.n, s) || !regular(s) || !owned(s) || s.st_size < 1 ||
+        s.st_size > 1024 * 1024)
+        return false;
+    Map m(size_t(s.st_size));
+    if (!m.p || !pread(source.n, m.p, m.size, 0)) return false;
+    size_t cursor = 0;
+    auto word = [&] {
+        unsigned n = m.p[cursor] * 256u + m.p[cursor + 1];
+        cursor += 2;
+        return n;
+    };
+    while (cursor + 2 <= m.size) {
+        unsigned family = word();
+        View fields[4];
+        for (auto &f : fields) {
+            if (cursor + 2 > m.size) return false;
+            unsigned n = word();
+            if (n > m.size - cursor) return false;
+            f = View(reinterpret_cast<char *>(m.p + cursor), n);
+            cursor += n;
+        }
+        if ((family == 256 || family == 65535) && fields[1] == display &&
+            fields[2] == "MIT-MAGIC-COOKIE-1" && fields[3].size() == 16) {
+            __builtin_memcpy(dest, fields[3].data(), 16);
+            return true;
+        }
+    }
+    return false;
+}
+int key(unsigned value) {
+    if (value >= 32 && value < 256) return int(value);
+    if (value >= 0xffbe && value <= 0xffc9) return F1 + int(value - 0xffbe);
+    switch (value) {
+    case 0xff08:
+        return Back;
+    case 0xff09:
+    case 0xfe20:
+        return TabKey;
+    case 0xff0d:
+    case 0xff8d:
+        return Enter;
+    case 0xff1b:
+        return Esc;
+    case 0xff50:
+        return Home;
+    case 0xff51:
+        return Left;
+    case 0xff52:
+        return Up;
+    case 0xff53:
+        return Right;
+    case 0xff54:
+        return Down;
+    case 0xff55:
+        return PgUp;
+    case 0xff56:
+        return PgDown;
+    case 0xff57:
+        return End;
+    case 0xffff:
+        return DeleteKey;
+    case 0xff63:
+        return Insert;
+    default:
+        return 0;
+    }
+}
+} // namespace
+bool Display::flush() {
+    bool ok = connected && write(socket.n, buffer, length);
+    length = 0;
+    connected = ok;
+    return ok;
+}
+Byte *Display::request(unsigned op, size_t size, unsigned arg) {
+    size = pad(size);
+    if (size > sizeof buffer) quit(2);
+    if (size + length > sizeof buffer) flush();
+    Byte *p = buffer + length;
+    length += size;
+    __builtin_memset(p, 0, size);
+    p[0] = Byte(op);
+    p[1] = Byte(arg);
+    store(p + 2, U32(size / 4), 2);
+    return p;
+}
+bool Display::reply(Byte *h) {
+    return flush() && exact(socket.n, h, 32) && h[0] == 1;
+}
+U32 Display::atom(View name) {
+    auto p = request(16, 8 + name.size());
+    store(p + 4, U32(name.size()), 2);
+    __builtin_memcpy(p + 8, name.data(), name.size());
+    Byte response[32];
+    return reply(response) && load(response + 4) == 0 ? load(response + 8) : 0;
+}
+bool Display::open(bool force, Surface &s) {
+    View display = env("DISPLAY");
+    if (force || display.empty()) {
+        if (!terminal_init()) return false;
+        terminal_size(s);
+        return true;
+    }
+    if (display.starts_with("unix:")) display.remove_prefix(4);
+    if (!display.starts_with(':')) return false;
+    display.remove_prefix(1);
+    View number = field(display, '.');
+    U64 index = 0;
+    if (!parse(number, index) || index > 65535) return false;
+    socket.reset(int(sys(__NR_socket, 1, 1 | O_CLOEXEC, 0)));
+    if (!socket) return false;
+    struct Address {
+        U16 family;
+        char path[108];
+    } a{1, {}};
+    Line route("/tmp/.X11-unix/X");
+    route.number(index);
+    __builtin_memcpy(a.path, route.c(), route.used + 1);
+    if (sys(__NR_connect, socket.n, &a, route.used + 3)) return false;
+    Byte hello[48] = {'l', 0, 11};
+    bool use_cookie = cookie(number, hello + 32);
+    if (use_cookie) {
+        hello[6] = 18;
+        hello[8] = 16;
+        __builtin_memcpy(hello + 12, "MIT-MAGIC-COOKIE-1", 18);
+    }
+    Byte response[32];
+    if (!write(socket.n, hello, use_cookie ? 48 : 12) || !exact(socket.n, response, 8) ||
+        response[0] != 1)
+        return false;
+    size_t len = load(response + 6, 2) * 4;
+    if (len < 32 || len > sizeof buffer || !exact(socket.n, buffer, len)) return false;
+    auto root_start = 32 + pad(load(buffer + 16, 2)) + 8 * buffer[21];
+    if (root_start + 40 > len || !buffer[20]) return false;
+    auto root = buffer + root_start;
+    U32 root_id = load(root), id = load(buffer + 4);
+    win = id | 1;
+    gc = id | 2;
+    unsigned first = buffer[26], last = buffer[27];
+    if (first < 1 || last < first) return false;
+    pw = min(1152, max(int(load(root + 20, 2)) - 80, 480));
+    ph = min(798, max(int(load(root + 22, 2)) - 100, 280));
+    s.resize(pw / cell_w, ph / cell_h);
+    connected = true;
+    auto k = request(101, 8);
+    k[4] = Byte(first);
+    k[5] = Byte(last - first + 1);
+    if (!reply(response)) return false;
+    size_t width = response[1];
+    len = load(response + 4) * 4;
+    if (width < 1 || len != 4 * width * (last - first + 1) || len > sizeof buffer ||
+        !exact(socket.n, buffer, len))
+        return false;
+    for (unsigned i = first; i <= last; i++)
+        __builtin_memcpy(keys[i], buffer + 4 * (i - first) * width, min(width, size_t(2)) * 4);
+    protocols = atom("WM_PROTOCOLS");
+    close_atom = atom("WM_DELETE_WINDOW");
+    if (!protocols || !close_atom) return false;
+    auto w = request(1, 40);
+    store(w + 4, win);
+    store(w + 8, root_id);
+    store(w + 16, pw, 2);
+    store(w + 18, ph, 2);
+    store(w + 22, 1, 2);
+    store(w + 28, 2 | 2048);
+    store(w + 32, 0x101318);
+    store(w + 36, 1 | 4 | 32768 | 131072);
+    auto pen = request(55, 20);
+    store(pen + 4, gc);
+    store(pen + 8, win);
+    store(pen + 12, 1u << 16);
+    store(pen + 16, 0);
+    auto property = [&](U32 prop, U32 type, int format, const void *data, unsigned bytes) {
+        auto p = request(18, 24 + bytes);
+        store(p + 4, win);
+        store(p + 8, prop);
+        store(p + 12, type);
+        p[16] = Byte(format);
+        store(p + 20, bytes * 8 / unsigned(format));
+        __builtin_memcpy(p + 24, data, bytes);
+    };
+    property(39, 31, 8, "Files", 5);
+    property(67, 31, 8, "files\0Files\0", 12);
+    property(protocols, 4, 32, &close_atom, 4);
+    store(request(8, 8) + 4, win);
+    return flush();
+}
+void Display::paint(U32 fg, U32 bg) {
+    if (colours[0] == fg && colours[1] == bg) return;
+    colours[0] = fg;
+    colours[1] = bg;
+    auto p = request(56, 20);
+    store(p + 4, gc);
+    store(p + 8, 12);
+    store(p + 12, fg);
+    store(p + 16, bg);
+}
+bool Display::render(const Surface &s) {
+    if (tty) {
+        terminal_render(s);
+        return true;
+    }
+    auto rectangle = [&](int x, int y, int width, int height, U32 colour) {
+        paint(colour, colour);
+        auto p = request(70, 20);
+        store(p + 4, win);
+        store(p + 8, gc);
+        store(p + 12, x, 2);
+        store(p + 14, y, 2);
+        store(p + 16, width, 2);
+        store(p + 18, height, 2);
+    };
+    rectangle(0, 0, pw, ph, s.theme->background_rgb);
+    for (int y = 0; y < s.h; y++) {
+        for (int x = 0; x < s.w;) {
+            auto role = s.grid[y][x].paint;
+            int stop = x + 1;
+            while (stop < s.w && stop - x < 240 && s.grid[y][stop].paint == role)
+                ++stop;
+            auto bg = s.paper(role);
+            rectangle(x * cell_w, y * cell_h, (stop - x) * cell_w, cell_h, bg);
+            if (role == Paint::Selected || role == Paint::Mark)
+                rectangle(x * cell_w, y * cell_h, 3, cell_h, s.theme->neutral_accent_rgb);
+            int end = stop;
+            while (end > x && s.grid[y][end - 1].ch == ' ')
+                --end;
+            if (end > x) {
+                paint(s.ink(role), bg);
+                auto p = request(77, 16 + 2 * size_t(end - x), unsigned(end - x));
+                store(p + 4, win);
+                store(p + 8, gc);
+                store(p + 12, x * cell_w, 2);
+                store(p + 14, y * cell_h + 15, 2);
+                for (int j = x; j < end; j++) {
+                    auto c = s.grid[y][j].ch;
+                    p[16 + (j - x) * 2] = Byte(c >> 8);
+                    p[17 + (j - x) * 2] = Byte(c);
+                }
+            }
+            x = stop;
+        }
+    }
+    return flush();
+}
+Event Display::next(int timeout, Surface &s) {
+    if (tty) {
+        int x = s.w, y = s.h;
+        terminal_size(s);
+        if (x != s.w || y != s.h) return {Redraw};
+        return terminal_event(timeout);
+    }
+    Poll poll{socket.n, 1, 0};
+    if (wait(&poll, 1, timeout) < 1) return {};
+    Byte p[32];
+    if (!exact(socket.n, p, sizeof p)) return {Close};
+    auto type = p[0] & 127;
+    if (type == 0) {
+        print("Files received an X11 protocol error.\n", 2);
+        return {Close};
+    }
+    if (type == 33 && load(p + 8) == protocols && load(p + 12) == close_atom) return {Close};
+    if (type == 12 && !load(p + 16, 2)) return {Redraw};
+    if (type == 22) {
+        pw = int(load(p + 20, 2));
+        ph = int(load(p + 22, 2));
+        s.resize(pw / cell_w, ph / cell_h);
+        return {Redraw};
+    }
+    // Synthesised key and pointer events never confirm a destructive action.
+    if (p[0] & 128) return {};
+    unsigned state = load(p + 28, 2);
+    int mods = (state & 4 ? control : 0) | (state & 8 ? alt : 0) | (state & 1 ? shift : 0);
+    if (type == 4)
+        return {(p[1] == 4   ? WheelUp
+                 : p[1] == 5 ? WheelDown
+                             : Click) |
+                    mods,
+                int(load(p + 24, 2)) / cell_w, int(load(p + 26, 2)) / cell_h, p[1]};
+    if (type == 2) {
+        auto map = keys[p[1]];
+        auto sym = load(map, 4);
+        if ((state & 1) && !(state & 12) && load(map + 4, 4)) sym = load(map + 4, 4);
+        int code = key(sym);
+        if (code > 31 && code < 256 && !(mods & (control | alt))) mods = 0;
+        return {code | mods};
+    }
+    return {};
+}
+} // namespace files

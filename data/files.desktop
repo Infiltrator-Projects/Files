@@ -1,11 +1,10 @@
 [Desktop Entry]
-Type=Application
 Name=Files
-Comment=Browse and manage files with Files
+Type=Application
+Comment=Browse folders and organise files
 Exec=/Programs/files %U
-Icon=system-file-manager
 Terminal=false
+Icon=system-file-manager
 Categories=System;FileTools;FileManager;
-Keywords=files;folders;filesystem;manager;
-StartupNotify=true
 MimeType=inode/directory;
+StartupNotify=false

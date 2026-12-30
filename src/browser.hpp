@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "surface.hpp"
+#include "commands.hpp"
+
+namespace files {
+enum class Dialog {
+    None,
+    PathEntry,
+    Filter,
+    Search,
+    Folder,
+    Empty,
+    Sparse,
+    Rename,
+    Mode,
+    Hard,
+    Soft,
+    Trash,
+    Erase,
+    Conflict,
+    Preview,
+    Help,
+    Info,
+    Menu,
+    CopyTo,
+    MoveTo
+};
+struct Browser {
+    Workspace state;
+    Surface screen;
+    List lists[2];
+    Request work, clipboard;
+    Shared shared;
+    Channel *channel{};
+    long worker{};
+    os::Fd monitor;
+    bool running = true, redraw = true, dirty = false, prompt_replace = false;
+    U64 refresh_at{}, save_at{}, last_click{}, last_paint{};
+    int last_hit{}, page{}, columns = 1;
+    Dialog dialog{};
+    Path input, status;
+    Line title;
+    Text<32768> body;
+    View places[7]{};
+    Path special[7];
+    int actions[64]{};
+    unsigned action_count{}, menu_pos{};
+    int scroll{};
+    Tab &tab() { return state.tab(); }
+    Pane &pane() { return state.pane(); }
+    List &list() { return lists[tab().active]; }
+    View path() { return pane().history.path(); }
+    void schedule() {
+        dirty = true;
+        save_at = os::now() + 1200;
+    }
+    void notice(View line) {
+        status.assign(line);
+        redraw = true;
+    }
+    void init(int argc, char **argv, int start, bool snapshot);
+    void refresh(bool switch_tab = false);
+    void save_view();
+    void go(View path, View select = {});
+    void step(int delta);
+    void new_tab(View path);
+    void close_tab();
+    void poll();
+    void input_event(Event event);
+    void activate();
+    void prompt(Dialog which, View caption, View initial = {});
+    void complete();
+    void show(Dialog which, View heading, View message);
+    void inspect_item(bool preview);
+    void menu();
+    void capture(Op operation, bool stash = false);
+    void start();
+    void result();
+    void paint();
+    void draw_list(unsigned side, int left, int width);
+    void draw_dialog();
+};
+inline constexpr int tab_hit = 1000, place_hit = 1100, pin_hit = 1200, recent_hit = 1300,
+                     menu_hit = 1400, row_hit = 2000, side_stride = 100001;
+inline constexpr int ctrl(int key) {
+    return key | control;
+}
+inline constexpr int meta(int key) {
+    return key | alt;
+}
+Line summary(U64 bytes);
+
+} // namespace files

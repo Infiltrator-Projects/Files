@@ -1,0 +1,120 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+exe=$(realpath "$1")
+root=$(mktemp -d)
+trap 'rm -rf -- "$root"' EXIT
+export HOME="$root" XDG_STATE_HOME="$root/state" XDG_DATA_HOME="$root/data"
+unset DISPLAY
+cd "$root"
+act() { "$exe" --file "$@" >/dev/null; }
+reject() { if "$@" >out 2>err; then echo "Unexpected success $*" >&2; exit 1; else status=$?; [[ $status == 1 ]]; fi; }
+check() { printf 'Passed %s\n' "$1"; }
+mkdir source output extra
+act folder source/sub
+act new-file source/sub/empty
+act sparse source/sparse 16384
+test "$(stat -c %s source/sparse)" = 16384
+reject act sparse source/huge 1099511627777
+reject act new-file source/sparse
+test "$(stat -c %s source/sparse)" = 16384
+check creation
+printf 'preserve\n' >source/sub/before
+act rename source/sub/before source/sub/after
+act hard-link source/sub/after source/sub/hard
+act symlink source/sub/after source/sub/symbolic
+test source/sub/hard -ef source/sub/after
+test "$(readlink source/sub/symbolic)" = after
+act permissions source/sub/after 000
+act permissions source/sub/after 640
+test "$(stat -c %a source/sub/after)" = 640
+reject act permissions source/sub/symbolic 777
+reject act permissions source/sub/after 4755
+check identity
+touch source/thing2 source/thing10 source/.private
+"$exe" --list source >visible
+! grep -Fq /.private visible
+"$exe" --list source --all | grep -F /.private
+test "$(grep -n thing2 visible|cut -d: -f1)" -lt "$(grep -n thing10 visible|cut -d: -f1)"
+ln -s .. source/sub/cycle
+"$exe" --find source '=AFTER' |grep -Fqx "$root/source/sub/after"
+"$exe" --find source 'thing?' |grep -Fqx "$root/source/thing2"
+"$exe" --find source/sub 'text:preserve' |grep -Fqx "$root/source/sub/after"
+# The sparse file contains NUL bytes. Content search must flag an incomplete result.
+reject "$exe" --find source 'text:preserve'
+grep -Fqx "$root/source/sub/after" out
+grep -Fq 'Incomplete' err
+check navigation
+act copy source output
+cmp source/sub/after output/source/sub/after
+test "$(readlink output/source/sub/cycle)" = ..
+test "$(stat -c %a output/source/sub/after)" = 640
+test "$(stat -c %y output/source/sub/after)" = "$(stat -c %y source/sub/after)"
+reject act copy source source/sub
+reject act copy source output
+act copy --keep source output
+test -d 'output/source (copy)'
+act copy --skip source output
+act move 'output/source (copy)' extra
+test -f 'extra/source (copy)/sub/after'
+check trees
+echo OLD > output/thing10
+echo NEW > source/thing10
+reject act copy source/thing2 source/thing10 output
+test ! -e output/thing2
+grep -q OLD output/thing10
+act copy --replace source/thing2 source/thing10 output
+grep -q NEW output/thing10
+reject act move --replace source/thing2 source
+test -e source/thing2
+mkdir a b
+touch a/same b/same
+reject act copy a/same b/same output
+test ! -e output/same
+check collisions
+act trash output/thing10
+test ! -e output/thing10
+act restore data/Trash/files/*
+grep -q NEW output/thing10
+reject act delete output/thing10
+act delete --permanent output/thing10
+test ! -e output/thing10
+mkdir output/guard
+reject act delete --permanent output/guard/.
+reject act delete --permanent "file://$root/output/guard/%2e"
+reject act delete --permanent "file://$root/output%2Fguard"
+test -d output/guard
+printf original >"output/a b#%.txt"
+act trash "output/a b#%.txt"
+grep -F 'a%20b%23%25.txt' data/Trash/info/*.trashinfo >/dev/null
+grep -Eq '^DeletionDate=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$' data/Trash/info/*.trashinfo
+act restore data/Trash/files/*
+grep -qx original "output/a b#%.txt"
+check trash
+reject act zip source .
+test ! -e source.zip
+mkdir -p plain/a/b
+echo 'round trip' >plain/a/text
+act zip plain .
+act extract plain.zip output
+test -d output/plain/a/b
+cmp plain/a/text output/plain/a/text
+reject act extract plain.zip output
+test -z "$(find . -name '.files-*' -print -quit)"
+check archives
+"$exe" --pending
+log=state/files/operations.log
+test "$(grep -c $'\tSTART\t' "$log")" = "$(grep -c $'\tEND\t' "$log")"
+printf '100\tprior\tSTART\tcopy\t/old\t/new\npartial' >>"$log"
+if "$exe" --pending >pending; then exit 1; else test "$?" = 2; fi
+grep -q prior pending
+act new-file survived
+! grep -q partial "$log"
+printf 'not a framed record\n' >>"$log"
+reject act new-file forbidden
+test ! -e forbidden
+mv "$log" "$log.saved"
+ln -s "$log.saved" "$log"
+reject act new-file forbidden
+test ! -e forbidden
+check journal

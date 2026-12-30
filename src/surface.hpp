@@ -1,0 +1,109 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "catalogue.hpp"
+#include <infiltratr/design.h>
+namespace files {
+enum Key {
+    None = 0,
+    Esc = 27,
+    Enter = 13,
+    TabKey = 9,
+    Back = 8,
+    Up = 256,
+    Down,
+    Left,
+    Right,
+    PgUp,
+    PgDown,
+    Home,
+    End,
+    DeleteKey,
+    Insert,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+    Click,
+    WheelUp,
+    WheelDown,
+    Redraw,
+    Close
+};
+constexpr int control = 1 << 16, alt = 2 << 16, shift = 4 << 16;
+struct Event {
+    int key{}, x{}, y{}, button{};
+};
+enum class Paint : Byte {
+    Body,
+    Muted,
+    Panel,
+    Heading,
+    Accent,
+    Tab,
+    Selected,
+    Mark,
+    Bar,
+    Field,
+    Warning,
+    Hint,
+    Focus
+};
+struct Cell {
+    U16 ch;
+    Paint paint;
+    int hit;
+};
+struct Surface {
+    static constexpr int columns = 288, lines = 96;
+    int w = 132, h = 36;
+    Cell grid[lines][columns]{};
+    const InfiltratrThemePalette *theme{};
+    void resize(int x, int y) {
+        w = min(columns, max(1, x));
+        h = min(lines, max(1, y));
+    }
+    void bar(int x, int y, int width, Paint paint, int hit = 0) {
+        if (y < 0 || y >= h) return;
+        for (int i = max(x, 0); i < min(w, x + width); i++)
+            grid[y][i] = {' ', paint, hit};
+    }
+    void draw(int x, int y, View text, Paint paint = Paint::Body, int hit = 0, int width = columns);
+    U32 ink(Paint p) const;
+    U32 paper(Paint p) const;
+    void dump() const;
+};
+class Display {
+    os::Fd socket;
+    U32 win{}, gc{}, close_atom{}, protocols{};
+    Byte keys[256][8]{};
+    Byte buffer[65536]{};
+    size_t length{};
+    U32 colours[2]{~0U, ~0U};
+    int pw{}, ph{};
+    int cell_w = 6, cell_h = 21;
+    bool flush();
+    Byte *request(unsigned op, size_t size, unsigned arg = 0);
+    bool reply(Byte *head);
+    U32 atom(View name);
+    void paint(U32 foreground, U32 background);
+    bool terminal_init();
+    void terminal_render(const Surface &s);
+    Event terminal_event(int timeout);
+    bool tty = false, connected = false;
+    alignas(8) Byte saved[128]{};
+
+  public:
+    bool open(bool force_tty, Surface &s);
+    Event next(int timeout, Surface &s);
+    bool render(const Surface &s);
+    ~Display();
+};
+} // namespace files

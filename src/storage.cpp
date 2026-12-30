@@ -1,0 +1,546 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "storage.hpp"
+namespace files {
+using namespace os;
+View describe(long status) {
+    switch (-status) {
+    case 0:
+        return "Completed";
+    case EEXIST:
+        return "A destination already exists";
+    case ENOENT:
+        return "Item no longer exists";
+    case ECANCELED:
+        return "Cancelled";
+    case EPERM:
+    case EACCES:
+        return "Permission denied";
+    case ENOSPC:
+        return "There is no space left";
+    case ENOTDIR:
+        return "Choose a folder";
+    case EINVAL:
+        return "Invalid name or destination";
+    case EROFS:
+        return "Read-only location";
+    case ELOOP:
+        return "Cannot follow this symbolic link";
+    case EBUSY:
+        return "The journal is busy or requires inspection";
+    case EXDEV:
+        return "Cannot cross a mount here";
+    case ENAMETOOLONG:
+        return "Path too long";
+    case E2BIG:
+        return "The operation exceeds its safety limit";
+    case EOPNOTSUPP:
+    case ENOSYS:
+        return "Unsupported operation";
+    case EBADMSG:
+        return "Invalid or damaged input";
+    case ESTALE:
+        return "An item changed during the operation";
+    case EIO:
+        return "Write or verification failed. Inspect both locations";
+    default:
+        return "The operation could not be completed";
+    }
+}
+namespace {
+long move(int a, const char *x, int b, const char *y) {
+    return sys(__NR_renameat2, a, x, b, y, 1);
+}
+long discard(int dir, const char *name, U64 volume, unsigned depth = 0) {
+    Info id{};
+    long rc = info(dir, name, id);
+    if (rc) return rc;
+    if (depth > 96 || volume != id.st_dev) return -EXDEV;
+    if (folder(id)) {
+        Directory list(openat(dir, name, O_DIRECTORY | O_RDONLY));
+        Info actual{};
+        if (!list.fd || !inspect(list.fd.n, actual) || !same(id, actual)) return -ESTALE;
+        View child;
+        while (list.next(child))
+            if ((rc = discard(list.fd.n, child.data(), volume, depth + 1))) return rc;
+        if (list.error) return list.error;
+    }
+    Info final{};
+    if (info(dir, name, final) || !same(id, final)) return -ESTALE;
+    return sys(__NR_unlinkat, dir, name, folder(id) ? AT_REMOVEDIR : 0);
+}
+// Release only an empty directory whose descriptor still identifies the
+// original private workspace. Never recursively clean through its public name.
+struct Stage {
+    int parent_fd = -1;
+    Name name;
+    Fd fd;
+    Info id{};
+    long begin(int root) {
+        U64 suffix = random();
+        if (!suffix) return -EIO;
+        name.add(".files-").number(suffix, 16);
+        parent_fd = root;
+        auto rc = sys(__NR_mkdirat, root, name.c(), 0700);
+        if (rc) return rc;
+        fd = openat(root, name.c(), O_RDONLY | O_DIRECTORY);
+        if (!fd || !inspect(fd.n, id) || !owned(id) || (id.st_mode & 077)) return -EACCES;
+        return 0;
+    }
+    ~Stage() {
+        if (!fd) return;
+        Info s{};
+        if (!info(parent_fd, name.c(), s) && same(s, id))
+            sys(__NR_unlinkat, parent_fd, name.c(), AT_REMOVEDIR);
+    }
+};
+struct Buffers {
+    Byte a[65536], b[65536];
+    char names[65536];
+    long metadata(int input, int output, const Info &s) {
+        auto length = sys(__NR_flistxattr, input, names, sizeof names);
+        if (length < 0 && length != -EOPNOTSUPP) return length;
+        if (sys(__NR_fchmod, output, s.st_mode & 0777)) return -EACCES;
+        for (long i = 0; i < length;) {
+            const char *key = names + i;
+            View k(key);
+            i += long(k.size() + 1);
+            if (k == "security.capability") return -EOPNOTSUPP;
+            long bytes = sys(__NR_fgetxattr, input, key, a, sizeof a);
+            if (bytes < 0) return bytes;
+            long rc = sys(__NR_fsetxattr, output, key, a, bytes, 0);
+            if (rc) return rc;
+            if (sys(__NR_fgetxattr, output, key, b, sizeof b) != bytes ||
+                __builtin_memcmp(a, b, size_t(bytes)))
+                return -EIO;
+        }
+        Time times[2] = {{0, 1073741822}, {long(s.st_mtime), long(s.st_mtime_nsec)}};
+        if (sys(__NR_utimensat, output, 0, times, 0)) return -EIO;
+        Info check{};
+        if (!inspect(output, check) || (check.st_mode & 0777) != (s.st_mode & 0777) ||
+            check.st_mtime != s.st_mtime || check.st_mtime_nsec != s.st_mtime_nsec)
+            return -EIO;
+        return 0;
+    }
+    long tree(int a_dir, const char *src, int b_dir, const char *dest, U64 dev, Channel &progress,
+              bool verify = false, unsigned depth = 0) {
+        if (progress.cancelled()) return -ECANCELED;
+        Info s{}, ident{};
+        long rc = info(a_dir, src, s);
+        if (rc) return rc;
+        if (dev != s.st_dev || depth > 96) return -EXDEV;
+        if (link(s)) {
+            auto n = sys(__NR_readlinkat, a_dir, src, a, sizeof(a) - 1);
+            if (n < 0 || n >= long(sizeof(a) - 1)) return -EIO;
+            a[n] = 0;
+            if (!verify && (rc = sys(__NR_symlinkat, a, b_dir, dest))) return rc;
+            if (sys(__NR_readlinkat, b_dir, dest, b, sizeof b) != n ||
+                __builtin_memcmp(a, b, size_t(n)))
+                return -EIO;
+            return 0;
+        }
+        if (!folder(s) && !regular(s)) return -EOPNOTSUPP;
+        auto from = openat(a_dir, src);
+        if (!from || !inspect(from.n, ident) || !stable(ident, s)) return -ESTALE;
+        if (!verify && folder(s) && (rc = sys(__NR_mkdirat, b_dir, dest, 0700))) return rc;
+        auto to = openat(b_dir, dest,
+                         folder(s) ? O_RDONLY | O_DIRECTORY
+                         : verify  ? O_RDONLY
+                                   : O_CREAT | O_EXCL | O_RDWR);
+        if (!to) return to.n;
+        if (folder(s)) {
+            Directory list(openat(from.n, ".", O_RDONLY | O_DIRECTORY));
+            View child;
+            while (list.next(child)) {
+                if ((rc = tree(from.n, child.data(), to.n, child.data(), dev, progress, verify,
+                               depth + 1)))
+                    return rc;
+            }
+            if (list.error) return list.error;
+            if (verify) {
+                Directory other(openat(to.n, ".", O_RDONLY | O_DIRECTORY));
+                while (other.next(child))
+                    if (info(from.n, child.data(), ident)) return -ESTALE;
+                if (other.error) return other.error;
+            }
+        } else {
+            for (U64 at = 0; at < U64(s.st_size);) {
+                if (progress.cancelled()) return -ECANCELED;
+                size_t n = min<U64>(sizeof a, U64(s.st_size) - at);
+                if (!pread(from.n, a, n, at) || (!verify && !write(to.n, a, n)) ||
+                    !pread(to.n, b, n, at) || __builtin_memcmp(a, b, n))
+                    return -EIO;
+                at += n;
+                if (!verify) progress.advance(n);
+            }
+            if (!inspect(to.n, ident) || ident.st_size != s.st_size) return -EIO;
+        }
+        if (!verify) {
+            if ((rc = metadata(from.n, to.n, s))) return rc;
+            if (!to.sync()) return -EIO;
+        }
+        if (!inspect(from.n, ident) || !stable(s, ident) || s.st_ctime != ident.st_ctime ||
+            s.st_ctime_nsec != ident.st_ctime_nsec)
+            return -ESTALE;
+        return 0;
+    }
+};
+struct Plan {
+    Path output;
+    Info previous{}, directory_id{};
+    bool exists = false, skip = false;
+};
+bool same_dir(int fd, const Info &id) {
+    Info got{};
+    return inspect(fd, got) && same(id, got);
+}
+long check_parent(int fd, const Info &source) {
+    // A lexical prefix test cannot detect an aliased destination.
+    Fd dir = openat(fd, ".", O_RDONLY | O_DIRECTORY);
+    Info here{}, up{};
+    for (unsigned i = 0; i < 1024; i++) {
+        if (!inspect(dir.n, here)) return -EIO;
+        if (same(here, source)) return -EINVAL;
+        dir = openat(dir.n, "..", O_RDONLY | O_DIRECTORY);
+        if (!dir || !inspect(dir.n, up)) return -EACCES;
+        if (same(here, up)) return 0;
+    }
+    return -ELOOP;
+}
+bool duplicate(Plan *list, unsigned n, View dest) {
+    for (unsigned i = 0; i < n; ++i)
+        if (!list[i].skip && list[i].output.view() == dest) return true;
+    return false;
+}
+long plan_all(const Request &r, Plan *plans, Channel &progress) {
+    if (!r.count || r.count > batch_limit) return -EINVAL;
+    for (unsigned i = 0; i < r.count; i++) {
+        if (progress.cancelled()) return -ECANCELED;
+        auto &s = r.items[i];
+        auto &p = plans[i];
+        p = {};
+        Info observed{};
+        if (!s.path.good || (s.path.view() != "/" && !leaf(base(s.path))) ||
+            os::stat(s.path, observed) || !stable(s.id, observed))
+            return -ESTALE;
+        for (unsigned j = 0; j < i; j++)
+            if (beneath(s.path, r.items[j].path) || beneath(r.items[j].path, s.path)) return -EINVAL;
+        View name = base(s.path);
+        switch (r.op) {
+        case Op::Copy:
+        case Op::Move:
+            p.output = join(r.destination, name);
+            break;
+        case Op::Trash: {
+            auto dir = trash_folder();
+            if (!private_dir(dir) || !private_dir(join(parent(dir), "info"))) return -EACCES;
+            Name n;
+            n.number(random(), 16).ch('-').add(part(name, 0, 210));
+            p.output = join(dir, n);
+            break;
+        }
+        case Op::Restore:
+            if (!original_path(s.path, p.output)) return -EBADMSG;
+            break;
+        case Op::Delete:
+        case Op::Mode:
+            p.output = s.path;
+            break;
+        case Op::Zip: {
+            Name n(name);
+            n.add(".zip");
+            p.output = join(r.destination, n);
+            break;
+        }
+        case Op::Extract: {
+            auto stem = name.ends_with(".zip") ? part(name, 0, name.size() - 4) : name;
+            p.output = join(r.destination, stem);
+            break;
+        }
+        default:
+            p.output = r.destination;
+            break;
+        }
+        if (p.output.empty() || p.output.data[0] != '/' || !leaf(base(p.output))) return -EINVAL;
+        auto dir = directory(parent(p.output));
+        if (!dir || !inspect(dir.n, p.directory_id)) return -ENOTDIR;
+        if (r.op == Op::Mode || r.op == Op::Delete) continue;
+        if (folder(s.id) && (r.op == Op::Copy || r.op == Op::Move || r.op == Op::Rename ||
+                             r.op == Op::Trash || r.op == Op::Zip || r.op == Op::Restore)) {
+            if (auto e = check_parent(dir.n, s.id)) return e;
+        }
+        long rc = os::stat(p.output, p.previous);
+        if (rc && rc != -ENOENT) return rc;
+        bool repeated = duplicate(plans, i, p.output);
+        if (!rc || repeated) {
+            if (r.conflict == Conflict::Ask) return -EEXIST;
+            if (r.conflict == Conflict::Skip) {
+                p.skip = true;
+                continue;
+            }
+            if (r.conflict == Conflict::Replace) {
+                if (repeated || !(r.op == Op::Copy || r.op == Op::Move)) return -EEXIST;
+                for (unsigned j = 0; j < r.count; j++)
+                    if (same(p.previous, r.items[j].id) || beneath(r.items[j].path, p.output))
+                        return -EINVAL;
+                p.exists = true;
+            } else {
+                Name original(base(p.output));
+                View v = original;
+                auto dot = v.rfind('.');
+                if (dot == v.npos || !dot || folder(s.id)) dot = v.size();
+                Path parent_dir(parent(p.output));
+                for (unsigned index = 1; index <= 10000; index++) {
+                    Name candidate(part(v, 0, dot));
+                    candidate.add(" (copy");
+                    if (index > 1) candidate.ch(' ').number(index);
+                    candidate.ch(')').add(part(v, dot));
+                    p.output = join(parent_dir, candidate);
+                    if (!p.output.good) return -ENAMETOOLONG;
+                    rc = os::stat(p.output, observed);
+                    if (rc == -ENOENT && !duplicate(plans, i, p.output)) break;
+                    if (rc && rc != -ENOENT) return rc;
+                    if (index == 10000) return -EEXIST;
+                }
+            }
+        }
+    }
+    return 0;
+}
+Path trash_info(View path) {
+    Name n(base(path));
+    n.add(".trashinfo");
+    return join(join(parent(parent(path)), "info"), n);
+}
+bool remember(View old, View trash) {
+    auto info_path = trash_info(trash);
+    auto out = os::open(info_path, O_CREAT | O_EXCL | O_WRONLY);
+    Text<16384> contents;
+    contents.add("[Trash Info]\nPath=");
+    for (char c : old) {
+        if ((lower(c) >= 'a' && lower(c) <= 'z') || digit(c) || View("/-._~").find(c) != View::npos)
+            contents.ch(c);
+        else
+            contents.ch('%').number(Byte(c), 16, 2);
+    }
+    U64 seconds = now(0) / 1000;
+    auto date = timestamp(seconds);
+    if (date.used != 16) return false;
+    date.data[10] = 'T';
+    contents.add("\nDeletionDate=").add(date).ch(':').number(seconds % 60, 10, 2).ch('\n');
+    auto dir = directory(parent(info_path));
+    return out && contents.good && write(out.n, contents.c(), contents.used) && out.sync() &&
+           dir.sync();
+}
+long perform_one(const Source &s, const Plan &p, const Request &r, Channel &progress, Outcome &result,
+                 Buffers &buffer) {
+    auto in = directory(parent(s.path));
+    auto out = directory(parent(p.output));
+    Name old(s.path.view() == "/" ? View(".") : base(s.path)), next(base(p.output));
+    Info current{};
+    if (!in || !out || !same_dir(out.n, p.directory_id) || info(in.n, old.c(), current) ||
+        !stable(s.id, current))
+        return -ESTALE;
+    if (progress.cancelled()) return -ECANCELED;
+    long rc = 0;
+    if (r.op == Op::Mode) {
+        auto h = openat(in.n, old.c(), O_PATH);
+        if (r.parameter > 0777 || !(regular(s.id) || folder(s.id)) || (s.id.st_mode & 07000))
+            return -EINVAL;
+        if (!same_dir(h.n, s.id)) return -ESTALE;
+        rc = sys(__NR_fchmodat2, h.n, "", r.parameter, AT_EMPTY_PATH);
+        if (rc) return rc;
+        return inspect(h.n, current) && (current.st_mode & 0777) == r.parameter ? 0 : -EIO;
+    }
+    if (r.op == Op::Delete) {
+        Stage q;
+        if ((rc = q.begin(in.n))) return rc;
+        if ((rc = move(in.n, old.c(), q.fd.n, "old"))) return rc;
+        result.retained = join(join(parent(s.path), q.name), "old");
+        if (info(q.fd.n, "old", current) || !same(current, s.id)) {
+            if (!move(q.fd.n, "old", in.n, old.c())) result.retained.reset();
+            return -ESTALE;
+        }
+        if (!q.fd.sync() || !in.sync()) return -EIO;
+        if ((rc = discard(q.fd.n, "old", s.id.st_dev))) return rc;
+        result.retained.reset();
+        return q.fd.sync() ? 0 : -EIO;
+    }
+    Stage q;
+    if ((rc = q.begin(out.n))) return rc;
+    bool relocating =
+        r.op == Op::Move || r.op == Op::Rename || r.op == Op::Trash || r.op == Op::Restore;
+    bool direct = relocating && s.id.st_dev == p.directory_id.st_dev;
+    auto prepare = [&]() -> long {
+        if (direct) return 0;
+        switch (r.op) {
+        case Op::Folder:
+            return sys(__NR_mkdirat, q.fd.n, "new", 0755);
+        case Op::Sparse:
+        case Op::Empty: {
+            if (r.parameter > (1ULL << 40)) return -E2BIG;
+            auto f = openat(q.fd.n, "new", O_CREAT | O_EXCL | O_WRONLY);
+            if (!f) return f.n;
+            if (sys(__NR_ftruncate, f.n, r.parameter) || !f.sync()) return -EIO;
+            return 0;
+        }
+        case Op::HardLink: {
+            if (!regular(s.id)) return -EINVAL;
+            auto held = openat(in.n, old.c(), O_PATH);
+            if (!same_dir(held.n, s.id)) return -ESTALE;
+            Line path("/proc/self/fd/");
+            path.number(held.n);
+            return sys(__NR_linkat, AT_FDCWD, path.c(), q.fd.n, "new", AT_SYMLINK_FOLLOW);
+        }
+        case Op::SymLink:
+            return sys(__NR_symlinkat, parent(s.path) == parent(p.output) ? old.c() : s.path.c(),
+                       q.fd.n, "new");
+        case Op::Zip:
+            return zip_write(in.n, old.c(), q.fd.n, progress);
+        case Op::Extract:
+            return zip_read(in.n, old.c(), q.fd.n, progress);
+        default:
+            return buffer.tree(in.n, old.c(), q.fd.n, "new", s.id.st_dev, progress);
+        }
+    };
+    rc = prepare();
+    auto cleanup = [&] {
+        if (!direct) {
+            long err = discard(q.fd.n, "new", p.directory_id.st_dev);
+            if (err && err != -ENOENT) result.retained = join(join(parent(p.output), q.name), "new");
+        }
+    };
+    Info ready = s.id;
+    if (!rc && !direct) rc = info(q.fd.n, "new", ready);
+    if (!rc && progress.cancelled()) rc = -ECANCELED;
+    if (!rc && (!q.fd.sync() || info(in.n, old.c(), current) || !same(current, s.id) ||
+                !same_dir(directory(parent(p.output)).n, p.directory_id)))
+        rc = -ESTALE;
+    if (rc) {
+        cleanup();
+        return rc;
+    }
+    if (r.op == Op::Trash && !remember(s.path, p.output)) {
+        cleanup();
+        return -EIO;
+    }
+    if (p.exists) {
+        if ((rc = move(out.n, next.c(), q.fd.n, "old"))) {
+            cleanup();
+            return rc;
+        }
+        result.retained = join(join(parent(p.output), q.name), "old");
+        if (info(q.fd.n, "old", current) || !stable(current, p.previous) || !q.fd.sync() ||
+            !out.sync())
+            rc = -ESTALE;
+    }
+    if (!rc)
+        rc = direct ? move(in.n, old.c(), out.n, next.c()) : move(q.fd.n, "new", out.n, next.c());
+    if (rc) {
+        if (p.exists && !move(q.fd.n, "old", out.n, next.c())) result.retained.reset();
+        cleanup();
+        return rc;
+    }
+    result.uncertain = true;
+    if (!out.sync() || !q.fd.sync() || (direct && !in.sync()) || info(out.n, next.c(), current) ||
+        !same(current, ready))
+        return -EIO;
+    if (relocating && !direct) {
+        Stage retired;
+        if ((rc = retired.begin(in.n))) return rc;
+        if ((rc = move(in.n, old.c(), retired.fd.n, "source"))) return rc;
+        if (info(retired.fd.n, "source", current) || !stable(current, s.id) || !retired.fd.sync() ||
+            !in.sync())
+            rc = -ESTALE;
+        if (!rc)
+            rc = buffer.tree(retired.fd.n, "source", out.n, next.c(), s.id.st_dev, progress, true);
+        if (!rc && (info(out.n, next.c(), current) || !same(current, ready) ||
+                    !same_dir(directory(parent(p.output)).n, p.directory_id)))
+            rc = -ESTALE;
+        if (rc) {
+            if (move(retired.fd.n, "source", in.n, old.c()))
+                result.retained = join(join(parent(s.path), retired.name), "source");
+            return rc;
+        }
+        if ((rc = discard(retired.fd.n, "source", s.id.st_dev))) {
+            result.retained = join(join(parent(s.path), retired.name), "source");
+            return rc;
+        }
+        if (!retired.fd.sync()) return -EIO;
+    }
+    if (p.exists) {
+        if ((rc = discard(q.fd.n, "old", p.directory_id.st_dev))) return rc;
+        result.retained.reset();
+    }
+    if (r.op == Op::Restore) sys(__NR_unlinkat, AT_FDCWD, trash_info(s.path).c(), 0);
+    result.uncertain = false;
+    return 0;
+}
+} // namespace
+Path trash_folder() {
+    auto data = env("XDG_DATA_HOME");
+    Path dir = data.starts_with('/') ? Path(data) : join(join(home(), ".local"), "share");
+    return join(join(dir, "Trash"), "files");
+}
+bool original_path(View item, Path &out) {
+    if (parent(item) != trash_folder().view()) return false;
+    auto f = os::open(trash_info(item));
+    Info s{};
+    if (!f || !inspect(f.n, s) || !regular(s) || !owned(s)) return false;
+    char buf[16384];
+    long n = read(f.n, buf, sizeof buf);
+    if (n <= 0) return false;
+    View remain(buf, size_t(n));
+    if (field(remain, '\n') != "[Trash Info]") return false;
+    View path = field(remain, '\n');
+    if (!path.starts_with("Path=") || !decode(out, part(path, 5)) || !out.view().starts_with('/'))
+        return false;
+    return out.view() == resolve("/", out).view();
+}
+Outcome perform(const Request &request, Channel &progress) {
+    Outcome result;
+    Journal journal;
+    Map memory(sizeof(Plan) * batch_limit);
+    if (!memory.p) {
+        result.error = -ENOMEM;
+        return result;
+    }
+    auto plans = reinterpret_cast<Plan *>(memory.p);
+    result.error = plan_all(request, plans, progress);
+    if (result.error) return result;
+    if (!journal.open()) {
+        result.error = -EBUSY;
+        return result;
+    }
+    Buffers buffer;
+    for (unsigned index = 0; index < request.count; index++) {
+        const auto &p = plans[index];
+        if (p.skip) {
+            ++result.skipped;
+            continue;
+        }
+        if (progress.cancelled()) {
+            result.error = -ECANCELED;
+            break;
+        }
+        result.target = p.output;
+        Pending intent;
+        intent.kind.assign(verbs[unsigned(request.op)]);
+        intent.source = request.items[index].path;
+        intent.destination = p.output;
+        if (!journal.start(intent)) {
+            result.error = -EBUSY;
+            break;
+        }
+        result.error = perform_one(request.items[index], p, request, progress, result, buffer);
+        if (!result.error) ++result.completed;
+        __atomic_store_n(&progress.completed, result.completed, __ATOMIC_RELEASE);
+        if (!journal.finish(intent, result.error,
+                            !result.error || result.uncertain || !result.retained.empty())) {
+            result.uncertain = true;
+            result.error = -EIO;
+        }
+        if (result.error) break;
+    }
+    return result;
+}
+} // namespace files
