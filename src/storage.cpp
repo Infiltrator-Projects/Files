@@ -188,9 +188,10 @@ struct Buffers {
         // Overlap kernel writeback of already verified ranges with the next
         // reads. This is a hint only. The final data and metadata fsync and
         // the directory barriers are still required before reporting success.
-        constexpr U64 batch = 4 * 1024 * 1024;
-        bool writeback = !cloned && !verify && size >= 4 * batch;
-        U64 submitted = 0;
+        constexpr U64 first_batch = 1024 * 1024;
+        const U64 batch = size < 32 * first_batch ? 2 * first_batch : 4 * first_batch;
+        bool writeback = !cloned && !verify && size >= 16 * first_batch;
+        U64 submitted = 0, threshold = first_batch;
         U64 elapsed = 0, best = 0;
         auto ticks = []() {
             Time t{};
@@ -230,7 +231,10 @@ struct Buffers {
                 }
             }
             auto n = min<U64>(window, (extents ? until : size) - at);
-            const auto begin = ticks();
+            // Only measure the blocks that feed the window estimator. A
+            // background writeback request must not bias a particular size.
+            const bool sampling = n == window && samples < 28;
+            const auto begin = sampling ? ticks() : 0;
             if (!n) return -EIO;
             // Compare serial reads with one and two blocks of overlapped
             // source I/O. Never request speculative bytes past a known extent.
@@ -260,15 +264,18 @@ struct Buffers {
             }
             if (!pread(to, b, n, at) || __builtin_memcmp(a, b, n)) return -EIO;
             at += n;
-            if (writeback && at < size && at - submitted >= batch) {
+            if (sampling) elapsed += max<U64>(1, ticks() - begin);
+            // Feed the device after the first verified MB, then amortise
+            // requests over larger batches while the copy stays in flight.
+            if (writeback && at < size && at - submitted >= threshold) {
                 constexpr int write_range = 2;
                 auto rc = sys(__NR_sync_file_range, to, submitted, at - submitted, write_range);
                 if (rc == -EIO || rc == -ENOSPC || rc == -EDQUOT) return rc;
                 if (rc < 0) writeback = false;
                 submitted = at;
+                threshold = batch;
             }
             if (n == window) {
-                elapsed += max<U64>(1, ticks() - begin);
                 ++samples;
                 // Sample the five bounded block sizes first. Use the best
                 // measured size to compare overlap, then keep the best pair.
