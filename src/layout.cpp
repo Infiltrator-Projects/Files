@@ -226,6 +226,10 @@ void Browser::paint() {
         return;
     }
     s.bar(0, 0, s.w, P::Panel);
+    if (s.native_wayland) {
+        s.draw(s.w - 8, 0, "  []", P::Panel);
+        s.draw(s.w - 3, 0, " X ", P::Warning);
+    }
     s.bar(0, 1, s.w, P::Panel);
     s.bar(0, 2, s.w, P::Panel);
     if (s.w < 60) {

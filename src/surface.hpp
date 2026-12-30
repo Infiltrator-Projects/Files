@@ -2,6 +2,7 @@
 #pragma once
 #include "images.hpp"
 #include "typeface.hpp"
+#include "wayland.hpp"
 #include <infiltratr/design.h>
 namespace files {
 enum Key {
@@ -81,7 +82,7 @@ struct Surface {
         const Raster *image;
     };
     Picture pictures[Images::slots]{};
-    bool graphical{}, active{};
+    bool graphical{}, active{}, native_wayland{};
     unsigned used{};
     void picture(int x, int y, int width, int height, const Raster *r) {
         if (used < Images::slots && r && x >= 0 && y >= 0 && width > 0 && height > 0 &&
@@ -109,6 +110,7 @@ struct Exchange {
     bool enabled{}, owned{}, publish{}, request{}, sending_files{}, release{}, allow_drop{};
 };
 class Display {
+    Wayland wayland;
     Exchange *exchange{};
     U32 selection{}, targets{}, utf{}, uris{}, gnome{}, property_atom{}, wanted{};
     U64 deadline{};
@@ -166,7 +168,7 @@ class Display {
     void restore_geometry(Workspace &state);
     bool offer(U32 peer, View paths);
     bool represents(U32 window) const { return window && (window == win || window == frame_id); }
-    int descriptor() const { return tty ? 0 : socket.n; }
+    int descriptor() const { return wayland.native ? wayland.socket.n : (tty ? 0 : socket.n); }
     bool open(bool force_tty, Surface &s, Exchange &clip, bool spoken = false);
     Event next(int timeout, Surface &s);
     bool render(const Surface &s);

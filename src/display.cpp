@@ -120,6 +120,10 @@ U32 Display::atom(View name) {
 }
 bool Display::open(bool force, Surface &s, Exchange &clip, bool spoken) {
     linear = spoken;
+    if (!force && !env("WAYLAND_DISPLAY").empty()) {
+        if (wayland.open(s, clip)) return true;
+        wayland.socket.reset();
+    }
     View display = env("DISPLAY");
     if (force || display.empty()) {
         if (!terminal_init()) return false;
@@ -332,6 +336,7 @@ void Display::draw_text(const Surface &s, int x, int y, int end, Paint role, U32
     }
 }
 bool Display::render(const Surface &s) {
+    if (wayland.native) return wayland.render(s);
     if (tty) {
         terminal_render(s);
         return true;
@@ -409,6 +414,10 @@ bool Display::render(const Surface &s) {
     return flush();
 }
 void Display::restore_geometry(Workspace &state) {
+    if (wayland.native) {
+        wayland.restore(state);
+        return;
+    }
     if (tty || !connected) return;
     workspace = &state;
     if (state.window_width && state.window_height) {
@@ -444,6 +453,7 @@ void Display::inspect_geometry() {
     wm_pending = flush();
 }
 Event Display::next(int timeout, Surface &s) {
+    if (wayland.native) return wayland.next(timeout, s);
     if (tty) {
         int x = s.w, y = s.h;
         if (!linear) terminal_size(s);
@@ -588,8 +598,8 @@ namespace files {
 // External drags always negotiate Copy. A URI list can propose a transfer
 // but cannot bypass the receiving browser's normal confirmation and checks.
 bool Display::offer(U32 peer, View paths) {
-    if (!peer || peer == win || drag.state != Drag::Idle || wanted || fetching || paths.empty() ||
-        paths.size() > Exchange::limit)
+    if (wayland.native || !peer || peer == win || drag.state != Drag::Idle || wanted || fetching ||
+        paths.empty() || paths.size() > Exchange::limit)
         return false;
     drag.peer = peer;
     drag.files.assign(paths);
@@ -656,7 +666,7 @@ Event Display::drag_reply(Byte *p) {
 void Display::drag_event(Byte *p) {
     if (p[1] != 32 || load(p + 4) != win) return;
     U32 type = load(p + 8), peer = load(p + 12);
-    if (!peer || peer == win) return;
+    if (wayland.native || !peer || peer == win) return;
     if (type == drag.enter && (drag.state == Drag::Idle || drag.state == Drag::Visiting)) {
         auto flags = load(p + 16);
         if ((flags >> 24) < 3) return;

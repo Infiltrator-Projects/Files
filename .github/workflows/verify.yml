@@ -33,7 +33,9 @@ jobs:
       - name: Provision the isolated display test
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip dbus-x11 python3-dbus python3-gi fonts-dejavu-core at-spi2-core gir1.2-atspi-2.0
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip weston dbus-x11 python3-dbus python3-gi fonts-dejavu-core at-spi2-core gir1.2-atspi-2.0
+      - name: Verify native Wayland with an isolated headless compositor
+        run: bash tests/wayland.sh build/portable/files
       - name: Verify independent text scaling and font selection
         run: |
           env -u GDK_SCALE -u GDK_DPI_SCALE -u QT_SCALE_FACTOR build/portable/driver --check-font
