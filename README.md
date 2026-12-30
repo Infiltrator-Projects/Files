@@ -1,12 +1,12 @@
 # Files for InfiltratorOS
 
-This branch is a new C++20 implementation of the local file manager. It is an experimental build for Linux amd64. The [design review](REWRITE.md) records the baseline, what changed and what still needs work.
+This branch is an experimental C++20 file manager for Linux amd64. It keeps the original project's history and product catalogue. The [qualification report](QUALIFICATION.md) records the comparison with the released line and the [implementation review](REWRITE.md) explains the design.
 
-The executable talks directly to Linux. It uses the first-party [Common](https://github.com/Infiltrator-Projects/Libraries/tree/40229eeab44333eb49039826aca43e6e70e5259b) palette and UTF-8 routines. It has no runtime library imports, bundled third-party libraries, package dependencies or helper processes that run other programs. A window requires an existing local X11 or XWayland session. The terminal and command-line interfaces work without a display server.
+The application runs directly on Linux with no dynamic loader, shared library imports, third-party libraries or Debian package dependencies. The build compiles the pinned first-party [Common sources](https://github.com/Infiltrator-Projects/Libraries/tree/40229eeab44333eb49039826aca43e6e70e5259b) into Files. A graphical window uses an existing local X11 or XWayland display. Text mode and command-line operations work without a display server. Opening a document or terminal explicitly starts an installed application. Files performs file operations, previews and archive processing itself.
 
-## Build
+## Build a trial
 
-Use a Linux amd64 machine with GNU make, GCC and G++ with C++20 support, Linux UAPI headers, Git, binutils, Bash and the usual build utilities. Debian packaging also uses dpkg-deb. Permission recovery uses Linux 6.5 or newer.
+Use Git, GNU make, GCC and G++ with C++20 support, Linux UAPI headers, binutils, Bash and the standard build tools. Packaging uses dpkg-deb. The test suite uses additional tools, listed in the [verification workflow](.github/workflows/verify.yml).
 
 ```sh
 git clone --branch rewrite/cpp20 --recurse-submodules https://github.com/Infiltrator-Projects/Files.git
@@ -15,41 +15,72 @@ make -j3 check
 build/portable/files "$HOME"
 ```
 
-`make deb` builds, unpacks, audits and tests the portable trial package. `make native-deb` trains a separate profiling harness, then builds and checks a CPU-specific package. The harness links the host runtime for testing and training only. The installed program has its own entry point. The optional `make sanitise` target runs a separate hosted address and undefined behaviour check. Both trial versions sort below release 0.1.85. Both install to `/Programs/files`. Run from the build directory to keep an existing installation untouched.
+Run from the build directory to leave an installed copy alone. Both packages install to `/Programs/files` and sort below 0.1.85 in Debian version order. `make deb` builds, unpacks, audits and exercises the portable package. `make native-deb` profiles a separate test program and produces a CPU-specific build. `make sanitise` runs the hosted test program with address and undefined behaviour checks. The hosted runtime is absent from the shipped executable.
 
-## Browse
+## Use Files
 
-Open folders or local `file:///` URIs as arguments. With no arguments Files restores its own last workspace, or opens Computer on first use. Use `--terminal` for keyboard operation, `--snapshot PATH` for a text rendering, and `--help` for command-line operations.
+Open folders, files or local `file:///` URIs as arguments. Files reveals a file in its parent. With no arguments it restores its last saved workspace or opens Computer. `--terminal` starts the keyboard interface. `--snapshot PATH` prints a text rendering. `--help` lists the command-line operations.
+
+These shortcuts refer to the graphical window. F12 lists actions. Terminal support varies with the keys your terminal sends.
 
 | Task | Controls |
 | --- | --- |
-| Open a folder, reveal a hit or preview a file | Enter |
-| Parent, back, forward, location | Backspace, Alt+Left, Alt+Right, Ctrl+L |
-| New tab, close tab, split, switch pane | Ctrl+T, Ctrl+W, F9, Tab |
-| Details, icons, compact, hidden items | Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+H |
-| Filter the current folder, search below it | Ctrl+F, F4 |
-| Mark this folder as private or remove its exclusion | Ctrl+P |
-| Compare two marked files | F11 |
-| Select, extend, select all | Insert, Shift+arrows, Ctrl+A |
-| Copy, cut, paste within Files | Ctrl+C, Ctrl+X, Ctrl+V |
-| New folder, new file, rename | F7, Ctrl+N, F2 |
-| Trash, restore, permanent deletion | F8, Ctrl+U, Shift+Delete |
-| Actions, help, exit | F12, F1, Ctrl+Q |
+| Open a folder, reveal a hit or use a file association | Enter |
+| Back, forward, parent, location, refresh | Alt+Left, Alt+Right, Backspace, Ctrl+L, F5 |
+| New tab, close, reopen, duplicate | Ctrl+T, Ctrl+W, Ctrl+Shift+T, Ctrl+Shift+D |
+| Switch or reorder tabs | Ctrl+PageUp or PageDown, add Shift to reorder |
+| New window here, selected folder in new window, move tab between windows | Alt+W, Ctrl+Shift+W, Alt+Shift+W |
+| Split or join, change active pane | F9, Tab |
+| Details, icons, compact, gallery | Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+9 |
+| Sort by name, size, modified time, type or creation time | Ctrl+4 through Ctrl+8 |
+| Folders first, extensions, hidden entries, sidebar | Ctrl+G, Ctrl+I, Ctrl+H, Ctrl+B |
+| Click policy, save default view, thumbnail policy, columns, folder opening policy | Alt+1 through Alt+5 |
+| Preview pane, quick look, properties, theme | Alt+P, F3, Alt+Enter, F10 |
+| Bookmark folder, pin item, edit label, clear Recent | Ctrl+D, Alt+B, Alt+D, Alt+R |
+| Mark, extend, mark all, select by pattern, invert | Insert, Shift+arrows, Ctrl+A, Alt+S, Alt+I |
+| New folder, empty file, sparse file, template | F7, Ctrl+N, Ctrl+S, Alt+N |
+| Inline rename, batch rename preview, tags | F2, Alt+M, Alt+T |
+| Copy, cut, paste, duplicate, move to folder | Ctrl+C, Ctrl+X, Ctrl+V, Alt+C, F6 |
+| Copy paths or URIs as text | Ctrl+Shift+C or Ctrl+Alt+C |
+| Transfers, pause or resume, cancel active work | Ctrl+Shift+P, Space, Esc |
+| Trash, restore, undo last single Trash, empty Trash | F8, Ctrl+U, Ctrl+Shift+U, Alt+Delete |
+| Permanent deletion, edit ordinary permissions | Shift+Delete, Ctrl+M |
+| Create ZIP, extract archive | Ctrl+Z, Ctrl+E |
+| Compare two marked files, calculate hash or tree size, verify hash | F11, Alt+H, Alt+V |
+| Open with, terminal here, terminal in selected folder | Ctrl+O, Alt+E, Alt+Shift+E |
+| Inspect removable media, help, exit window | Alt+J, F1, Ctrl+Q |
 
-`--list PATH --all` includes hidden entries. Search accepts a substring, `=name`, `*.txt`, `dir:work`, `file:notes`, `text:needle`, `>4096` or `<4096`. Matching folds ASCII case. A partial search reports that it was incomplete. The search stays on the starting device and skips symlink traversal.
+Alt+5 cycles between the current pane, a new tab and a new window. Alt+Shift+W sends the tab to the next available window in this Files session. With two or more tabs it can also create a new window. The transfer keeps pane histories and view state. File operations stay in their originating window.
 
-Search also accepts `uid:1000`, `since:` and `before:` with Unix seconds. Use `dup:` to find duplicates or `dup:report` to limit candidates by name. Files groups regular files by size before reading them. A matching fingerprint must pass a full byte comparison. F11 compares two marked regular files up to 8 MiB each. The command `--compare LEFT RIGHT` streams larger files and exits with 0 for equal, 2 for different or 1 on error.
+The optional terminal action reads `TERMINAL` as an absolute executable path without arguments, defaulting to `/usr/bin/x-terminal-emulator`. The child changes to the verified directory before executing the application. No shell interprets the folder name.
 
-The search and Recent exclusion file is `$XDG_CONFIG_HOME/infiltrator/files/search-private.ini`, normally under `~/.config`. Files reads the previous local URI format. Invalid settings or unsupported entries disable search and Recent. Ordinary browsing and explicit bookmarks remain available. Exclusions are a discovery preference. They do not encrypt data or remove operational evidence from the journal.
+## Search and organisation
 
-## File operations
+Use Ctrl+F for the current folder, F4 to search below it and Alt+F to search the selected folder. Alt+Q stores a search and Alt+G recalls one. The command line accepts `--find ROOT QUERY`, `--save-search NAME ROOT QUERY`, `--search NAME` and `--drop-search NAME`.
 
-A batch checks the selected sources and destination collisions before publishing changes. Copy and move default to stopping on conflicts. The available choices are keep both, skip or replace. Replacement applies to the whole destination, including a folder's contents. The command line requires `--permanent` for deletion. Normal removal uses the user's Trash.
+| Query | Meaning |
+| --- | --- |
+| `report`, `=report`, `*.txt` | Substring, exact name, filename pattern |
+| `dir:work`, `file:notes`, `tag:tax` | Filter by kind or tag |
+| `text:needle`, `case:Report` | Search bounded UTF-8 content or match case in a name |
+| `>4096`, `<4096`, `uid:1000` | Size in bytes or owner ID |
+| `since:1704067200`, `before:1704067200` | Modification time in Unix seconds |
+| `dup:` or `dup:report` | Find duplicate files, optionally restricting names |
 
-Each admitted item gets an operation record before work begins. Already completed items stay completed if a later item fails. The journal is an inspection aid. It cannot guarantee rollback during power loss. Inspect unfinished operations with `--pending`. Exit 2 indicates outstanding records and 1 indicates an inspection failure. Files never automatically repeats an interrupted mutation.
+Ordinary matching folds ASCII case. Recursive search stays on the starting device and skips symlink traversal. Duplicate results require a byte comparison. Incomplete searches are flagged. `--compare LEFT RIGHT` streams larger files. Its exit status is 0 for equal, 2 for different and 1 on error.
 
-State lives under `$XDG_STATE_HOME/files` or `~/.local/state/files`. The workspace has a separate `workspace-v2` format. The operation journal uses `operations.log`. For isolated trials, set private `HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` directories. Use copies of files when testing modifications.
+Ctrl+P toggles a folder exclusion for search and Recent. The policy lives in `$XDG_CONFIG_HOME/infiltrator/files/search-private.ini`. Invalid settings disable discovery. Exclusions leave explicit bookmarks and operation evidence intact. Tags are path-based. `--tags-export` writes the tag table and `--tags-import TSV` reads it.
+
+## Transfers and recovery
+
+A batch checks sources and destination conflicts before publishing. Copy and move stop on a collision by default. Keep both, skip and replace are explicit choices. Replacing a folder replaces its entire contents. `--file copy --merge SOURCE_FOLDER PARENT` adds missing entries to the same-named folder after checking for conflicting leaves. Completed publications remain visible if a later item fails.
+
+Strict copies check data and supported metadata. If a destination cannot preserve them, `--file copy --contents SOURCE DIRECTORY` explicitly requests a private, data-only copy. It omits source mode, timestamps, owner, ACLs, extended attributes and hard-link relationships. It refuses links and destinations that cannot provide private non-executable files. This option cannot remove the source.
+
+`--pending` inspects unfinished operations. Exit 2 means records remain and exit 1 indicates an inspection error. Files never automatically retries an interrupted mutation. The journal provides evidence for recovery. A power failure can still leave a partial operation.
+
+State resides in `$XDG_STATE_HOME/files` or `~/.local/state/files`. The workspace uses `workspace-v2` and the journal uses `operations.log`. For isolated trials, set private HOME, XDG_CONFIG_HOME, XDG_STATE_HOME and XDG_DATA_HOME directories.
 
 ## Project records
 
-[Features](docs/FEATURES.md) and [product quality](docs/PRODUCT-QUALITY.md) describe the intended product. [Earlier design and release records](docs/README.md) and [the changelog](CHANGELOG.md) document the original line. Refer to [the branch review](REWRITE.md) for current coverage.
+The [feature catalogue](docs/FEATURES.md) and [product quality contract](docs/PRODUCT-QUALITY.md) define the intended product. The [requirement review](tests/requirements.tsv) records the scope of this branch. The [earlier design records](docs/README.md) and [changelog](CHANGELOG.md) describe the original line.
