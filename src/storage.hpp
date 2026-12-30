@@ -99,5 +99,10 @@ Path trash_folder();
 bool original_path(View trashed, Path &original);
 long zip_write(int input, const char *name, int stage, Channel &channel);
 long zip_read(int input, const char *name, int stage, Channel &channel);
-bool archive_list(int fd, Text<32768> &dest);
+long archive_list(const Source &source, Channel &channel, Text<32768> &dest);
+inline size_t archive_suffix(View name) {
+    for (auto extension : {View(".zip"), View(".tar"), View(".tar.gz"), View(".tgz")})
+        if (name.ends_with(extension)) return extension.size();
+    return 0;
+}
 } // namespace files

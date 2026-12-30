@@ -260,6 +260,13 @@ void Browser::prompt(Dialog which, View heading, View initial) {
     dialog = which;
     title.assign(heading);
     input.assign(initial);
+    caret = anchor = input.used;
+    if (which == Dialog::PathEntry || which == Dialog::Pattern) anchor = 0;
+    if (which == Dialog::Rename) {
+        anchor = 0;
+        size_t dot = input.view().rfind('.');
+        if (dot != View::npos && dot && !folder(work.items[0].id)) caret = dot;
+    }
     redraw = true;
 }
 void Browser::show(Dialog which, View heading, View message) {
@@ -362,7 +369,7 @@ void Browser::capture_ready(Op op) {
             .add(r.count == 1 ? " item?" : " items?");
         Text<32768> details;
         for (unsigned i = 0; i < r.count && details.used < 29000; i++)
-            details.add(r.items[i].path).ch('\n');
+            details.add(printable_path(r.items[i].path)).ch('\n');
         show(op == Op::Delete ? Dialog::Erase : Dialog::Trash, m, details);
         return;
     }
@@ -404,7 +411,9 @@ void Browser::start() {
         return;
     }
     if (!worker) {
-        if (inspecting)
+        if (inspecting && archive_preview)
+            channel->result.error = archive_list(work.items[0], *channel, channel->details);
+        else if (inspecting)
             channel->result.error = examine(work.items[0], *channel, checksum, channel->details);
         else
             channel->result = perform(work, *channel);
@@ -414,7 +423,8 @@ void Browser::start() {
     status.reset();
     redraw = true;
 }
-void Browser::inspect_deep(View expected) {
+void Browser::inspect_deep(View expected, bool archive) {
+    archive_preview = archive;
     auto &l = list();
     if (worker || !l.size || l.loading) {
         notice("Choose an available file or folder.");
@@ -432,6 +442,14 @@ void Browser::result() {
     auto &r = channel->result;
     if (inspecting) {
         inspecting = false;
+        if (archive_preview) {
+            archive_preview = false;
+            if (r.error)
+                show(Dialog::Info, "Archive inspection failed", describe(r.error));
+            else
+                show(Dialog::Preview, base(work.items[0].path), channel->details);
+            return;
+        }
         if (r.error)
             show(Dialog::Info, "Inspection stopped",
                  r.error == -EBADMSG ? View("SHA-256 does not match.") : describe(r.error));

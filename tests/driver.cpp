@@ -83,6 +83,17 @@ int interaction(int argc, char **argv) {
         app.input_event({k});
         settle(app);
     };
+    app.work.items[0].id = {};
+    app.prompt(Dialog::Rename, "Rename", "name.txt");
+    app.input_event({Typed, 0, 0, 0, 0xe9});
+    expect(app.input.view() == "é.txt", "preserve extension");
+    app.input_event({Back});
+    app.input_event({'X'});
+    app.input_event({End});
+    app.input_event({Left | shift});
+    app.input_event({'2'});
+    expect(app.input.view() == "X.tx2", "edit selection and UTF-8 backspace");
+    press(Esc);
     press(ctrl('t') | shift);
     expect(app.state.count == 1, "no closed tabs initially");
     press(ctrl('d') | shift);

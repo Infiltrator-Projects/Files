@@ -184,12 +184,118 @@ long extract_member(int root, View path, Byte *bytes, size_t length) {
     }
     return 0;
 }
+void member_line(Text<32768> &report, View name, U64 n) {
+    if (report.used >= 31500) return;
+    Text<16384> line;
+    encode(line, name);
+    line.add("    ").number(n).add(" bytes\n");
+    if (line.good && report.used + line.used < 31500)
+        report.add(line);
+    else
+        report.add("[Additional paths omitted]\n");
+}
+void totals(Text<32768> &report, unsigned count, U64 bytes) {
+    report.add("\nMembers    ").number(count).add("\nExpanded bytes    ").number(bytes).ch('\n');
+}
+bool octal(const Byte *raw, unsigned n, U64 &out) {
+    out = 0;
+    bool digit_seen = false, trailing = false;
+    for (unsigned i = 0; i < n; ++i) {
+        auto c = raw[i];
+        if (!c || c == ' ') {
+            if (digit_seen || !c) trailing = true;
+            continue;
+        }
+        if (trailing || c < '0' || c > '7') return false;
+        out = out * 8 + c - '0';
+        digit_seen = true;
+    }
+    return digit_seen;
+}
+View tar_field(const Byte *p, size_t n) {
+    View raw(reinterpret_cast<const char *>(p), n);
+    return part(raw, 0, raw.find('\0'));
+}
+long tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &channel) {
+    if (n < 1024 || n % 512) return -EBADMSG;
+    size_t at = 0;
+    unsigned count = 0;
+    U64 total = 0;
+    while (n - at >= 512) {
+        if (channel.cancelled()) return -ECANCELED;
+        Byte *header = data + at;
+        if (!header[0]) {
+            if (n - at < 1024) return -EBADMSG;
+            while (at < n)
+                if (data[at++]) return -EBADMSG;
+            if (listing) totals(*listing, count, total);
+            return 0;
+        }
+        if (++count > max_entries) return -E2BIG;
+        U64 expected{}, length{}, sum = 0;
+        if (!octal(header + 148, 8, expected) || !octal(header + 124, 12, length) ||
+            length > max_file)
+            return -EBADMSG;
+        for (size_t i = 0; i < 512; ++i)
+            sum += i >= 148 && i < 156 ? 32 : header[i];
+        if (sum != expected || __builtin_memcmp(header + 257, "ustar", 5)) return -EBADMSG;
+        bool folder = header[156] == '5';
+        if ((!folder && header[156] != '0' && header[156]) || (folder && length)) return -EOPNOTSUPP;
+        Path name;
+        if (!header[262] && header[345]) name.add(tar_field(header + 345, 155)).ch('/');
+        name.add(tar_field(header, 100));
+        if (folder && !name.view().ends_with('/')) name.ch('/');
+        if (!safe(name) || (!folder && name.view().ends_with('/'))) return -EBADMSG;
+        at += 512;
+        size_t padded = size_t((length + 511) & ~U64(511));
+        if (padded > n - at || (total += length) > max_archive) return -EBADMSG;
+        if (listing)
+            member_line(*listing, name, length);
+        else {
+            if (auto rc = extract_member(root, name, data + at, length)) return rc;
+            channel.advance(length);
+        }
+        at += padded;
+    }
+    return -EBADMSG;
+}
+long gzip_tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &channel) {
+    if (n < 18 || data[2] != 8 || data[3] & 224) return -EBADMSG;
+    size_t at = 10, end = n - 8;
+    if (data[3] & 4) {
+        if (end - at < 2) return -EBADMSG;
+        at += 2 + u16(data + at);
+        if (at > end) return -EBADMSG;
+    }
+    for (unsigned flag = 8; flag <= 16; flag *= 2)
+        if (data[3] & flag) {
+            while (at < end && data[at])
+                ++at;
+            if (at >= end) return -EBADMSG;
+            ++at;
+        }
+    if (data[3] & 2) {
+        if (end - at < 2 || U16(checksum(data, at)) != u16(data + at)) return -EBADMSG;
+        at += 2;
+    }
+    size_t length = u32(data + end + 4);
+    if (length < 1024 || length > max_file || at >= end) return -EBADMSG;
+    Map output(length);
+    if (!output.p) return -ENOMEM;
+    if (!inflate({data + at, end - at}, output.p, length, channel) ||
+        checksum(output.p, length) != u32(data + end))
+        return channel.cancelled() ? -ECANCELED : -EBADMSG;
+    return tar(output.p, length, root, listing, channel);
+}
 long unpack(int fd, int root, Text<32768> *listing, Channel &channel) {
     Info file{};
     if (!inspect(fd, file) || !regular(file) || file.st_size < 22 || U64(file.st_size) > max_archive)
         return -EINVAL;
     Map m(size_t(file.st_size));
     if (!m.p || !pread(fd, m.p, m.size, 0)) return -EIO;
+    if (m.p[0] == 31 && m.p[1] == 139) return gzip_tar(m.p, m.size, root, listing, channel);
+    if (m.size >= 1024 && (!m.p[0] || !__builtin_memcmp(m.p + 257, "ustar", 5)))
+        return tar(m.p, m.size, root, listing, channel);
     size_t pos = m.size - 22;
     while (u32(m.p + pos) != 0x06054b50 || pos + 22 + u16(m.p + pos + 20) != m.size) {
         if (!pos || m.size - pos > 65557) return -EBADMSG;
@@ -222,8 +328,7 @@ long unpack(int fd, int root, Text<32768> *listing, Channel &channel) {
             data + packed > start || (u16(h + 6) & 1) || __builtin_memcmp(c + 46, h + 30, n))
             return -EBADMSG;
         if (listing) {
-            if (listing->used + n + 32 < sizeof listing->data)
-                listing->add(name).add("   ").number(length).ch('\n');
+            member_line(*listing, name, length);
             continue;
         }
         Byte *bytes = m.p + data;
@@ -239,6 +344,7 @@ long unpack(int fd, int root, Text<32768> *listing, Channel &channel) {
         if (auto rc = extract_member(root, name, bytes, length)) return rc;
         channel.advance(length);
     }
+    if (listing) totals(*listing, count, total);
     return off == pos ? 0 : -EBADMSG;
 }
 struct Writer {
@@ -327,9 +433,13 @@ long zip_read(int dir, const char *name, int stage, Channel &progress) {
     long rc = unpack(archive.n, dest.n, nullptr, progress);
     return rc ? rc : dest.sync() ? 0 : -EIO;
 }
-bool archive_list(int fd, Text<32768> &dest) {
-    Channel channel{};
-    return unpack(fd, -1, &dest, channel) == 0;
+long archive_list(const Source &source, Channel &channel, Text<32768> &dest) {
+    auto fd = os::open(source.path);
+    Info current{};
+    if (!fd || !inspect(fd.n, current) || !regular(current) || !stable(current, source.id))
+        return -ESTALE;
+    if (auto rc = unpack(fd.n, -1, &dest, channel)) return rc;
+    return inspect(fd.n, current) && stable(current, source.id) ? 0 : -ESTALE;
 }
 } // namespace files
 namespace files {

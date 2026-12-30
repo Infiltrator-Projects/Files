@@ -83,9 +83,9 @@ struct Browser {
     void clear_trash();
     bool secondary{};
     void open_file(bool choose);
-    bool inspecting{};
+    bool inspecting{}, archive_preview{};
     Line checksum;
-    void inspect_deep(View expected = {});
+    void inspect_deep(View expected = {}, bool archive = false);
     void choose_app(bool make_default);
     Tab closed[4];
     unsigned closed_count{};
@@ -104,6 +104,9 @@ struct Browser {
     int last_hit{}, page{}, columns = 1;
     Dialog dialog{};
     Path input, status;
+    size_t caret{}, anchor{};
+    void edit_field(Event event);
+    void paint_field(int x, int y, int width);
     Line title;
     Text<32768> body;
     View places[7]{};

@@ -57,7 +57,7 @@ void Browser::transfer_prompt() {
             details.add("... more items\n");
             break;
         }
-        details.add(work.items[i].path).ch('\n');
+        details.add(printable_path(work.items[i].path)).ch('\n');
     }
     show(Dialog::Transfer, caption, details);
 }
@@ -100,6 +100,26 @@ void Browser::pointer(Event event, int hit) {
     int origin = down;
     if (release) down = 0;
     if (event.x != from_x || event.y != from_y) dragging = true;
+    if (origin >= pin_hit && origin < pin_hit + int(state.pinned)) {
+        if (!release) return;
+        unsigned from = unsigned(origin - pin_hit);
+        if (hit == origin && !dragging)
+            jump(state.bookmarks[from]);
+        else if (hit >= pin_hit && hit < pin_hit + int(state.pinned)) {
+            unsigned to = unsigned(hit - pin_hit);
+            while (from < to) {
+                state.swap_pins(from, from + 1);
+                ++from;
+            }
+            while (from > to) {
+                state.swap_pins(from, from - 1);
+                --from;
+            }
+            schedule();
+        }
+        dragging = false;
+        return;
+    }
     if (band) {
         auto &l = list();
         l.clear();

@@ -368,6 +368,9 @@ Event Display::next(int timeout, Surface &s) {
         auto map = keys[p[1]];
         auto sym = load(map, 4);
         if ((state & 1) && !(state & 12) && load(map + 4, 4)) sym = load(map + 4, 4);
+        if (!(mods & (alt | control)) &&
+            ((sym >= 160 && sym < 256) || (sym & 0xff000000) == 0x01000000))
+            return {Typed, 0, 0, 0, sym & 0xffffff};
         int code = key(sym);
         if (code > 31 && code < 256 && !(mods & (control | alt))) mods = 0;
         return {code | mods};

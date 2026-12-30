@@ -68,6 +68,15 @@ TZ=UTC "$exe" --snapshot dates > date-view
 grep -F '1969-12-31 23:59Z' date-view
 rm "$pref"
 check presentation
+mkdir escaped
+touch $'escaped/one\nname' 'escaped/one\x0aname' $'escaped/fake\u202egnp.exe' $'escaped/bad\xff'
+"$exe" --list escaped > quoted
+test "$(wc -l <quoted)" -eq 4
+grep -Fq 'one\x0aname' quoted
+grep -Fq 'one\\x0aname' quoted
+grep -Fq 'fake\u202egnp.exe' quoted
+grep -Fq 'bad\xff' quoted
+check escapes
 privacy="$XDG_CONFIG_HOME/infiltrator/files"
 mkdir -m 700 -p "$privacy"
 printf '[Privacy]\nversion=1\ncount=1\nuri-0=file://%s/source/sub\n' "$root" >"$privacy/search-private.ini"

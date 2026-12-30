@@ -33,6 +33,27 @@ with tempfile.TemporaryDirectory(dir=os.getcwd()) as root:
   run('--file','extract','fail.zip','test',rc=1)
   assert not Path('test/fail').exists() and not Path('test/escape').exists() and not list(Path('test').glob('.files-*'))
  print('Passed 20 independent DEFLATE inputs, ZIP reader interoperability and 7 rejected archives',flush=True)
+ import tarfile, io
+ for ext, mode in (("tar","w"), ("tar.gz","w:gz")):
+  name = "data-"+ext.replace(".","-")
+  archive = name+"."+ext
+  with tarfile.open(archive,mode,format=tarfile.USTAR_FORMAT) as t:
+   f=tarfile.TarInfo("inner/word")
+   f.size=5
+   t.addfile(f,io.BytesIO(b"hello"))
+  report=subprocess.check_output([exe,"--archive-list",archive])
+  assert b"inner/word" in report and b"Expanded bytes    5" in report
+  run("--file","extract",archive,"test")
+  assert Path("test",name,"inner/word").read_bytes()==b"hello"
+  for member in ("../escape","/absolute","dir/../sneak","badlink"):
+   with tarfile.open("broken."+ext,mode,format=tarfile.USTAR_FORMAT) as t:
+    t.addfile(tarfile.TarInfo("first"))
+    f=tarfile.TarInfo(member)
+    if member=="badlink":f.type=tarfile.SYMTYPE;f.linkname="../escape"
+    t.addfile(f)
+   run("--file","extract","broken."+ext,"test",rc=1)
+   assert not Path("test/broken").exists() and not Path("test/escape").exists()
+ print("Passed independent TAR and TAR.GZ listings and extraction, refused eight unsafe archives",flush=True)
  with tempfile.TemporaryDirectory(dir='/dev/shm') as tmp:
   Path('item').mkdir()
   Path('item/a').write_bytes(content[2])
@@ -57,13 +78,21 @@ with tempfile.TemporaryDirectory(dir=os.getcwd()) as root:
     result+=os.read(master,65536)
   return result
  try:
-  data=pump(.6)
+  data=b''
+  deadline=time.monotonic()+8
+  while b'FILES' not in data and time.monotonic()<deadline and p.poll() is None:
+   data+=pump(.12)
   assert b'FILES' in data and p.poll() is None,(len(data),p.poll())
   os.write(master,b'\x1b[18~terminput\r')
-  pump(.7)
+  deadline=time.monotonic()+8
+  while not Path('item/terminput').is_dir() and time.monotonic()<deadline:
+   pump(.1)
+  pump(.3)
   assert Path('item/terminput').is_dir()
   os.write(master,b'\x1b[20~\t\x14\x17\x11')
-  pump(.4)
+  deadline=time.monotonic()+10
+  while p.poll() is None and time.monotonic()<deadline:
+   pump(.1)
   assert p.wait(timeout=5)==0 and not p.stderr.read() and mode==termios.tcgetattr(slave)
   print('Passed terminal create, split, focus, tab, exit, and input mode restoration',flush=True)
  finally:

@@ -406,7 +406,7 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
             break;
         }
         case Op::Extract: {
-            auto stem = name.ends_with(".zip") ? part(name, 0, name.size() - 4) : name;
+            auto stem = part(name, 0, name.size() - archive_suffix(name));
             p.output = join(r.destination, stem);
             break;
         }

@@ -106,6 +106,7 @@ template <size_t N> struct Text {
     }
 };
 using Path = Text<4096>;
+Text<16384> printable_path(View v);
 using Name = Text<256>;
 using Line = Text<512>;
 inline bool leaf(View n) {

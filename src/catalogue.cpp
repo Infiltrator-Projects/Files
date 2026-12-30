@@ -486,13 +486,7 @@ int listing(View path, View filter, bool recursive, bool hidden) {
             ++c->skipped;
             continue;
         }
-        Text<16384> safe;
-        for (char ch : p.view()) {
-            if (Byte(ch) < 32 || Byte(ch) == 127)
-                safe.add("\\x").number(Byte(ch), 16, 2);
-            else
-                safe.ch(ch);
-        }
+        auto safe = printable_path(p);
         safe.ch('\n');
         print(safe);
     }

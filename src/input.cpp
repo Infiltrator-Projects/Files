@@ -53,7 +53,7 @@ constexpr Choice actions_list[] = {
     {ctrl('j'), "Create hard link                Ctrl+J"},
     {ctrl('m'), "Change permissions              Ctrl+M"},
     {ctrl('z'), "Create ZIP                      Ctrl+Z"},
-    {ctrl('e'), "Extract ZIP                     Ctrl+E"},
+    {ctrl('e'), "Extract archive                     Ctrl+E"},
     {F8, "Move to Trash                   Delete"},
     {ctrl('u'), "Restore from Trash              Ctrl+U"},
     {shift | DeleteKey, "Delete permanently              Shift+Delete"},
@@ -118,7 +118,7 @@ void Browser::inspect_item(bool preview) {
     scroll = 0;
     if (!preview || !regular(id)) {
         body.add("Path           ")
-            .add(target)
+            .add(printable_path(target))
             .add("\nType           ")
             .add(folder(id)    ? "Folder"
                  : link(id)    ? "Symbolic link"
@@ -184,9 +184,9 @@ void Browser::inspect_item(bool preview) {
         body.add("Cannot open this file.");
         return;
     }
-    if (target.view().ends_with(".zip")) {
-        if (!archive_list(input_file.n, body))
-            body.assign("This ZIP archive is unsupported or invalid.");
+    if (archive_suffix(target)) {
+        dialog = Dialog::None;
+        inspect_deep({}, true);
         return;
     }
     char bytes[30000];
@@ -371,18 +371,7 @@ void Browser::input_event(Event event) {
             complete();
             return;
         }
-        if ((dialog == Dialog::Filter || dialog == Dialog::Search) &&
-            (k == Back || k == ctrl('u') || k == ctrl('a') || (k >= 32 && k < 256)))
-            filter_deadline = now() + 250;
-        if (k == Back) {
-            input.backspace();
-            return;
-        }
-        if (k == ctrl('u') || k == ctrl('a')) {
-            input.reset();
-            return;
-        }
-        if (k >= 32 && k < 256 && input.used + 1 < sizeof input.data) input.ch(char(k));
+        edit_field(event);
         return;
     }
     auto &l = list();
@@ -461,6 +450,16 @@ void Browser::input_event(Event event) {
         }
         if (hit >= pin_hit && hit < pin_hit + int(state.pinned)) {
             unsigned i = unsigned(hit - pin_hit);
+            if (exchange.enabled && event.button == 1 && !ctrl_down && !ext) {
+                down = hit;
+                from_x = event.x;
+                from_y = event.y;
+                return;
+            }
+            if (event.button == 2) {
+                new_tab(state.bookmarks[i]);
+                return;
+            }
             if (ctrl_down) {
                 pin(state.bookmarks[i], true);
             } else if (ext) {
@@ -755,7 +754,7 @@ void Browser::input_event(Event event) {
         schedule();
         return;
     }
-    if (k == ctrl(Enter) && l.marked()) {
+    if (k == ctrl(Enter) && !l.loading && l.marked()) {
         unsigned count = l.marked();
         if (count > state.limit - state.count) {
             notice("Not enough free tabs for all selected folders.");

@@ -94,6 +94,8 @@ void Browser::draw_list(unsigned side, int left, int width) {
             auto dot = name.rfind('.');
             if (dot != name.npos && dot > name.rfind('/') + 1) name = part(name, 0, dot);
         }
+        auto safe_name = printable_path(name);
+        name = safe_name.view();
         if (p.mode == ViewMode::Icons) {
             s.draw(x + 2, y + 1,
                    os::folder(f) ? "[ Folder ]"
@@ -152,12 +154,7 @@ void Browser::draw_dialog() {
                    images.pid ? "Preparing image..." : "Unsupported, changed or damaged image.",
                    P::Panel);
     } else if (edit) {
-        s.bar(x + 2, y + 3, w - 4, P::Field);
-        View value = input;
-        size_t cap = size_t(w - 8);
-        if (value.size() > cap) value.remove_prefix(value.size() - cap);
-        s.draw(x + 3, y + 3, value, P::Field);
-        s.draw(x + 3 + int(value.size()), y + 3, "_", P::Focus);
+        paint_field(x + 2, y + 3, w - 4);
     } else {
         auto content = body.view();
         if (choices) scroll = max(0, int(menu_pos) - (h - 5));

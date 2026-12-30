@@ -24,6 +24,7 @@ int command(int argc, char **argv) {
               "  --terminal [PATH]            Keyboard interface\n"
               "  --snapshot [PATH]            Render the browser as text\n"
               "  --list [PATH] [--all]       Browse a folder\n"
+              "  --archive-list ARCHIVE      Inspect ZIP, TAR or TAR.GZ\n"
               "  --thumbnail IMAGE           Write a PPM thumbnail to stdout\n"
               "  --volumes                   List mounted storage\n"
               "  --find PATH NAME            Search below PATH\n"
@@ -42,6 +43,14 @@ int command(int argc, char **argv) {
               "  empty-trash --permanent, restore [--keep|--skip] ITEM...\n"
               "  zip|extract SOURCE DIRECTORY, delete --permanent PATH...\n");
         return 0;
+    }
+    if (arg(1) == "--archive-list") {
+        Source file;
+        Channel channel{};
+        Text<32768> report;
+        if (argc != 3 || !file.capture(path(2, true))) return error("Choose a local archive.");
+        if (auto rc = archive_list(file, channel, report)) return error(describe(rc));
+        return print(report) ? 0 : 1;
     }
     if (arg(1) == "--thumbnail") {
         Source file;

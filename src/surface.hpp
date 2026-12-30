@@ -35,6 +35,7 @@ enum Key {
     Motion,
     Release,
     Received,
+    Typed,
     PasteFailed,
     WheelUp,
     WheelDown,
@@ -44,6 +45,7 @@ enum Key {
 constexpr int control = 1 << 16, alt = 2 << 16, shift = 4 << 16;
 struct Event {
     int key{}, x{}, y{}, button{};
+    U32 scalar{};
 };
 enum class Paint : Byte {
     Body,
