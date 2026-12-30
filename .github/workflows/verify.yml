@@ -30,3 +30,30 @@ jobs:
         run: make sanitise
       - name: Check packed checksums
         run: for sum in dist/*.sha256; do sha256sum --check "$sum"; done
+  comparison:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Build the independent executable before provisioning the original
+        run: make -j3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: d0bf36c5c6987786c2b6ec398f1a109f9a311bed
+          path: build/reference
+          submodules: recursive
+          persist-credentials: false
+      - name: Build main with its own dependencies
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config libgtk-4-dev libarchive-dev xvfb xauth dbus-x11
+          cmake -S build/reference -B build/original -G Ninja -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/original --parallel 3
+      - name: Compare identical cases through the two operation engines
+        run: bash tests/compare.sh build/reference build/original build/portable/files
+      - name: Run all original tests in the original tree
+        if: always()
+        run: ctest --test-dir build/original --output-on-failure --no-tests=error
