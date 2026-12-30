@@ -97,6 +97,28 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     env = dict(HOME=tmp, XDG_STATE_HOME=tmp+"/state", XDG_DATA_HOME=tmp+"/data",
                XDG_CONFIG_HOME=tmp+"/config", PATH="/absent", LC_ALL="C")
 
+    # stat() can fail with ENOTCONN on a disconnected FUSE endpoint.
+    # Inspect the mount table without touching the remote filesystem.
+    def mounted():
+        encoded = os.fsencode(folder)
+        for char in (b"\\", b" ", b"\t", b"\n"):
+            encoded = encoded.replace(char, b"\\%03o" % char[0])
+        with open("/proc/self/mountinfo", "rb") as entries:
+            return any(line.split()[4] == encoded for line in entries)
+
+    def unmount():
+        # A cancelled reader can still be finishing its kernel request.
+        # Keep the provider and HTTP server available until it releases
+        # the mount. A busy mount that persists must still fail this test.
+        deadline = time.monotonic() + 10
+        while mounted():
+            result = subprocess.run(["fusermount3", "-u", folder], capture_output=True, timeout=3)
+            if not mounted():
+                break
+            if time.monotonic() > deadline:
+                raise RuntimeError(f"WebDAV mount remained active: {result.stderr!r}")
+            time.sleep(.1)
+
     def run(*args, fail=False):
         r = subprocess.run([exe, *args], capture_output=True, timeout=35, env=env)
         assert r.returncode == int(fail), (r.returncode, args, r.stdout[:160], r.stderr[:600])
@@ -142,7 +164,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
                                  "--timeout", "3s", "--contimeout", "2s", "--buffer-size", "0"])
     try:
         deadline = time.monotonic()+20
-        while not folder.is_mount():
+        while not mounted():
             assert provider.poll() is None and time.monotonic() < deadline, "FUSE mount unavailable"
             time.sleep(.1)
         print("Reading the initial WebDAV listing")
@@ -167,13 +189,18 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         print("Passed mounted WebDAV, disconnect during listing and in-flight read, cleanup and verified retry")
     finally:
         Remote.mode = "online"
-        provider.terminate()
+        resume.set()
         try:
-            provider.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            provider.kill()
-            provider.wait()
-        if folder.is_mount():
-            subprocess.run(["fusermount3", "-u", folder], check=True)
-        server.shutdown()
-        faulthandler.cancel_dump_traceback_later()
+            unmount()
+        finally:
+            if provider.poll() is None:
+                provider.terminate()
+            try:
+                provider.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                provider.kill()
+                provider.wait()
+            server.shutdown()
+            faulthandler.cancel_dump_traceback_later()
+        assert not mounted() and folder.is_dir() and not list(folder.iterdir())
+        print("Passed clean WebDAV unmount and provider shutdown")
