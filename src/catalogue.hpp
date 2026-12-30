@@ -157,5 +157,6 @@ struct Workspace {
     bool restore();
     bool parse_session(View raw);
 };
+bool import_previous(Workspace &out);
 bool glob(View name, View pattern, bool sensitive = false);
 } // namespace files

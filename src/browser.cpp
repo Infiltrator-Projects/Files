@@ -329,7 +329,12 @@ void Browser::poll() {
                 bool connected = platform_action.view() == "connect";
                 platform_action.reset();
                 auto &r = channel->result;
-                if (r.error)
+                if (connected && r.error == -EKEYREJECTED)
+                    show(
+                        Dialog::SignIn, "Desktop sign-in",
+                        tr("Authentication failed. Press Enter to open the location with the "
+                           "desktop provider. After signing in, reconnect in Files. Esc cancels."));
+                else if (r.error)
                     show(Dialog::Info, "Desktop request stopped", platform_error(r.error));
                 else
                     notice(r.target);

@@ -199,7 +199,7 @@ bool Workspace::store() const {
 }
 bool Workspace::restore() {
     auto fd = os::open(join(state(), "workspace-v2"));
-    if (fd.n == -ENOENT) return false;
+    if (fd.n == -ENOENT) return import_previous(*this);
     can_save = false;
     Info st{};
     if (!fd || !inspect(fd.n, st) || !regular(st) || !owned(st) || (st.st_mode & 077) ||

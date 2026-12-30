@@ -444,6 +444,14 @@ void Browser::input_event(Event event) {
             else
                 return;
         }
+        if (dialog == Dialog::SignIn) {
+            if (k == Enter) {
+                Path uri(platform_target);
+                dismiss();
+                request_service("sign-in", uri);
+            }
+            return;
+        }
         if (dialog == Dialog::Devices && (k == 'm' || k == 'u' || k == 'e' || k == 'p')) {
             prompt(Dialog::DeviceRequest,
                    "Confirm the action and device    /    Enter requests OS authorisation",

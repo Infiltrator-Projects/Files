@@ -105,6 +105,7 @@ int command(int argc, char **argv) {
               "ID\n"
               "  --volumes                   List mounted storage\n"
               "  --mount | --unmount | --eject | --power-off DEVICE\n"
+              "  --sign-in URI               Open the desktop network sign-in interface\n"
               "  --connect URI               Ask the desktop to connect without "
               "embedded "
               "credentials\n"
@@ -216,7 +217,8 @@ int command(int argc, char **argv) {
         }
         return 0;
     }
-    if (arg(1).starts_with("--") && (device_action(part(arg(1), 2)) || arg(1) == "--connect")) {
+    if (arg(1).starts_with("--") &&
+        (device_action(part(arg(1), 2)) || arg(1) == "--connect" || arg(1) == "--sign-in")) {
         Path response;
         if (argc != 3) return error("Supply one device or network location.");
         if (auto rc = platform_request(part(arg(1), 2), arg(2), response))

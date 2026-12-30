@@ -22,6 +22,11 @@ names = [dbus.service.BusName("org.freedesktop."+s, bus=bus, do_not_queue=True)
 disk = "org.freedesktop.UDisks2"
 fs = disk+".Filesystem"
 calls = []
+requesters = set()
+
+def fresh(sender):
+    assert sender and sender not in requesters
+    requesters.add(sender)
 base = "/org/freedesktop/UDisks2/"
 drive = base+"drives/fixture"
 
@@ -47,14 +52,16 @@ class Block(dbus.service.Object):
         assert name == "DeviceNumber"
         return dbus.UInt64(240 * 256 + 99)
 
-    @dbus.service.method(fs, in_signature="a{sv}", out_signature="s")
-    def Mount(self, options):
+    @dbus.service.method(fs, in_signature="a{sv}", out_signature="s", sender_keyword="sender")
+    def Mount(self, options, sender=None):
+        fresh(sender)
         assert not options
         calls.append("mount")
         return "/media/isolated test"
 
-    @dbus.service.method(fs, in_signature="a{sv}", out_signature="")
-    def Unmount(self, options):
+    @dbus.service.method(fs, in_signature="a{sv}", out_signature="", sender_keyword="sender")
+    def Unmount(self, options, sender=None):
+        fresh(sender)
         assert not options
         if "unmount" in calls:
             raise Busy("DeviceBusy")
@@ -62,13 +69,15 @@ class Block(dbus.service.Object):
 
 
 class Drive(dbus.service.Object):
-    @dbus.service.method(disk+".Drive", in_signature="a{sv}", out_signature="")
-    def Eject(self, options):
+    @dbus.service.method(disk+".Drive", in_signature="a{sv}", out_signature="", sender_keyword="sender")
+    def Eject(self, options, sender=None):
+        fresh(sender)
         assert not options
         calls.append("eject")
 
-    @dbus.service.method(disk+".Drive", in_signature="a{sv}", out_signature="")
-    def PowerOff(self, options):
+    @dbus.service.method(disk+".Drive", in_signature="a{sv}", out_signature="", sender_keyword="sender")
+    def PowerOff(self, options, sender=None):
+        fresh(sender)
         assert not options
         calls.append("power-off")
 
@@ -87,12 +96,15 @@ class Portal(dbus.service.Object):
             raise SignIn("Login failed")
         if uri == "sftp://down/test":
             raise Network("Disconnected")
-        assert uri == "davs://test/share"
+        if uri=="smb://private/data/reports":
+            keyring("store",token)
+        else:
+            assert uri in ("davs://test/share", "sftp://cancelled/test")
         handle = "/org/freedesktop/portal/desktop/request/test/x"
         def respond():
             msg = dbus.lowlevel.SignalMessage(handle, "org.freedesktop.portal.Request", "Response")
             msg.set_destination(sender)
-            msg.append(0, {}, signature="ua{sv}")
+            msg.append(int(uri=="sftp://cancelled/test"), {}, signature="ua{sv}")
             bus.send_message(msg)
             return False
         GLib.timeout_add(50, respond)
@@ -185,6 +197,9 @@ with tempfile.TemporaryDirectory() as home:
     run("--eject", node)
     run("--power-off", node)
     run("--mount", "/dev/../bad", code=1)
+    assert len(requesters)==5
+    assert not any(bus.name_has_owner(sender) for sender in requesters)
+    print("Passed one unique closed D-Bus connection per attempted device action")
     audit = Path(home)/"state/files/device-requests.log"
     assert audit.stat().st_mode & 0o077 == 0
     lines = [line.split("\t") for line in audit.read_text().splitlines()]
@@ -200,7 +215,8 @@ with tempfile.TemporaryDirectory() as home:
         token = secrets.token_hex(24).encode()
         uri = "smb://private/data/reports"
         assert "Authentication failed" in run("--connect", uri, code=1)
-        keyring("store", token)
+        assert keyring("lookup") is None
+        assert "handed" in run("--sign-in", uri)
         try:
             assert run("--connect", uri).strip() == str(mount/"reports")
         finally:
@@ -220,9 +236,11 @@ with tempfile.TemporaryDirectory() as home:
         assert expected in error and "opaque" not in error, (code, error)
     print("Passed 14 encoded errors including ambiguous failures, denials and sign-in errors")
     assert "handed" in run("--connect", "davs://test/share")
+    assert "Cancelled" in run("--sign-in", "sftp://cancelled/test", code=1)
     for bad in ("smb://name:example@host/path", "davs://example%40test/", "sftp://host/path?key=x",
                 "ftp://example/", "smb://example/%00", "sftp://host/file#test"):
         assert "without credentials" in run("--connect", bad, code=1)
+        assert "without credentials" in run("--sign-in", bad, code=1)
     run("--check-notification", program=driver)
     assert calls == ["mount", "unmount", "eject", "power-off", "provider", "notification"], calls
     print("Passed private service mount, unmount, busy, eject, power off, provider handoff, "

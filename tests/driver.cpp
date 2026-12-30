@@ -581,6 +581,35 @@ int interaction(int argc, char **argv) {
     expect(app.path() == destination.view() && match(app.status, "another object"),
            "retargeted bookmark refused");
     app.pin("smb://server/share/a%20b", false);
+    {
+        auto parent = join(os::config_home(), "infiltrator");
+        auto folder = join(parent, "files");
+        expect(os::private_dir(parent) && os::private_dir(folder), "main preferences");
+        auto legacy = join(folder, "session.ini");
+        auto fixture = os::open(legacy, O_WRONLY | O_CREAT | O_EXCL);
+        constexpr View record =
+            "[Session]\nversion=1\ntabs=2\nactive=1\nwidth=900\nheight=600\nmaximized=false\n\n"
+            "[Tab 0]\nuri=file:///tmp\nview=0\nhistory=file:///tmp;\nindex=0\nselection=\n\n"
+            "[Tab "
+            "1]\nuri=file:///tmp/a;b\nview=2\nhistory=file:///;file:///tmp/a\\;b;file:///tmp/"
+            "end;\nindex=1\nselection=ZmlsZQ==;\n";
+        expect(fixture && os::print(record, fixture.n), "release session fixture");
+        os::Map migration(sizeof(Workspace));
+        expect(migration.p, "previous session memory");
+        auto &old = *::new (migration.p) Workspace{};
+        expect(import_previous(old) && old.count == 2 && old.active == 1 &&
+                   old.pane().mode == ViewMode::Compact && old.pane().history.length == 3 &&
+                   old.pane().history.path() == "/tmp/a;b" &&
+                   old.pane().history.visits[1].focus.view() == "file" &&
+                   old.pane().history.step(1) && old.pane().history.path() == "/tmp/end",
+               "previous window and history");
+        expect(os::print("[Tab 2]\nuri=smb://unused/\n", fixture.n) && !import_previous(old) &&
+                   old.pane().history.path() == "/tmp/end",
+               "atomic rejection of trailing tab");
+        expect(!os::sys(__NR_unlinkat, AT_FDCWD, legacy.c(), 0), "release fixture cleanup");
+        std::puts("Passed main window import, escaped URIs, active tab, history and malformed "
+                  "state refusal");
+    }
     expect(app.state.store(), "atomic session");
     os::Map other(sizeof(Workspace));
     expect(other.p, "workspace allocation");

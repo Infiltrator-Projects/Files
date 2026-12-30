@@ -124,14 +124,16 @@ long change_device(View verb, View target, Path &answer) {
 }
 // The desktop owns provider selection and all credential interaction. The
 // client only sends a checked URI and consumes the portal's request result.
-long remote(View uri, Path &answer) {
+long remote(View uri, Path &answer, bool interactive) {
     if (!valid_remote(uri)) return -EINVAL;
     Bus bus;
     if (auto rc = bus.connect(false)) return rc;
-    auto status = desktop_mount(bus, uri, answer);
-    if (status != -EOPNOTSUPP) return status;
-    // Only a missing platform implementation justifies a portal handoff.
-    // An explicit denial, a failed sign-in or a disconnect must stay visible.
+    // Never retry an explicit refusal through a different service. The
+    // separate sign-in action is a user-requested handoff to the desktop.
+    if (!interactive) {
+        auto status = desktop_mount(bus, uri, answer);
+        if (status != -EOPNOTSUPP) return status;
+    }
     Message args;
     args.str("");
     args.str(uri);
@@ -207,7 +209,7 @@ bool device_action(View v) {
     return v == "mount" || v == "unmount" || v == "eject" || v == "power-off";
 }
 long platform_request(View verb, View target, Path &answer) {
-    if (verb == "connect") return remote(target, answer);
+    if (verb == "connect" || verb == "sign-in") return remote(target, answer, verb == "sign-in");
     if (!device_action(verb)) return -EINVAL;
     return change_device(verb, target, answer);
 }

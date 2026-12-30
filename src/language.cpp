@@ -264,6 +264,12 @@ constexpr InfiltratrI18nEntry german[] = {
     {"power-off", "ausschalten"},
     {"eject", "auswerfen"},
     {"connect", "verbinden"},
+    {"sign-in", "anmelden"},
+    {"Desktop sign-in", "Desktop-Anmeldung"},
+    {"Authentication failed. Press Enter to open the location with the desktop provider. After "
+     "signing in, reconnect in Files. Esc cancels.",
+     "Anmeldung fehlgeschlagen. Eingabe öffnet den Ort beim Desktopanbieter. Nach der Anmeldung in "
+     "Dateien erneut verbinden. Esc bricht ab."},
     {"sparse", "dünn belegte Datei"},
     {"hard-link", "hart verknüpfen"},
     {"symlink", "symbolisch verknüpfen"},

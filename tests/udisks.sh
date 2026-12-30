@@ -78,3 +78,14 @@ sudo awk -F '\t' -v node="$device" '
     END {if(requests != 3 || allowed != 2 || busy != 1) exit 1}
 ' "$work/$profile/state/files/device-requests.log"
 echo "Passed real UDisks per-request audit"
+# A successful separately authorised operation must not leave a usable
+# grant with the original Files identity. Exercise the same real loop node
+# after the authorised client and its system bus connection have exited.
+if [[ $profile == owner ]]; then
+    as_owner=()
+    profile=user
+    if app --mount >"$work/retry" 2>"$work/retry-error"; then exit 1; fi
+    grep -F 'operating system denied' "$work/retry-error"
+    if findmnt --source "$device"; then exit 1; fi
+    echo "Passed fresh unprivileged denial after authorised UDisks actions"
+fi

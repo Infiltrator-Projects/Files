@@ -185,6 +185,12 @@ struct Buffers {
         unsigned window = minimum, preferred = minimum, samples = 0;
         unsigned ahead = 0, preferred_ahead = 0;
         bool can_prefetch = true;
+        // Overlap kernel writeback of already verified ranges with the next
+        // reads. This is a hint only. The final data and metadata fsync and
+        // the directory barriers are still required before reporting success.
+        constexpr U64 batch = 4 * 1024 * 1024;
+        bool writeback = !cloned && !verify && size >= 4 * batch;
+        U64 submitted = 0;
         U64 elapsed = 0, best = 0;
         auto ticks = []() {
             Time t{};
@@ -252,6 +258,13 @@ struct Buffers {
             }
             if (!pread(to, b, n, at) || __builtin_memcmp(a, b, n)) return -EIO;
             at += n;
+            if (writeback && at < size && at - submitted >= batch) {
+                constexpr int write_range = 2;
+                auto rc = sys(__NR_sync_file_range, to, submitted, at - submitted, write_range);
+                if (rc == -EIO || rc == -ENOSPC || rc == -EDQUOT) return rc;
+                if (rc < 0) writeback = false;
+                submitted = at;
+            }
             if (n == window) {
                 elapsed += max<U64>(1, ticks() - begin);
                 ++samples;

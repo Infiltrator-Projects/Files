@@ -34,6 +34,7 @@ enum class Dialog {
     Devices,
     Help,
     Info,
+    SignIn,
     Program,
     Menu,
     CopyTo,

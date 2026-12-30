@@ -87,6 +87,7 @@ fi
 cat /tmp/error
 test "$rc" = 1
 test ! -e /tmp/import/capture.bin
+grep -q "Portable device" /tmp/error
 echo "Passed virtual phone loss during an MTP object read"
 # Use separate, blank, removable devices with distinct sizes. The system
 # bus, udev and UDisks2 all live inside the test guest.

@@ -4,6 +4,7 @@ import os
 import shutil
 from pathlib import Path
 import statistics
+import resource
 import subprocess
 import sys
 import tempfile
@@ -13,6 +14,7 @@ import time
 def measure(root, programs):
     cases = ("exact", "content", "copy", "bulk", "tree")
     samples = {(case, name): [] for case in cases for name in programs}
+    cpu = {pair: [] for pair in samples}
     needle = "unique-reference-2026"
     source = root / "inputs"
     source.mkdir()
@@ -53,10 +55,12 @@ def measure(root, programs):
                 else:
                     query = "=marked.txt" if case == "exact" else "text:" + needle
                     args = ["--find", source, query]
+                before = resource.getrusage(resource.RUSAGE_CHILDREN)
                 start = time.perf_counter_ns()
                 result = subprocess.run([programs[name], *args], env=env, cwd=home, timeout=45,
                                         check=True, stdout=subprocess.PIPE)
                 elapsed = (time.perf_counter_ns() - start) / 1e6
+                after = resource.getrusage(resource.RUSAGE_CHILDREN)
                 if case == "tree":
                     target = destination / tree.name
                     def contents(folder):
@@ -74,11 +78,14 @@ def measure(root, programs):
                     raise RuntimeError(f"{name} {case} matched unexpected paths")
                 if iteration:
                     samples[case, name].append(elapsed)
+                    cpu[case, name].append(1000*(after.ru_utime-before.ru_utime+
+                                                  after.ru_stime-before.ru_stime))
     print("Warm medians, six alternating runs, including process start. "
           "Search covers 2001 files. Copy covers 16 MiB, bulk 64 MiB, tree 48 files in 4 folders.")
     for (case, name), timings in samples.items():
         print(f"Timing {case:7} {name:8} {statistics.median(timings):.2f} ms "
-              f"(range {min(timings):.2f} to {max(timings):.2f})")
+              f"(range {min(timings):.2f} to {max(timings):.2f}, "
+              f"median process CPU {statistics.median(cpu[case, name]):.2f} ms)")
 
 
 if __name__ == "__main__":
