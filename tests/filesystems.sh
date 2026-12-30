@@ -117,6 +117,9 @@ for system in ext4 xfs btrfs vfat exfat ntfs3; do
         echo "Verified private data export on $system"
     fi
     umount "$mnt"
+    if [[ $system == ext4 ]]; then
+        python3 -I tests/hotplug.py "$exe" "$owner" "$group" "$tmp"
+    fi
     rm "$image"
 done
 app --pending

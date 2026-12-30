@@ -256,6 +256,7 @@ const Raster *Images::lookup(const Source &file) {
             !pread(f.n, contents.p, contents.size, 0) || !inspect(f.n, after) ||
             !same_version(before, after) || !isolate())
             quit(1);
+        if (provider == Decoder::Pdf) quit(pdf_thumbnail(contents, out) ? 0 : 1);
         if (provider == Decoder::Motion) quit(Avi{}.render(contents, out) ? 0 : 1);
         if (provider == Decoder::OpenDocument || provider == Decoder::Office) {
             Map image;

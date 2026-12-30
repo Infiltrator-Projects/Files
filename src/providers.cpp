@@ -5,12 +5,12 @@ namespace files {
 namespace {
 constexpr View header = "Files providers 1\n";
 constexpr auto filename = "providers-v1";
-constexpr View codecs[] = {"", "png", "bmp", "jpeg", "mjpeg", "odf", "ooxml"};
+constexpr View codecs[] = {"", "png", "bmp", "jpeg", "mjpeg", "odf", "ooxml", "pdf"};
 constexpr View builtin_manifests[] = {
-    "1:preview:png:png:png",     "1:preview:bmp:bmp:bmp",    "1:preview:jpg:jpg:jpeg",
-    "1:preview:jpeg:jpeg:jpeg",  "1:preview:avi:avi:mjpeg",  "1:preview:odt:odt:odf",
-    "1:preview:odp:odp:odf",     "1:preview:ods:ods:odf",    "1:preview:docx:docx:ooxml",
-    "1:preview:pptx:pptx:ooxml", "1:preview:xlsx:xlsx:ooxml"};
+    "1:preview:png:png:png",     "1:preview:bmp:bmp:bmp",     "1:preview:jpg:jpg:jpeg",
+    "1:preview:jpeg:jpeg:jpeg",  "1:preview:avi:avi:mjpeg",   "1:preview:odt:odt:odf",
+    "1:preview:odp:odp:odf",     "1:preview:ods:ods:odf",     "1:preview:docx:docx:ooxml",
+    "1:preview:pptx:pptx:ooxml", "1:preview:xlsx:xlsx:ooxml", "1:preview:pdf:pdf:pdf"};
 constexpr unsigned builtin_count = sizeof builtin_manifests / sizeof *builtin_manifests;
 struct Provider {
     Text<33> id;

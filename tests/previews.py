@@ -137,3 +137,49 @@ with tempfile.TemporaryDirectory() as tmp:
                 z.writestr(key, data)
             assert render(document,ok) == (result if ok else b'')
     print("Passed embedded ODF and Office previews, expansion limits and bad packages")
+
+    # Make page order differ from object order. Only page one is allowed
+    # to supply the preview, even if the other image looks usable.
+    def pdf(image, codec=b"", trailer=b"", thumb=b"7 0 R", kids=b"4 0 R 3 0 R",
+            width=b"2", height=b"1", extra=b""):
+        def picture(payload, attrs):
+            return (b"<< /Type /XObject /Subtype /Image /ColorSpace /DeviceRGB "
+                    b"/BitsPerComponent 8 " + attrs + b" >>\nstream\n" +
+                    payload + b"\nendstream")
+        objects = [
+            b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Count 2 /MediaBox [0 0 400 200] /Kids ["+kids+b"] >>",
+            b"<< /Type /Page /Parent 2 0 R /Resources << >> /Thumb 5 0 R >>",
+            b"<< /Type /Page /Parent 2 0 R /Resources << >> /Thumb "+thumb+b" >>",
+            picture(blue, b"/Width 1 /Height 1 /Length 3"),
+            str(len(image)).encode(),
+            picture(image, b"/Length 6 0 R /Width "+width+b" /Height "+height+b" "+codec+extra),
+        ]
+        data = bytearray(b"%PDF-1.4\n%\xf0\xf1\xf2\xf3\n")
+        rows = bytearray(b"0000000000 65535 f \n")
+        for i, obj in enumerate(objects, 1):
+            rows.extend(b"%010d 00000 n \n" % len(data))
+            data.extend(b"%d 0 obj\n" % i + obj + b"\nendobj\n")
+        offset = len(data)
+        data.extend(b"xref\n0 8\n"+rows+b"trailer\n<< /Root 1 0 R /Size 8 "+
+                    trailer+b" >>\nstartxref\n%d\n" % offset + b"%%EOF\n")
+        return bytes(data)
+
+    cover = Path(tmp, "document.pdf")
+    pixels = red+blue
+    for blob, expected in [
+            (pdf(pixels), b'P6\n192 96\n255\n'+(red*96+blue*96)*96),
+            (pdf(zlib.compress(pixels), b"/Filter /FlateDecode"),
+             b'P6\n192 96\n255\n'+(red*96+blue*96)*96),
+            (pdf(sample, b"/Filter /DCTDecode", width=b"16", height=b"8"), actual.stdout)]:
+        cover.write_bytes(blob)
+        assert render(cover) == expected
+    for blob in (pdf(pixels)[:-10], pdf(pixels, thumb=b"null"),
+                 pdf(pixels, trailer=b"/Encrypt 9 0 R"), pdf(pixels, trailer=b"/Prev 64"),
+                 pdf(pixels, kids=b"2 0 R"), pdf(pixels, extra=b" /Length 3"),
+                 pdf(pixels, width=b"4294967297"), pdf(pixels, b"/Filter /FlateDecode"),
+                 pdf(pixels, b"/Filter /JPXDecode"), pdf(pixels, thumb=b"99 0 R"),
+                 pdf(pixels).replace(b"00000 n ", b"00000 f ")):
+        cover.write_bytes(blob)
+        render(cover, False)
+    print("Passed first-page PDF thumbnails, page order, raw RGB, Flate and JPEG, limits and refusals")

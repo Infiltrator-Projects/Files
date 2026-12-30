@@ -12,6 +12,7 @@ struct Raster {
 };
 bool jpeg_thumbnail(const Byte *bytes, size_t length, Raster &out);
 bool document_cover(os::Map &contents, os::Map &picture, bool office);
+bool pdf_thumbnail(os::Map &bytes, Raster &out);
 bool image_name(View path);
 struct Images {
     struct Item {
