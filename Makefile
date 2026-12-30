@@ -28,7 +28,7 @@ else
 $(error Unknown profile)
 endif
 SOURCES := $(wildcard src/*.cpp)
-COMMON_UNITS := design arithmetic temporal config core timing
+COMMON_UNITS := design arithmetic temporal config core timing i18n posix posix_io posix_path
 COMMON_OBJECTS := $(addprefix $(OUT)/common-,$(addsuffix .o,$(COMMON_UNITS)))
 OBJECTS := $(patsubst src/%.cpp,$(OUT)/%.o,$(SOURCES)) $(COMMON_OBJECTS)
 .PHONY: all check common-check clean deb
@@ -39,7 +39,7 @@ common-check:
 $(OUT):
 	mkdir -p $@
 $(OUT)/common-%.o: common/src/%.c src/common_ascii.h Makefile | $(OUT) common-check
-	$(CC) -std=c11 $(BASE) $(TUNE) -include src/common_ascii.h -MMD -MP -c $< -o $@
+	$(CC) -std=c11 -D_GNU_SOURCE=1 $(BASE) $(TUNE) -include src/common_ascii.h -MMD -MP -c $< -o $@
 $(OUT)/%.o: src/%.cpp Makefile | $(OUT) common-check
 	$(CXX) $(CXXFLAGS) $(TUNE) $(if $(filter runtime,$*),,$(INSTRUMENT)) -MMD -MP -c $< -o $@
 $(OUT)/files: $(OBJECTS) tools/audit.sh
@@ -62,7 +62,7 @@ clean:
 .PHONY: sanitise
 sanitise: common-check
 	mkdir -p build/diagnostics
-	for unit in $(COMMON_UNITS); do $(CC) -std=c11 -Icommon/include -include src/common_ascii.h -ffunction-sections -fdata-sections -fsanitize=address,undefined -c common/src/$$unit.c -o build/diagnostics/common-$$unit.o || exit 1; done
+	for unit in $(COMMON_UNITS); do $(CC) -std=c11 -D_GNU_SOURCE=1 -Icommon/include -include src/common_ascii.h -ffunction-sections -fdata-sections -fsanitize=address,undefined -c common/src/$$unit.c -o build/diagnostics/common-$$unit.o || exit 1; done
 	$(CXX) -std=c++20 -O0 -g -fno-omit-frame-pointer -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all -Icommon/include -Isrc tests/driver.cpp $(filter-out src/runtime.cpp,$(SOURCES)) -Wl,--gc-sections $(addprefix build/diagnostics/common-,$(addsuffix .o,$(COMMON_UNITS))) -o build/diagnostics/driver
 	bash tests/workspace.sh build/diagnostics/driver
 	bash tests/acceptance.sh build/diagnostics/driver

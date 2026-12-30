@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "catalogue.hpp"
+#include "language.hpp"
 #include "commands.hpp"
 #include "privacy.hpp"
 #include "labels.hpp"
+#include "index.hpp"
 #include <linux/stat.h>
 namespace files {
 using namespace os;
@@ -234,7 +236,8 @@ void Catalogue::scan(View root, View query, const Options &options, bool recursi
     else if (!inspect(d.fd.n, s))
         error = -EIO;
     else {
-        Query q(query, recursive);
+        bool indexed = recursive && root == "/" && query.starts_with("all:");
+        Query q(indexed ? part(query, 4) : query, recursive);
         if (recursive || !query.empty()) {
             Privacy policy;
             q.privacy = &policy;
@@ -243,7 +246,35 @@ void Catalogue::scan(View root, View query, const Options &options, bool recursi
                 error = -EBADMSG;
             else if (!policy.valid)
                 error = -EUCLEAN;
-            else if (!policy.permits_directory(d.fd.n, root))
+            else if (indexed) {
+                struct Results {
+                    Catalogue &list;
+                    Query &test;
+                } results{*this, q};
+                IndexStats stats;
+                error = index_refresh(
+                    false, stats,
+                    {&results,
+                     [](void *data, int fd, View name, View absolute, const Info &id) -> long {
+                         auto &[list, test] = *static_cast<Results *>(data);
+                         ++list.visited;
+                         if (test.mode == Query::Tag &&
+                             !test.labels.has(absolute, test.needle, test.sensitive))
+                             return 0;
+                         if (!test.accepts(fd, name, id, list.skipped)) return 0;
+                         auto rel = part(absolute, 1);
+                         if (list.count == (test.mode == Query::Duplicates ? 4096U : 500U) ||
+                             rel.size() >= list.space - list.used)
+                             return -E2BIG;
+                         list.rows[list.count++] = {id, list.used, U16(rel.size()), false};
+                         __builtin_memcpy(list.names + list.used, rel.data(), rel.size());
+                         list.used += unsigned(rel.size());
+                         list.names[list.used++] = 0;
+                         return 0;
+                     }});
+                skipped += stats.missing;
+                if (q.mode == Query::Duplicates) duplicates(d.fd.n);
+            } else if (!policy.permits_directory(d.fd.n, root))
                 error = -EACCES;
             else
                 descend(*this, d, q, options, {}, s.st_dev, 0);
@@ -256,6 +287,7 @@ void Catalogue::scan(View root, View query, const Options &options, bool recursi
 void Catalogue::sort(unsigned *indices, unsigned n, const Options &opts) const {
     for (unsigned i = 0; i < n; i++)
         indices[i] = i;
+    const auto order = current_alphabet();
     auto less = [&](unsigned x, unsigned y) {
         const auto &a = rows[x].id;
         const auto &b = rows[y].id;
@@ -280,7 +312,7 @@ void Catalogue::sort(unsigned *indices, unsigned n, const Options &opts) const {
         default:
             break;
         }
-        if (!cmp) cmp = natural(name(x), name(y));
+        if (!cmp) cmp = collate(name(x), name(y), order);
         return opts.reverse ? cmp > 0 : cmp < 0;
     };
     // Heap-sort indices. Entry identity and selection never move.

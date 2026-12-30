@@ -179,7 +179,11 @@ bool Workspace::store() const {
     };
     bool ok = emit() && dest.sync() &&
               !sys(__NR_renameat, root.n, name.c(), root.n, "workspace-v2") && root.sync();
-    if (!ok) sys(__NR_unlinkat, root.n, name.c(), 0);
+    if (!ok) {
+        Line path_in_dir("/proc/self/fd/");
+        path_in_dir.number(root.n).ch('/').add(name);
+        (void)infiltratr_unlink_durable(path_in_dir.c(), true);
+    }
     return ok;
 }
 bool Workspace::restore() {
@@ -233,8 +237,9 @@ bool Workspace::restore() {
         unsigned click = 0, mode = 0, amount = 0, w = 0, density_value = 0;
         line = field(raw, '\n');
         if (field(line) != "Layout" || !take_number(line, w, 44) || w < 14 ||
-            !take_number(line, density_value, 3) || !density_value || !take_number(line, click, 1) ||
-            !take_number(line, mode, 3) || !take_number(line, amount, 64) || !line.empty())
+            !take_number(line, density_value, 3) || !density_value ||
+            !take_number(line, click, 1) || !take_number(line, mode, 3) ||
+            !take_number(line, amount, 64) || !line.empty())
             return false;
         for (unsigned i = 0; i < b; ++i) {
             if (raw.empty() || !decode(labels[i], field(raw, '\n'))) return false;

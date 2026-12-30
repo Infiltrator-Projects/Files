@@ -69,10 +69,10 @@ void Browser::draw_list(unsigned side, int left, int width) {
     }
     if (!l.size) {
         if (draft) return;
-        auto msg = l.loading          ? "Reading folder..."
+        View msg = l.loading          ? tr("Reading folder...")
                    : l.error          ? describe(l.error)
-                   : p.filter.empty() ? "This folder is empty"
-                                      : "No matches";
+                   : p.filter.empty() ? tr("This folder is empty")
+                                      : tr("No matches");
         s.draw(left + 3, 8, msg, l.error ? P::Warning : P::Muted, pane_hit + int(side), width - 5);
         return;
     }
@@ -151,7 +151,8 @@ void Browser::draw_list(unsigned side, int left, int width) {
                                         : "  ",
                    paint, hit);
             auto dim = (selected || e.marked) ? paint : P::Muted;
-            int visible_width = p.mode == ViewMode::Details ? fields(x, y, w, &e, kind, dim, hit) : w;
+            int visible_width =
+                p.mode == ViewMode::Details ? fields(x, y, w, &e, kind, dim, hit) : w;
             if (rename && w >= 18) {
                 paint_field(x + 4, y, w - 5);
                 inline_editor = true;
@@ -210,9 +211,9 @@ void Browser::draw_dialog() {
             redraw = true;
         }
     }
-    s.draw(x + 2, y + h - 1, "Esc  Close", P::Hint, Esc);
+    s.draw(x + 2, y + h - 1, tr("Esc  Close"), P::Hint, Esc);
     if (edit || confirm || choices || dialog == Dialog::BatchConfirm)
-        s.draw(x + w - 21, y + h - 1, confirm ? " Enter  Confirm " : " Enter  Apply ",
+        s.draw(x + w - 21, y + h - 1, confirm ? tr(" Enter  Confirm ") : tr(" Enter  Apply "),
                confirm ? P::Warning : P::Bar, Enter);
 }
 void Browser::paint() {
@@ -233,16 +234,16 @@ void Browser::paint() {
     s.bar(0, 0, s.w, P::Panel);
     s.bar(0, 1, s.w, P::Panel);
     s.bar(0, 2, s.w, P::Panel);
-    s.draw(2, 1, "FILES", P::Heading);
-    s.draw(11, 1, "< Back", P::Panel, meta(Left));
-    s.draw(20, 1, "Forward >", P::Panel, meta(Right));
-    s.draw(32, 1, "Up", P::Panel, Back);
+    s.draw(2, 1, tr("FILES"), P::Heading);
+    s.draw(11, 1, tr("< Back"), P::Panel, meta(Left));
+    s.draw(20, 1, tr("Forward >"), P::Panel, meta(Right));
+    s.draw(32, 1, tr("Up"), P::Panel, Back);
     if (s.w >= 80) {
-        s.draw(s.w - 43, 1, "+ Folder", P::Panel, F7);
-        s.draw(s.w - 31, 1, "Find", P::Panel, F4);
+        s.draw(s.w - 43, 1, tr("+ Folder"), P::Panel, F7);
+        s.draw(s.w - 31, 1, tr("Find"), P::Panel, F4);
     }
-    s.draw(s.w - 21, 1, tab().split ? "Join" : "Split", P::Panel, F9);
-    s.draw(s.w - 12, 1, " Actions ", P::Bar, F12);
+    s.draw(s.w - 21, 1, tab().split ? tr("Join") : tr("Split"), P::Panel, F9);
+    s.draw(s.w - 12, 1, tr(" Actions "), P::Bar, F12);
     int tabwidth = max(10, min(27, (s.w - 7) / int(state.count)));
     int x = 1;
     unsigned first = state.active >= unsigned((s.w - 7) / tabwidth)
@@ -261,7 +262,7 @@ void Browser::paint() {
     if (margin) {
         for (int i = 4; i < s.h - 2; i++)
             s.bar(0, i, margin, P::Panel);
-        s.draw(2, 4, "PLACES", P::Hint);
+        s.draw(2, 4, tr("PLACES"), P::Hint);
         int row = 5;
         auto place = [&](View label, View target, int hit) {
             if (row >= s.h - 4) return;
@@ -271,13 +272,13 @@ void Browser::paint() {
             row++;
         };
         for (int i = 0; i < 7; i++)
-            if (visible[i]) place(places[i], special[i], place_hit + i);
+            if (visible[i]) place(tr(places[i]), special[i], place_hit + i);
         bool heading = false;
         for (unsigned i = 0; i < volumes.count && row < s.h - 5; i++) {
             auto &v = volumes.rows[i];
             if (v.root.view() == "/" || v.root.view() == special[5].view()) continue;
             if (!heading) {
-                s.draw(2, ++row, "MOUNTED", P::Hint);
+                s.draw(2, ++row, tr("MOUNTED"), P::Hint);
                 ++row;
                 heading = true;
             }
@@ -291,7 +292,7 @@ void Browser::paint() {
             place(label, v.root, volume_hit + int(i));
         }
         if (state.pinned && row < s.h - 5) {
-            s.draw(2, ++row, "BOOKMARKS", P::Hint);
+            s.draw(2, ++row, tr("BOOKMARKS"), P::Hint);
             row++;
             for (unsigned i = 0; i < state.pinned; i++)
                 place(!state.labels[i].empty()           ? state.labels[i].view()
@@ -300,7 +301,7 @@ void Browser::paint() {
                       state.bookmarks[i], pin_hit + int(i));
         }
         if (state.recents && row < s.h - 5) {
-            s.draw(2, ++row, "RECENT", P::Hint);
+            s.draw(2, ++row, tr("RECENT"), P::Hint);
             row++;
             for (unsigned i = 0; i < state.recents; i++)
                 place(state.recent[i].view() == "/" ? View("Computer") : base(state.recent[i]),
@@ -316,7 +317,7 @@ void Browser::paint() {
         int left = right + 2;
         for (int i = 4; i < s.h - 2; ++i)
             s.bar(right, i, width, P::Panel);
-        s.draw(left, 4, "PREVIEW", P::Hint);
+        s.draw(left, 4, tr("PREVIEW"), P::Hint);
         s.draw(s.w - 5, 4, "[x]", P::Bar, meta('p'));
         auto &selection = list();
         if (selection.size) {
@@ -333,7 +334,7 @@ void Browser::paint() {
                         s.picture(left, 11, width - 4, s.h - 15, image);
                 }
             }
-            s.draw(left, s.h - 4, "F3 Quick look", P::Accent, F3, width - 4);
+            s.draw(left, s.h - 4, tr("F3 Quick look"), P::Accent, F3, width - 4);
         }
     }
     if (tab().split) {
@@ -346,6 +347,8 @@ void Browser::paint() {
     auto &l = list();
     Line details;
     if (worker) {
+        if (__atomic_load_n(&channel->scheduled, __ATOMIC_ACQUIRE))
+            details.add("Waiting for storage   ");
         if (waiting) details.number(waiting).add(" waiting    ");
         auto planned = __atomic_load_n(&channel->planned, __ATOMIC_ACQUIRE);
         details.add(inspecting ? View("Inspecting") : verbs[unsigned(work.op)])
@@ -362,30 +365,31 @@ void Browser::paint() {
     } else if (!status.empty())
         details.add(part(status, 0, 500));
     else if (l.loading)
-        details.add("Loading...    ").number(l.size);
+        details.add(tr("Loading...    ")).number(l.size);
     else {
-        details.number(l.size).add(l.size == 1 ? " item" : " items");
-        if (auto marked = l.marked()) details.add("    ").number(marked).add(" selected");
-        if (l.partial) details.add("    Partial listing");
+        details.number(l.size).add(l.size == 1 ? tr(" item") : tr(" items"));
+        if (auto marked = l.marked()) details.add("    ").number(marked).add(tr(" selected"));
+        if (l.partial) details.add(tr("    Partial listing"));
     }
     s.draw(2, s.h - 2, details, l.partial ? P::Warning : P::Panel, 0, s.w - 44);
-    s.draw(s.w - 39, s.h - 2, "Details", P::Panel, ctrl('1'));
-    s.draw(s.w - 28, s.h - 2, "Icons", P::Panel, ctrl('2'));
-    s.draw(s.w - 19, s.h - 2, "Compact", P::Panel, ctrl('3'));
+    s.draw(s.w - 39, s.h - 2, tr("Details"), P::Panel, ctrl('1'));
+    s.draw(s.w - 28, s.h - 2, tr("Icons"), P::Panel, ctrl('2'));
+    s.draw(s.w - 19, s.h - 2, tr("Compact"), P::Panel, ctrl('3'));
     s.draw(s.w - 9, s.h - 2,
-           state.appearance == 1   ? "Day"
-           : state.appearance == 2 ? "Night"
-                                   : "System",
+           state.appearance == 1   ? tr("Day")
+           : state.appearance == 2 ? tr("Night")
+                                   : tr("System"),
            P::Accent, F10);
     s.bar(0, s.h - 1, s.w, P::Field);
-    s.draw(2, s.h - 1,
-           "F1 Help    F2 Rename    F3 Preview    F4 Search    F6 Move    F8 Trash    F12 Actions",
-           P::Field, 0, s.w - 4);
+    s.draw(
+        2, s.h - 1,
+        tr("F1 Help    F2 Rename    F3 Preview    F4 Search    F6 Move    F8 Trash    F12 Actions"),
+        P::Field, 0, s.w - 4);
     if (inline_editor) {
         s.bar(0, s.h - 1, s.w, P::Field);
         s.draw(2, s.h - 1, title, P::Focus, 0, s.w - 32);
-        s.draw(s.w - 28, s.h - 1, " Esc Cancel ", P::Hint, Esc);
-        s.draw(s.w - 14, s.h - 1, " Enter Apply ", P::Bar, Enter);
+        s.draw(s.w - 28, s.h - 1, tr(" Esc Cancel "), P::Hint, Esc);
+        s.draw(s.w - 14, s.h - 1, tr(" Enter Apply "), P::Bar, Enter);
     } else if (dialog != Dialog::None)
         draw_dialog();
 }

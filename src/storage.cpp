@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "storage.hpp"
+#include "schedule.hpp"
 #include <new>
 namespace files {
 using namespace os;
@@ -61,9 +62,7 @@ View describe(long status) {
     }
 }
 namespace {
-long move(int a, const char *x, int b, const char *y) {
-    return sys(__NR_renameat2, a, x, b, y, 1);
-}
+long move(int a, const char *x, int b, const char *y) { return sys(__NR_renameat2, a, x, b, y, 1); }
 long discard(int dir, const char *name, U64 volume, unsigned depth = 0) {
     Info id{};
     long rc = info(dir, name, id);
@@ -373,7 +372,8 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
             os::stat(s.path, observed) || !matches_request(r.op, s.id, observed))
             return -ESTALE;
         for (unsigned j = 0; j < i; j++)
-            if (beneath(s.path, r.items[j].path) || beneath(r.items[j].path, s.path)) return -EINVAL;
+            if (beneath(s.path, r.items[j].path) || beneath(r.items[j].path, s.path))
+                return -EINVAL;
         View name = base(s.path);
         switch (r.op) {
         case Op::Copy:
@@ -580,8 +580,8 @@ bool remember(View old, View trash) {
     return out && contents.good && write(out.n, contents.c(), contents.used) && out.sync() &&
            dir.sync();
 }
-long perform_one(const Source &s, const Plan &p, const Request &r, Channel &progress, Outcome &result,
-                 Buffers &buffer) {
+long perform_one(const Source &s, const Plan &p, const Request &r, Channel &progress,
+                 Outcome &result, Buffers &buffer) {
     bool create = creating(r.op);
     auto in = directory(create ? s.path.view() : parent(s.path));
     auto out = directory(parent(p.output));
@@ -670,7 +670,8 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
     auto cleanup = [&] {
         if (!direct) {
             long err = discard(q.fd.n, "new", p.directory_id.st_dev);
-            if (err && err != -ENOENT) result.retained = join(join(parent(p.output), q.name), "new");
+            if (err && err != -ENOENT)
+                result.retained = join(join(parent(p.output), q.name), "new");
         }
     };
     Info ready = s.id;
@@ -748,8 +749,7 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
 }
 } // namespace
 Path trash_folder() {
-    auto data = env("XDG_DATA_HOME");
-    Path dir = data.starts_with('/') ? Path(data) : join(join(home(), ".local"), "share");
+    Path dir = data_home();
     return join(join(dir, "Trash"), "files");
 }
 bool original_path(View item, Path &out) {
@@ -813,6 +813,16 @@ Outcome perform(const Request &input, Channel &progress) {
     const Request &request = *selected;
     __atomic_store_n(&progress.planned, request.count, __ATOMIC_RELEASE);
     if (result.error) return result;
+    DeviceSchedule schedule;
+    for (unsigned i = 0; i < request.count; ++i) {
+        if (plans[i].skip) continue;
+        if ((request.items[i].id.st_ino && !schedule.add(request.items[i].id.st_dev)) ||
+            (plans[i].directory_id.st_ino && !schedule.add(plans[i].directory_id.st_dev))) {
+            result.error = -E2BIG;
+            return result;
+        }
+    }
+    if ((result.error = schedule.claim(progress))) return result;
     if (!journal.open()) {
         result.error = -EBUSY;
         return result;

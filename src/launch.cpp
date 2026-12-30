@@ -52,14 +52,8 @@ View mime_type(View name) {
     return "application/octet-stream";
 }
 namespace {
-Path config_dir() {
-    auto d = env("XDG_CONFIG_HOME");
-    return d.starts_with('/') ? Path(d) : join(home(), ".config");
-}
-Path data_dir() {
-    auto d = env("XDG_DATA_HOME");
-    return d.starts_with('/') ? Path(d) : join(join(home(), ".local"), "share");
-}
+Path config_dir() { return config_home(); }
+Path data_dir() { return data_home(); }
 struct Document {
     Map allocation;
     View data;
@@ -168,7 +162,8 @@ long spawn(const char *program, const char *const *args, int cwd = -1) {
 bool desktop_id(View id) {
     if (!leaf(id) || !id.ends_with(".desktop") || id == "files.desktop") return false;
     for (char c : id)
-        if (!(digit(c) || (lower(c) >= 'a' && lower(c) <= 'z') || View("._-+").find(c) != View::npos))
+        if (!(digit(c) || (lower(c) >= 'a' && lower(c) <= 'z') ||
+              View("._-+").find(c) != View::npos))
             return false;
     return true;
 }

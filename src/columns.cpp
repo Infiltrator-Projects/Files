@@ -48,14 +48,14 @@ int Browser::fields(int x, int y, int width, const Entry *e, View kind, Paint st
         if (right - int(space) < x + 18) continue;
         right -= int(space);
         if (!e) {
-            screen.draw(right, y, headings[k], style, order_keys[k], int(space) - 1);
+            screen.draw(right, y, tr(headings[k]), style, order_keys[k], int(space) - 1);
             continue;
         }
         auto &id = e->id;
         Line text;
         switch (k) {
         case 0:
-            text.assign(kind);
+            text.assign(tr(kind));
             break;
         case 1:
             if (os::regular(id)) text = summary(id.st_size);

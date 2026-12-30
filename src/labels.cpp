@@ -36,17 +36,18 @@ bool quoted(View &row, View sep, Text<12304> &value) {
     }
     return false;
 }
-long read_document(int fd, Map &data, View &text, Info &prior) {
-    if (!inspect(fd, prior) || !regular(prior) || prior.st_size < 0 || prior.st_size > limit)
+long read_document(int fd, Map &data, View &text, Info &prior, unsigned bound = limit,
+                   bool raw = false) {
+    if (!inspect(fd, prior) || !regular(prior) || prior.st_size < 0 || prior.st_size > bound)
         return -E2BIG;
     if (!data.get(size_t(prior.st_size) + 1) || !pread(fd, data.p, prior.st_size, 0)) return -EIO;
     Info after{};
     if (!inspect(fd, after) || !stable(after, prior)) return -ESTALE;
     text = View(reinterpret_cast<char *>(data.p), size_t(prior.st_size));
-    return text.find('\0') == View::npos && valid_utf8(text) ? 0 : -EBADMSG;
+    return raw || (text.find('\0') == View::npos && valid_utf8(text)) ? 0 : -EBADMSG;
 }
 } // namespace
-long RecordFile::read(const char *name, bool edit) {
+long RecordFile::read(const char *name, bool edit, bool raw) {
     found = false;
     text = {};
     bytes.release();
@@ -56,17 +57,18 @@ long RecordFile::read(const char *name, bool edit) {
     dir = directory(location);
     if (!dir) return dir.n == -ENOENT && !edit ? 0 : dir.n;
     Info folder_id{};
-    if (!inspect(dir.n, folder_id) || !owned(folder_id) || (folder_id.st_mode & 077)) return -EACCES;
+    if (!inspect(dir.n, folder_id) || !owned(folder_id) || (folder_id.st_mode & 077))
+        return -EACCES;
     if (edit && sys(__NR_flock, dir.n, 6)) return -EBUSY;
     auto file = openat(dir.n, name);
     if (!file) return file.n == -ENOENT ? 0 : file.n;
-    if (auto rc = read_document(file.n, bytes, text, before)) return rc;
+    if (auto rc = read_document(file.n, bytes, text, before, capacity, raw)) return rc;
     if (!owned(before) || (before.st_mode & 077) || before.st_nlink != 1) return -EACCES;
     found = true;
     return 0;
 }
 long RecordFile::save(const char *name, View content) {
-    if (!dir || content.empty() || content.size() > limit) return -E2BIG;
+    if (!dir || content.empty() || content.size() > capacity) return -E2BIG;
     Line temporary(".derived-");
     temporary.number(random(), 16);
     auto f = openat(dir.n, temporary.c(), O_CREAT | O_WRONLY | O_EXCL);
@@ -75,18 +77,24 @@ long RecordFile::save(const char *name, View content) {
         if (!print(content, f.n) || !f.sync()) return -EIO;
         Info current{};
         auto rc = info(dir.n, name, current);
-        if (found ? (rc || !stable(current, before) || before.st_ctime_nsec != current.st_ctime_nsec)
-                  : rc != -ENOENT)
+        if (found
+                ? (rc || !stable(current, before) || before.st_ctime_nsec != current.st_ctime_nsec)
+                : rc != -ENOENT)
             return -ESTALE;
         rc = sys(__NR_renameat2, dir.n, temporary.c(), dir.n, name, found ? 0 : 1);
         return rc ? rc : dir.sync() ? 0 : -EIO;
     };
     auto rc = publish();
-    if (rc) sys(__NR_unlinkat, dir.n, temporary.c(), 0);
+    if (rc) {
+        Line entry("/proc/self/fd/");
+        entry.number(dir.n).ch('/').add(temporary);
+        if (infiltratr_unlink_durable(entry.c(), true)) return -EIO;
+    }
     return rc;
 }
 long Labels::put(View path, View label) {
-    if (!valid(label) || !path.starts_with('/') || resolve("/", path).view() != path) return -EINVAL;
+    if (!valid(label) || !path.starts_with('/') || resolve("/", path).view() != path)
+        return -EINVAL;
     unsigned i = 0;
     while (i < count && rows[i].path.view() != path)
         ++i;
@@ -126,8 +134,7 @@ long Labels::load(bool editing) {
     rows = ::new (memory.p) Item[512];
     if (storage.found) return parse_tsv(storage.text);
     // Recover local legacy tags as a read-only starting point. Never rewrite tags.ini.
-    auto cfg = env("XDG_CONFIG_HOME");
-    Path base = cfg.starts_with('/') ? Path(cfg) : join(home(), ".config");
+    Path base = config_home();
     auto path = join(join(join(base, "infiltrator"), "files"), "tags.ini");
     auto fd = os::open(path);
     if (fd.n == -ENOENT) return 0;
@@ -253,8 +260,9 @@ long Searches::load(bool editing) {
         auto row = field(raw, '\n');
         auto &p = rows[count++];
         U64 flags;
-        if (!parse(field(row), flags) || flags > 3 || !decode(p.name, field(row)) || !valid(p.name) ||
-            !decode(p.directory, field(row)) || !p.directory.view().starts_with('/') ||
+        if (!parse(field(row), flags) || flags > 3 || !decode(p.name, field(row)) ||
+            !valid(p.name) || !decode(p.directory, field(row)) ||
+            !p.directory.view().starts_with('/') ||
             resolve("/", p.directory).view() != p.directory.view() || !decode(p.expression, row) ||
             p.expression.empty())
             return -EBADMSG;

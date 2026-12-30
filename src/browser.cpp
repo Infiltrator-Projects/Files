@@ -287,7 +287,7 @@ void Browser::dismiss() {
 }
 void Browser::prompt(Dialog which, View heading, View initial) {
     dialog = which;
-    title.assign(heading);
+    title.assign(tr(heading));
     input.assign(initial);
     caret = anchor = input.used;
     if (which == Dialog::PathEntry || which == Dialog::Pattern) anchor = 0;
@@ -299,7 +299,7 @@ void Browser::prompt(Dialog which, View heading, View initial) {
     redraw = true;
 }
 void Browser::show(Dialog which, View heading, View message) {
-    title.assign(heading);
+    title.assign(tr(heading));
     dialog = which;
     body.assign(message);
     scroll = 0;
@@ -505,8 +505,9 @@ void Browser::result() {
         if (work.contents_only) comparison.assign("K  Keep both     S  Skip     Esc  Cancel\n\n");
         if (!work.contents_only && work.op == Op::Copy && work.count == 1 &&
             folder(work.items[0].id) && folder(work.confirmed.entries[0]))
-            comparison.add("M  Merge folders. Only missing items are added. Any file collision stops "
-                           "the merge.\n\n");
+            comparison.add(
+                "M  Merge folders. Only missing items are added. Any file collision stops "
+                "the merge.\n\n");
         comparison.add("Source and destination    ").add(work.destination).add("\n");
         for (unsigned i = 0; i < work.count && comparison.used < 31500; ++i) {
             if (!work.confirmed.present[i]) continue;

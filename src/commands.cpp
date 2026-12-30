@@ -2,7 +2,9 @@
 #include "commands.hpp"
 #include "inspection.hpp"
 #include "labels.hpp"
+#include "index.hpp"
 #include "volumes.hpp"
+#include "language.hpp"
 #include "images.hpp"
 #include <new>
 namespace files {
@@ -10,7 +12,7 @@ using namespace os;
 namespace {
 
 int error(View msg) {
-    print(msg, 2);
+    print(tr(msg), 2);
     print("\n", 2);
     return 1;
 }
@@ -29,6 +31,8 @@ int command(int argc, char **argv) {
               "  --volumes                   List mounted storage\n"
               "  --devices                   Inspect removable media\n"
               "  --find PATH NAME            Search below PATH\n"
+              "  --index-add PATH | --index-remove PATH | --index-refresh | --index-rebuild\n"
+              "  --indexed QUERY             Search all indexed locations\n"
               "  --compare LEFT RIGHT        Check exact file contents\n"
               "  --sha256 PATH | --verify PATH DIGEST | --tree-size FOLDER\n"
               "  --tag LABELS PATH... | --tags-export | --tags-import TSV\n"
@@ -44,6 +48,28 @@ int command(int argc, char **argv) {
               "  empty-trash --permanent, restore [--keep|--skip] ITEM...\n"
               "  zip|extract SOURCE DIRECTORY, delete --permanent PATH...\n");
         return 0;
+    }
+    if (arg(1) == "--indexed" && argc == 3) {
+        Line query("all:");
+        query.add(arg(2));
+        return query.good ? listing("/", query, true, false) : error("Search too long.");
+    }
+    if ((arg(1) == "--index-add" || arg(1) == "--index-remove") && argc == 3) {
+        auto rc = index_root(path(2), arg(1) == "--index-add");
+        return rc ? error(describe(rc)) : 0;
+    }
+    if ((arg(1) == "--index-rebuild" || arg(1) == "--index-refresh") && argc == 2) {
+        IndexStats stats;
+        if (auto rc = index_refresh(arg(1) == "--index-rebuild", stats)) return error(describe(rc));
+        Line report("Scanned ");
+        report.number(stats.scanned)
+            .add(", reused ")
+            .number(stats.reused)
+            .add(", missing ")
+            .number(stats.missing)
+            .ch('\n');
+        print(report);
+        return stats.missing ? 1 : 0;
     }
     if (arg(1) == "--archive-list") {
         Source file;
@@ -150,7 +176,8 @@ int command(int argc, char **argv) {
             return error("Unknown saved search.");
         }
         bool drop = arg(1) == "--drop-search";
-        if (argc != (drop ? 3 : 5) || arg(1) == "--search") return error("Invalid search arguments.");
+        if (argc != (drop ? 3 : 5) || arg(1) == "--search")
+            return error("Invalid search arguments.");
         auto rc = presets.update(arg(2), path(3), arg(4), true, false, drop);
         return rc ? error(describe(rc)) : 0;
     }

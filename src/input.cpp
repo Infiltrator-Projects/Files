@@ -4,6 +4,7 @@
 #include "privacy.hpp"
 #include "inspection.hpp"
 #include "labels.hpp"
+#include "index.hpp"
 namespace files {
 using namespace os;
 namespace {
@@ -31,6 +32,8 @@ constexpr Choice actions_list[] = {
     {meta(DeleteKey), "Empty Trash                     Alt+Delete"},
     {ctrl('u') | shift, "Undo last single Trash          Ctrl+Shift+U"},
     {meta('t'), "Edit selected tags              Alt+T"},
+    {meta('u'), "Toggle indexed location         Alt+U"},
+    {meta('x'), "Search indexed locations        Alt+X"},
     {meta('q'), "Save this search                Alt+Q"},
     {meta('g'), "Saved searches                  Alt+G"},
     {ctrl('p') | shift, "Transfers                      Ctrl+Shift+P"},
@@ -99,9 +102,22 @@ void Browser::menu() {
     static_assert(sizeof(actions_list) / sizeof(Choice) <= sizeof(actions) / sizeof(actions[0]));
     for (const auto &option : actions_list) {
         actions[action_count++] = option.action;
-        body.add(option.text).ch('\n');
+        auto gap = option.text.find("  ");
+        if (gap == View::npos)
+            body.add(tr(option.text));
+        else {
+            auto value = tr(part(option.text, 0, gap));
+            auto hint = part(option.text, gap);
+            while (hint.starts_with(' '))
+                hint.remove_prefix(1);
+            body.add(value);
+            for (size_t n = value.size(); n <= 32; ++n)
+                body.ch(' ');
+            body.add(hint);
+        }
+        body.ch('\n');
     }
-    title.assign("File actions");
+    title.assign(tr("File actions"));
     dialog = Dialog::Menu;
     scroll = 0;
     redraw = true;
@@ -541,8 +557,8 @@ void Browser::input_event(Event event) {
             notice("Select a folder.");
             return;
         }
-        long rc =
-            selected ? open_terminal(l.full(l.cursor), &l.item(l.cursor).id) : open_terminal(path());
+        long rc = selected ? open_terminal(l.full(l.cursor), &l.item(l.cursor).id)
+                           : open_terminal(path());
         if (rc)
             notice(rc == -ENOENT ? View("Folder or terminal not found. Set TERMINAL to an absolute "
                                         "executable path.")
@@ -663,6 +679,16 @@ void Browser::input_event(Event event) {
     }
     if (k == ctrl('l')) {
         prompt(Dialog::PathEntry, "Location    /    Ctrl+U clears", path());
+        return;
+    }
+    if (k == meta('u')) {
+        auto rc = index_root(path(), true, true);
+        notice(rc ? describe(rc) : "Indexed locations updated. Alt+X searches them.");
+        return;
+    }
+    if (k == meta('x')) {
+        go("/");
+        prompt(Dialog::Search, "All indexed folders    /    keep the all: prefix", "all:");
         return;
     }
     if (k == ctrl('f') || k == '/' || k == F4) {

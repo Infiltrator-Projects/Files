@@ -20,6 +20,8 @@ jobs:
         run: python3 tests/catalogue.py
       - name: Build and verify the portable package
         run: make -j3 deb
+      - name: Verify desktop core contracts
+        run: python3 tests/core.py build/portable/files
       - name: Verify the isolated image decoder
         run: python3 tests/previews.py build/portable/files
       - name: Exercise interruptions, namespace substitution and large inputs

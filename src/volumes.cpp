@@ -91,7 +91,8 @@ void Volumes::parse(View line) {
         if (at != View::npos) src.remove_prefix(at + 1);
     }
     if (src.find_first_of("@ ?#\r\n\t\\") != View::npos) return;
-    if ((kind == "cifs" || kind == "smb3") && src.starts_with("//") && src.find('/', 2) != View::npos)
+    if ((kind == "cifs" || kind == "smb3") && src.starts_with("//") &&
+        src.find('/', 2) != View::npos)
         r.prefix.add("smb:").add(src);
     else if (kind == "nfs" || kind == "nfs4" || kind == "fuse.sshfs") {
         auto colon = src.find(":/");
@@ -168,9 +169,7 @@ Path Volumes::local(View uri) const {
     return target;
 }
 void user_folders(Path *places) {
-    auto cfg = env("XDG_CONFIG_HOME");
-    auto file =
-        os::open(join(cfg.starts_with('/') ? cfg : join(home(), ".config").view(), "user-dirs.dirs"));
+    auto file = os::open(join(config_home(), "user-dirs.dirs"));
     Info id{};
     if (!file || !inspect(file.n, id) || !regular(id) || !owned(id) || id.st_size < 1 ||
         id.st_size > 32768)

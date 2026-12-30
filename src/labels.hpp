@@ -8,7 +8,8 @@ struct RecordFile {
     View text;
     os::Info before{};
     bool found{};
-    long read(const char *name, bool edit);
+    unsigned capacity = 1024 * 1024;
+    long read(const char *name, bool edit, bool raw = false);
     long save(const char *name, View content);
 };
 struct Labels {

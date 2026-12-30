@@ -5,17 +5,17 @@
 char **files::os::environment;
 extern "C" {
 [[gnu::used, gnu::externally_visible]] uintptr_t __stack_chk_guard;
-[[gnu::used, gnu::externally_visible, noreturn]] void __stack_chk_fail() {
-    files::os::quit(127);
-}
-[[gnu::used, gnu::externally_visible]] void *memcpy(void *dest, const void *src, size_t n) noexcept {
+[[gnu::used, gnu::externally_visible, noreturn]] void __stack_chk_fail() { files::os::quit(127); }
+[[gnu::used, gnu::externally_visible]] void *memcpy(void *dest, const void *src,
+                                                    size_t n) noexcept {
     auto a = static_cast<unsigned char *>(dest);
     auto b = static_cast<const unsigned char *>(src);
     for (size_t i = 0; i < n; ++i)
         a[i] = b[i];
     return dest;
 }
-[[gnu::used, gnu::externally_visible]] void *memmove(void *dest, const void *src, size_t n) noexcept {
+[[gnu::used, gnu::externally_visible]] void *memmove(void *dest, const void *src,
+                                                     size_t n) noexcept {
     if (uintptr_t(dest) <= uintptr_t(src)) return memcpy(dest, src, n);
     auto a = static_cast<unsigned char *>(dest);
     auto b = static_cast<const unsigned char *>(src);
@@ -76,9 +76,140 @@ enter(long *stack) {
     auto words = reinterpret_cast<uintptr_t *>(aux + 1);
     for (; words[0]; words += 2)
         if (words[0] == 25)
-            memcpy(&__stack_chk_guard, reinterpret_cast<void *>(words[1]), sizeof(__stack_chk_guard));
+            memcpy(&__stack_chk_guard, reinterpret_cast<void *>(words[1]),
+                   sizeof(__stack_chk_guard));
     if (!__stack_chk_guard) files::os::quit(126);
     files::os::quit(run(argc, argv));
 }
 asm(".global _start\n.type _start,@function\n_start:\n"
     "xor %ebp,%ebp\nmov %rsp,%rdi\nand $-16,%rsp\ncall enter\nud2\n");
+
+// Common's POSIX adapters run in a single-threaded process. The libc-facing
+// subset below translates Linux results only at that boundary.
+namespace {
+int file_errno;
+long posix_result(long n) {
+    if (n >= 0) return n;
+    file_errno = int(-n);
+    return -1;
+}
+} // namespace
+#include <pwd.h>
+extern "C" {
+[[gnu::used]] int *__errno_location() noexcept { return &file_errno; }
+[[gnu::used]] int strncmp(const char *a, const char *b, size_t n) noexcept {
+    for (size_t i = 0; i < n; ++i) {
+        int d = int((unsigned char)a[i]) - int((unsigned char)b[i]);
+        if (d || !a[i]) return d;
+    }
+    return 0;
+}
+[[gnu::used]] char *strrchr(const char *p, int ch) noexcept {
+    const char *last = nullptr;
+    do {
+        if (*p == char(ch)) last = p;
+    } while (*p++);
+    return const_cast<char *>(last);
+}
+[[gnu::used]] long write(int f, const void *b, size_t n) {
+    return posix_result(files::os::sys(__NR_write, f, b, n));
+}
+[[gnu::used]] long read(int f, void *b, size_t n) {
+    return posix_result(files::os::sys(__NR_read, f, b, n));
+}
+[[gnu::used]] long pread(int f, void *b, size_t n, long off) {
+    return posix_result(files::os::sys(__NR_pread64, f, b, n, off));
+}
+[[gnu::used]] long pwrite(int f, const void *b, size_t n, long off) {
+    return posix_result(files::os::sys(__NR_pwrite64, f, b, n, off));
+}
+[[gnu::used]] int fsync(int f) { return int(posix_result(files::os::sys(__NR_fsync, f))); }
+[[gnu::used]] int close(int f) { return int(posix_result(files::os::sys(__NR_close, f))); }
+[[gnu::used]] int fstat(int f, struct stat *st) {
+    return int(posix_result(files::os::sys(__NR_fstat, f, st)));
+}
+[[gnu::used]] int open(const char *p, int flags, ...) {
+    unsigned mode = 0;
+    if (flags & O_CREAT) {
+        __builtin_va_list v;
+        __builtin_va_start(v, flags);
+        mode = __builtin_va_arg(v, unsigned);
+        __builtin_va_end(v);
+    }
+    return int(posix_result(files::os::sys(__NR_openat, AT_FDCWD, p, flags, mode)));
+}
+[[gnu::used]] int unlinkat(int f, const char *p, int flags) {
+    return int(posix_result(files::os::sys(__NR_unlinkat, f, p, flags)));
+}
+[[gnu::used]] char *getenv(const char *p) noexcept {
+    auto s = files::os::env(p);
+    return s.empty() ? nullptr : const_cast<char *>(s.data());
+}
+[[gnu::used]] void *malloc(size_t n) noexcept {
+    if (n > size_t(-1) - 16) {
+        file_errno = ENOMEM;
+        return nullptr;
+    }
+    long address = posix_result(files::os::sys(__NR_mmap, 0, n + 16, 3, 0x22, -1, 0));
+    if (address < 0) return nullptr;
+    auto p = reinterpret_cast<size_t *>(address);
+    p[0] = n;
+    return p + 2;
+}
+[[gnu::used]] void free(void *p) noexcept {
+    if (p) {
+        auto a = static_cast<size_t *>(p) - 2;
+        files::os::sys(__NR_munmap, a, *a + 16);
+    }
+}
+[[gnu::used]] void *realloc(void *p, size_t n) noexcept {
+    void *q = malloc(n);
+    if (p && q) {
+        memcpy(q, p, files::min(n, static_cast<size_t *>(p)[-2]));
+        free(p);
+    }
+    return q;
+}
+[[gnu::used]] char *strdup(const char *s) noexcept {
+    size_t n = strlen(s) + 1;
+    auto p = static_cast<char *>(malloc(n));
+    if (p) memcpy(p, s, n);
+    return p;
+}
+[[gnu::used]] unsigned getuid() noexcept { return unsigned(files::os::sys(__NR_getuid)); }
+[[gnu::used]] long sysconf(int) noexcept { return 16384; }
+[[gnu::used]] int getpwuid_r(unsigned uid, struct passwd *record, char *buf, size_t cap,
+                             struct passwd **res) {
+    using namespace files;
+    *res = nullptr;
+    auto fd = os::open("/etc/passwd");
+    if (!fd) return -fd.n;
+    size_t n = 0;
+    while (n < cap) {
+        long got = os::read(fd.n, buf + n, cap - n);
+        if (got < 0) return int(-got);
+        if (!got) break;
+        n += size_t(got);
+    }
+    if (n == cap) return cap >= 1048576 ? EOVERFLOW : ERANGE;
+    View input(buf, n);
+    while (!input.empty()) {
+        auto line = field(input, '\n');
+        field(line, ':');
+        field(line, ':');
+        U64 id;
+        if (!parse(field(line, ':'), id) || id != uid) continue;
+        field(line, ':');
+        field(line, ':');
+        auto home = field(line, ':');
+        if (!home.starts_with('/')) return EINVAL;
+        *record = {};
+        record->pw_uid = uid;
+        record->pw_dir = const_cast<char *>(home.data());
+        record->pw_dir[home.size()] = 0;
+        *res = record;
+        break;
+    }
+    return 0;
+}
+}

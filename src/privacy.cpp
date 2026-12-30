@@ -4,8 +4,7 @@ namespace files {
 using namespace os;
 namespace {
 Path config() {
-    auto base = env("XDG_CONFIG_HOME");
-    Path root = base.starts_with('/') ? Path(base) : join(home(), ".config");
+    Path root = config_home();
     return join(join(root, "infiltrator"), "files");
 }
 constexpr auto filename = "search-private.ini";
@@ -13,9 +12,7 @@ bool unchanged(const Info &x, const Info &y) {
     return stable(x, y) && x.st_ctime == y.st_ctime && x.st_ctime_nsec == y.st_ctime_nsec;
 }
 } // namespace
-Privacy::Privacy() {
-    valid = load();
-}
+Privacy::Privacy() { valid = load(); }
 bool Privacy::load() {
     auto path = join(config(), filename);
     if (path.empty()) return false;

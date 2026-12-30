@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "surface.hpp"
+#include "language.hpp"
 #include "volumes.hpp"
 #include "presentation.hpp"
 #include "commands.hpp"
@@ -114,7 +115,7 @@ struct Browser {
     Text<32768> body;
     View places[7]{};
     Path special[7];
-    int actions[64]{};
+    int actions[96]{};
     unsigned action_count{}, menu_pos{};
     int scroll{};
     Tab &tab() { return state.tab(); }
@@ -126,7 +127,7 @@ struct Browser {
         save_at = os::now() + 1200;
     }
     void notice(View line) {
-        status.assign(line);
+        status.assign(tr(line));
         redraw = true;
     }
     void init(int argc, char **argv, int start, bool snapshot);
@@ -155,12 +156,8 @@ struct Browser {
 inline constexpr int tab_hit = 1000, place_hit = 1100, pin_hit = 1200, recent_hit = 1300,
                      menu_hit = 1400, pane_hit = 1600, volume_hit = 1700, row_hit = 1000000,
                      side_stride = 100001, crumb_hit = 1210000, crumb_side = 4096;
-inline constexpr int ctrl(int key) {
-    return key | control;
-}
-inline constexpr int meta(int key) {
-    return key | alt;
-}
+inline constexpr int ctrl(int key) { return key | control; }
+inline constexpr int meta(int key) { return key | alt; }
 Line summary(U64 bytes);
 
 } // namespace files

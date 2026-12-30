@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "base.hpp"
+#include <infiltratr/posix_io.h>
+#include <infiltratr/posix.h>
 #include <asm/unistd.h>
 #include <linux/fcntl.h>
 #include <asm/stat.h>
@@ -24,9 +26,7 @@ inline long call(long number, long a = 0, long b = 0, long c = 0, long d = 0, lo
                  : "rcx", "r11", "memory", "cc");
     return number;
 }
-template <class... Args> inline long sys(long n, Args... args) {
-    return call(n, long(args)...);
-}
+template <class... Args> inline long sys(long n, Args... args) { return call(n, long(args)...); }
 [[noreturn]] inline void quit(int code) {
     sys(__NR_exit_group, code);
     __builtin_unreachable();
@@ -49,15 +49,7 @@ inline U64 now(int clock = 1) {
     return U64(t.sec) * 1000 + U64(t.nano) / 1000000;
 }
 inline bool write(int fd, const void *data, size_t bytes) {
-    auto p = static_cast<const Byte *>(data);
-    while (bytes) {
-        long n = sys(__NR_write, fd, p, bytes);
-        if (n == -EINTR) continue;
-        if (n <= 0) return false;
-        p += n;
-        bytes -= size_t(n);
-    }
-    return true;
+    return infiltratr_write_full(fd, data, bytes) == 0;
 }
 inline long read(int fd, void *p, size_t n) {
     long r;
@@ -67,29 +59,11 @@ inline long read(int fd, void *p, size_t n) {
     return r;
 }
 inline bool exact(int fd, void *data, size_t bytes) {
-    auto p = static_cast<Byte *>(data);
-    while (bytes) {
-        long n = read(fd, p, bytes);
-        if (n <= 0) return false;
-        p += n;
-        bytes -= size_t(n);
-    }
-    return true;
+    return infiltratr_read_full(fd, data, bytes) == 0;
 }
-inline bool print(View s, int fd = 1) {
-    return write(fd, s.data(), s.size());
-}
+inline bool print(View s, int fd = 1) { return write(fd, s.data(), s.size()); }
 inline bool pread(int fd, void *data, size_t bytes, U64 at) {
-    auto p = static_cast<Byte *>(data);
-    while (bytes) {
-        long n = sys(__NR_pread64, fd, p, bytes, at);
-        if (n == -EINTR) continue;
-        if (n <= 0) return false;
-        p += n;
-        bytes -= size_t(n);
-        at += U64(n);
-    }
-    return true;
+    return infiltratr_pread_full(fd, data, bytes, at) == 0;
 }
 struct Fd {
     int n = -1;
@@ -127,22 +101,12 @@ inline Fd open(View path, int flags = O_RDONLY, unsigned mode = 0600) {
     Path p(path);
     return openat(AT_FDCWD, p.c(), flags, mode);
 }
-inline Fd directory(View p) {
-    return open(p, O_RDONLY | O_DIRECTORY);
-}
+inline Fd directory(View p) { return open(p, O_RDONLY | O_DIRECTORY); }
 using Info = struct stat;
-constexpr unsigned type(const Info &s) {
-    return s.st_mode & 0170000;
-}
-constexpr bool folder(const Info &s) {
-    return type(s) == 0040000;
-}
-constexpr bool regular(const Info &s) {
-    return type(s) == 0100000;
-}
-constexpr bool link(const Info &s) {
-    return type(s) == 0120000;
-}
+constexpr unsigned type(const Info &s) { return s.st_mode & 0170000; }
+constexpr bool folder(const Info &s) { return type(s) == 0040000; }
+constexpr bool regular(const Info &s) { return type(s) == 0100000; }
+constexpr bool link(const Info &s) { return type(s) == 0120000; }
 inline bool same(const Info &a, const Info &b) {
     return a.st_dev == b.st_dev && a.st_ino == b.st_ino;
 }
@@ -153,15 +117,9 @@ inline bool stable(const Info &a, const Info &b) {
 inline long info(int dir, const char *name, Info &out) {
     return sys(__NR_newfstatat, dir, name, &out, AT_SYMLINK_NOFOLLOW);
 }
-inline long stat(View path, Info &out) {
-    return info(AT_FDCWD, Path(path).c(), out);
-}
-inline bool inspect(int fd, Info &out) {
-    return sys(__NR_fstat, fd, &out) == 0;
-}
-inline bool owned(const Info &s) {
-    return s.st_uid == unsigned(sys(__NR_geteuid));
-}
+inline long stat(View path, Info &out) { return info(AT_FDCWD, Path(path).c(), out); }
+inline bool inspect(int fd, Info &out) { return sys(__NR_fstat, fd, &out) == 0; }
+inline bool owned(const Info &s) { return s.st_uid == unsigned(sys(__NR_geteuid)); }
 inline bool private_dir(View path) {
     Path p(path);
     if (!p.good || !path.starts_with('/') || path == "/") return false;
@@ -176,9 +134,15 @@ inline bool private_dir(View path) {
     Info s{};
     return !stat(path, s) && folder(s) && owned(s) && !(s.st_mode & 0077);
 }
-inline Path home() {
-    return Path(env("HOME").starts_with('/') ? env("HOME") : View{});
+inline Path platform_path(bool (*get)(char *, size_t)) {
+    Path p;
+    if (!get(p.data, sizeof p.data) || p.data[0] != '/') return {};
+    p.used = View(p.data).size();
+    return p;
 }
+inline Path home() { return platform_path(infiltratr_posix_home_directory); }
+inline Path config_home() { return platform_path(infiltratr_xdg_config_home); }
+inline Path data_home() { return platform_path(infiltratr_xdg_data_home); }
 inline Path state() {
     View v = env("XDG_STATE_HOME");
     if (v.starts_with('/')) return join(v, "files");
@@ -229,9 +193,7 @@ struct Poll {
     int fd;
     short events, ready;
 };
-inline long wait(Poll *list, size_t count, int ms) {
-    return sys(__NR_poll, list, count, ms);
-}
+inline long wait(Poll *list, size_t count, int ms) { return sys(__NR_poll, list, count, ms); }
 struct Map {
     Byte *p{};
     size_t size{};

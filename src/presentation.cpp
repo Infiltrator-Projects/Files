@@ -85,8 +85,7 @@ void Presentation::load() {
     explicit_utc = fallback = false;
     civil = load_zone(*this);
     infiltratr_temporal_policy_v3_default(&policy);
-    auto cfg = env("XDG_CONFIG_HOME");
-    Path dir = cfg.starts_with('/') ? Path(cfg) : join(home(), ".config");
+    Path dir = config_home();
     auto file = os::open(join(join(dir, "infiltrator"), "presentation.conf"));
     if (!file && file.n == -ENOENT) return;
     Info s{};

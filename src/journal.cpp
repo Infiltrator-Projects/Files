@@ -80,6 +80,28 @@ bool record(View line, Pending *entries, unsigned &count) {
     return true;
 }
 } // namespace
+namespace {
+// Protect only journal transactions. Disjoint device sets may transfer
+// concurrently and append their completion records in either order.
+struct LogGuard {
+    int fd = -1;
+    explicit LogGuard(int handle) {
+        auto until = now() + 4000;
+        do {
+            auto rc = sys(__NR_flock, handle, 6);
+            if (!rc) {
+                fd = handle;
+                return;
+            }
+            if (rc != -EINTR && rc != -EAGAIN) return;
+            wait(nullptr, 0, 8);
+        } while (now() < until);
+    }
+    ~LogGuard() {
+        if (fd >= 0) sys(__NR_flock, fd, 8);
+    }
+};
+} // namespace
 bool Journal::open() {
     auto p = state();
     if (!private_dir(p)) return false;
@@ -88,7 +110,7 @@ bool Journal::open() {
     log = openat(dir.n, "operations.log", O_RDWR | O_APPEND | O_CREAT);
     Info s{};
     return log && os::inspect(log.n, s) && regular(s) && s.st_nlink == 1 && owned(s) &&
-           !(s.st_mode & 0077) && !sys(__NR_flock, log.n, 6);
+           !(s.st_mode & 0077);
 }
 bool Journal::scan(Pending *entries, unsigned &count) {
     count = 0;
@@ -114,7 +136,8 @@ bool Journal::scan(Pending *entries, unsigned &count) {
     return true;
 }
 bool Journal::inspect(Pending *operations, unsigned &count) {
-    return scan(operations, count);
+    LogGuard lock(log.n);
+    return lock.fd >= 0 && scan(operations, count);
 }
 bool Journal::append(View line) {
     if (line.empty() || end + long(line.size()) > 128L * 1024 * 1024) return false;
@@ -123,14 +146,16 @@ bool Journal::append(View line) {
     return true;
 }
 bool Journal::start(Pending &op) {
-    // The batch holds an exclusive lock from admission through completion.
-    // Only a new admission may truncate an incomplete final line.
-    if (!end) {
+    LogGuard lock(log.n);
+    if (lock.fd < 0) return false;
+    Info current{};
+    if (!os::inspect(log.n, current)) return false;
+    if (!end || current.st_size != end) {
         Map memory(64 * sizeof(Pending));
         if (!memory.p) return false;
         unsigned count = 0;
-        if (!scan(reinterpret_cast<Pending *>(memory.p), count) || count == 64) return false;
-        if (sys(__NR_ftruncate, log.n, end)) return false;
+        if (!scan(reinterpret_cast<Pending *>(memory.p), count) || count >= 64) return false;
+        if (current.st_size != end && sys(__NR_ftruncate, log.n, end)) return false;
     }
     auto nonce = random();
     if (!nonce) return false;
@@ -151,6 +176,20 @@ bool Journal::start(Pending &op) {
     return line.good && end + long(line.used) + 16384 <= 128L * 1024 * 1024 && append(line);
 }
 bool Journal::finish(const Pending &op, long code, bool changed) {
+    LogGuard lock(log.n);
+    Info current{};
+    if (lock.fd < 0 || !os::inspect(log.n, current)) return false;
+    if (current.st_size != end) {
+        Map memory(64 * sizeof(Pending));
+        auto pending = reinterpret_cast<Pending *>(memory.p);
+        unsigned count = 0;
+        if (!pending || !scan(pending, count)) return false;
+        bool present = false;
+        for (unsigned i = 0; i < count; i++)
+            if (pending[i].id.view() == op.id.view() && pending[i].kind.view() == op.kind.view())
+                present = true;
+        if (!present || (current.st_size != end && sys(__NR_ftruncate, log.n, end))) return false;
+    }
     Record line;
     line.number(now(0))
         .ch('\t')
