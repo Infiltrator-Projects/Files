@@ -132,10 +132,13 @@ bool valid_remote(View uri) {
         if (!digit(c) && !(lower(c) >= 'a' && lower(c) <= 'z') &&
             View(".-:[]_").find(c) == View::npos)
             return false;
-    Path decoded;
-    if (!decode(decoded, rest)) return false;
-    for (auto c : decoded.view())
-        if (Byte(c) < 32 || c == 127 || c == '\\') return false;
+    while (!rest.empty()) {
+        auto component = field(rest, '/');
+        Name decoded;
+        if (!decode(decoded, component) || !leaf(decoded)) return false;
+        for (auto c : decoded.view())
+            if (Byte(c) < 32 || c == 127 || c == '\\') return false;
+    }
     return true;
 }
 bool device_action(View v) {

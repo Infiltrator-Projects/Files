@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "catalogue.hpp"
 #include "privacy.hpp"
+#include "desktop.hpp"
 namespace files {
 using namespace os;
 ViewMode Workspace::view(View path) const {
@@ -10,16 +11,17 @@ ViewMode Workspace::view(View path) const {
 }
 void Workspace::set_view(View path, ViewMode mode) {
     unsigned i = 0;
-    while (i < remembered && views[i].folder.view() != path)
-        ++i;
+    while (i < remembered && views[i].folder.view() != path) ++i;
     if (i == remembered && remembered < 64) ++remembered;
-    for (i = min(i, 63u); i; i--)
-        views[i] = views[i - 1];
+    for (i = min(i, 63u); i; i--) views[i] = views[i - 1];
     views[0].folder.assign(path);
     views[0].mode = mode;
 }
 void Workspace::swap_pins(unsigned a, unsigned b) {
     if (a >= pinned || b >= pinned) return;
+    auto id = pinned_ids[a];
+    pinned_ids[a] = pinned_ids[b];
+    pinned_ids[b] = id;
     auto p = bookmarks[a];
     bookmarks[a] = bookmarks[b];
     bookmarks[b] = p;
@@ -38,6 +40,7 @@ bool Workspace::add(View p) {
         pane.history.pos = 0;
         pane.history.go(p);
         pane.mode = view(p);
+        pane.scope.count = 0;
         pane.recursive = false;
         pane.filter.reset();
     }
@@ -57,11 +60,9 @@ void Workspace::remember(View path) {
     if (!Privacy{}.permits(path)) return;
     if (!path.starts_with('/') || path.size() > 4095) return;
     unsigned n = 0;
-    while (n < recents && recent[n].view() != path)
-        n++;
+    while (n < recents && recent[n].view() != path) n++;
     if (n == recents && recents < 24) ++recents;
-    for (unsigned i = min(n, 23u); i > 0; --i)
-        recent[i] = recent[i - 1];
+    for (unsigned i = min(n, 23u); i > 0; --i) recent[i] = recent[i - 1];
     recent[0].assign(path);
 }
 namespace {
@@ -175,7 +176,17 @@ bool Workspace::store() const {
             }
         r.reset();
         r.add("Details\t").number(image_policy).ch('\t').add(fields.config());
-        return save(r);
+        if (!save(r)) return false;
+        r.assign("Display\t").number(thumbnail).ch('\t').number(options.group);
+        if (!save(r)) return false;
+        for (unsigned i = 0; i < pinned; i++) {
+            r.assign("Identity\t")
+                .number(pinned_ids[i].device)
+                .ch('\t')
+                .number(pinned_ids[i].inode);
+            if (!save(r)) return false;
+        }
+        return true;
     };
     bool ok = emit() && dest.sync() &&
               !sys(__NR_renameat, root.n, name.c(), root.n, "workspace-v2") && root.sync();
@@ -197,7 +208,15 @@ bool Workspace::restore() {
     Map data(size_t(st.st_size));
     if (!data.p || !pread(fd.n, data.p, data.size, 0)) return false;
     View raw(reinterpret_cast<char *>(data.p), data.size);
-    if (raw.back() != '\n') return false;
+    Map candidate(sizeof(Workspace));
+    if (!candidate.p) return false;
+    auto &next = *::new (candidate.p) Workspace{};
+    if (!next.parse_session(raw)) return false;
+    *this = next;
+    return true;
+}
+bool Workspace::parse_session(View raw) {
+    if (raw.empty() || raw.back() != '\n') return false;
     auto line = field(raw, '\n');
     unsigned nt, at, b, r, light, sort, flags;
     if (field(line) != "Files2" || !take_number(line, nt, limit) || !nt ||
@@ -205,8 +224,15 @@ bool Workspace::restore() {
         !take_number(line, light, 2) || !take_number(line, sort, 4) ||
         !take_number(line, flags, 191) || !line.empty())
         return false;
-    for (unsigned i = 0; i < b + r; i++)
-        if (!read_path(field(raw, '\n'), i < b ? bookmarks[i] : recent[i - b])) return false;
+    for (unsigned i = 0; i < b + r; i++) {
+        auto value = field(raw, '\n');
+        if (i < b) {
+            if (!read_path(value, bookmarks[i]) &&
+                !(decode(bookmarks[i], value) && valid_remote(bookmarks[i])))
+                return false;
+        } else if (!read_path(value, recent[i - b]))
+            return false;
+    }
     for (unsigned i = 0; i < nt; i++) {
         auto &t = tabs[i];
         line = field(raw, '\n');
@@ -253,10 +279,24 @@ bool Workspace::restore() {
         if (!raw.empty()) {
             line = field(raw, '\n');
             unsigned policy{};
-            if (field(line) != "Details" || !take_number(line, policy, 2) || !fields.read(line) ||
-                !raw.empty())
+            if (field(line) != "Details" || !take_number(line, policy, 2) || !fields.read(line))
                 return false;
             image_policy = policy;
+            if (!raw.empty()) {
+                line = field(raw, '\n');
+                if (field(line) != "Display" || !take_number(line, thumbnail, 2) ||
+                    !take_number(line, options.group, 2) || !line.empty())
+                    return false;
+                for (unsigned i = 0; i < b; ++i) {
+                    line = field(raw, '\n');
+                    if (field(line) != "Identity" || !parse(field(line), pinned_ids[i].device) ||
+                        !parse(line, pinned_ids[i].inode) ||
+                        (pinned_ids[i].device && !pinned_ids[i].inode) ||
+                        (valid_remote(bookmarks[i]) && pinned_ids[i].inode))
+                        return false;
+                }
+                if (!raw.empty()) return false;
+            }
         }
         width = w;
         density = density_value;
@@ -270,7 +310,8 @@ bool Workspace::restore() {
     recents = r;
     filter_recent();
     appearance = int(light);
-    options = {bool(flags & 1), bool(flags & 2), bool(flags & 4), bool(flags & 8), Order(sort)};
+    options = {bool(flags & 1), bool(flags & 2), bool(flags & 4),
+               bool(flags & 8), Order(sort),     options.group};
     sidebar = flags & 16;
     preview_pane = flags & 32;
     open_policy = flags >> 6;

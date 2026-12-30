@@ -65,8 +65,13 @@ void Browser::draw_list(unsigned side, int left, int width) {
     }
     bool gallery = p.mode == ViewMode::Gallery;
     bool tiles = p.mode == ViewMode::Icons || gallery;
-    int cols = p.mode == ViewMode::Details ? 1 : max(1, width / (gallery ? 38 : tiles ? 22 : 32));
-    int lines = tiles ? min(s.h - 8 - int(draft), (gallery ? 8 : 3) + int(state.density))
+    int scale = int(state.thumbnail) - 1;
+    int cols = p.mode == ViewMode::Details ? 1
+                                           : max(1, width / (gallery ? 38 + scale * 10
+                                                             : tiles ? 22 + scale * 6
+                                                                     : 32));
+    int lines = tiles ? min(s.h - 8 - int(draft),
+                            (gallery ? 8 + scale * 3 : 3 + scale) + int(state.density))
                       : int(state.density);
     int rows = max(1, (s.h - 9 - int(draft)) / lines);
     if (active) {
@@ -128,13 +133,15 @@ void Browser::draw_list(unsigned side, int left, int width) {
             }
         } else {
             s.draw(x + 1, y,
-                   e.marked             ? "+ "
-                   : selected && active ? "> "
-                   : e.mount            ? "# "
-                   : os::folder(f)      ? "/ "
-                   : e.broken           ? "! "
-                   : os::link(f)        ? "@ "
-                                        : "  ",
+                   e.marked                                              ? "+ "
+                   : selected && active                                  ? "> "
+                   : e.mount                                             ? "# "
+                   : base(name).starts_with('.')                         ? ". "
+                   : (!os::folder(f) && !os::regular(f) && !os::link(f)) ? "* "
+                   : os::folder(f)                                       ? "/ "
+                   : e.broken                                            ? "! "
+                   : os::link(f)                                         ? "@ "
+                                                                         : "  ",
                    paint, hit);
             auto dim = (selected || e.marked) ? paint : P::Muted;
             int visible_width =
@@ -214,37 +221,45 @@ void Browser::paint() {
     s.theme = infiltratr_theme_resolve(InfiltratrThemeMode(state.appearance),
                                        os::env("COLORFGBG").ends_with(";0"));
     for (int i = 0; i < s.h; i++) s.bar(0, i, s.w, P::Body);
-    if (s.w < 52 || s.h < 13) {
+    if (s.w < 36 || s.h < 13) {
         s.draw(1, 1, tr("Enlarge the window to use Files"), P::Warning);
         return;
     }
     s.bar(0, 0, s.w, P::Panel);
     s.bar(0, 1, s.w, P::Panel);
     s.bar(0, 2, s.w, P::Panel);
-    s.draw(2, 1, tr("FILES"), P::Heading);
-    s.draw(11, 1, tr("< Back"), P::Panel, meta(Left));
-    s.draw(20, 1, tr("Forward >"), P::Panel, meta(Right));
-    s.draw(32, 1, tr("Up"), P::Panel, Back);
+    if (s.w < 60) {
+        s.draw(1, 1, " < ", P::Panel, meta(Left));
+        s.draw(5, 1, " > ", P::Panel, meta(Right));
+        s.draw(9, 1, " ^ ", P::Panel, Back);
+    } else {
+        s.draw(2, 1, tr("FILES"), P::Heading);
+        s.draw(11, 1, tr("< Back"), P::Panel, meta(Left));
+        s.draw(20, 1, tr("Forward >"), P::Panel, meta(Right));
+        s.draw(32, 1, tr("Up"), P::Panel, Back);
+    }
     if (s.w >= 80) {
         s.draw(s.w - 43, 1, tr("+ Folder"), P::Panel, F7);
         s.draw(s.w - 31, 1, tr("Find"), P::Panel, F4);
     }
     s.draw(s.w - 21, 1, tab().split ? tr("Join") : tr("Split"), P::Panel, F9);
     s.draw(s.w - 12, 1, tr(" Actions "), P::Bar, F12);
-    int tabwidth = max(10, min(27, (s.w - 7) / int(state.count)));
-    int x = 1;
-    unsigned first = state.active >= unsigned((s.w - 7) / tabwidth)
-                         ? state.active - unsigned((s.w - 7) / tabwidth) + 1
-                         : 0;
-    for (unsigned i = first; i < state.count && x + tabwidth <= s.w - 4; i++) {
-        auto u = state.tabs[i].pane().history.path();
-        auto style = i == state.active ? P::Selected : P::Panel;
-        s.bar(x, 3, tabwidth - 1, style, tab_hit + int(i));
-        s.draw(x + 2, 3, u == "/" ? tr("Computer") : base(u), style, tab_hit + int(i),
-               tabwidth - 4);
-        x += tabwidth;
+    {
+        int tabwidth = max(10, min(27, (s.w - 7) / int(state.count)));
+        int x = 1;
+        unsigned first = state.active >= unsigned((s.w - 7) / tabwidth)
+                             ? state.active - unsigned((s.w - 7) / tabwidth) + 1
+                             : 0;
+        for (unsigned i = first; i < state.count && x + tabwidth <= s.w - 4; i++) {
+            auto u = state.tabs[i].pane().history.path();
+            auto style = i == state.active ? P::Selected : P::Panel;
+            s.bar(x, 3, tabwidth - 1, style, tab_hit + int(i));
+            s.draw(x + 2, 3, u == "/" ? tr("Computer") : printable_path(base(u)).view(), style,
+                   tab_hit + int(i), tabwidth - 4);
+            x += tabwidth;
+        }
+        s.draw(s.w - 4, 3, " + ", P::Panel, ctrl('t'));
     }
-    s.draw(s.w - 4, 3, " + ", P::Panel, ctrl('t'));
     int margin = state.sidebar && s.w >= 85 ? min(int(state.width), s.w / 3) : 0;
     if (margin) {
         for (int i = 4; i < s.h - 2; i++) s.bar(0, i, margin, P::Panel);
@@ -254,7 +269,7 @@ void Browser::paint() {
             if (row >= s.h - 4) return;
             auto style = path() == target ? P::Selected : P::Panel;
             s.bar(1, row, margin - 2, style, hit);
-            s.draw(3, row, label, style, hit, margin - 5);
+            s.draw(3, row, printable_path(label), style, hit, margin - 5);
             row++;
         };
         for (int i = 0; i < 7; i++)
@@ -274,7 +289,7 @@ void Browser::paint() {
                 label.add(tr("Net "));
             else if (v.removable)
                 label.add(tr("Rem "));
-            label.add(printable_path(v.label));
+            label.add(v.label);
             place(label, v.root, volume_hit + int(i));
         }
         if (state.pinned && row < s.h - 5) {
@@ -322,7 +337,9 @@ void Browser::paint() {
             s.draw(left, s.h - 4, tr("F3 Quick look"), P::Accent, F3, width - 4);
         }
     }
-    if (tab().split) {
+    if (tab().split && right - margin < 54)
+        draw_list(tab().active, margin, right - margin);
+    else if (tab().split) {
         int width = (right - margin) / 2;
         draw_list(0, margin, width - 1);
         draw_list(1, margin + width, right - margin - width);
@@ -359,10 +376,12 @@ void Browser::paint() {
         if (auto marked = l.marked()) details.add("    ").number(marked).add(tr(" selected"));
         if (l.partial) details.add(tr("    Partial listing"));
     }
-    s.draw(2, s.h - 2, details, l.partial ? P::Warning : P::Panel, 0, s.w - 44);
-    s.draw(s.w - 39, s.h - 2, tr("Details"), P::Panel, ctrl('1'));
-    s.draw(s.w - 28, s.h - 2, tr("Icons"), P::Panel, ctrl('2'));
-    s.draw(s.w - 19, s.h - 2, tr("Compact"), P::Panel, ctrl('3'));
+    s.draw(2, s.h - 2, details, l.partial ? P::Warning : P::Panel, 0, s.w - (s.w < 74 ? 12 : 44));
+    if (s.w >= 74) {
+        s.draw(s.w - 39, s.h - 2, tr("Details"), P::Panel, ctrl('1'));
+        s.draw(s.w - 28, s.h - 2, tr("Icons"), P::Panel, ctrl('2'));
+        s.draw(s.w - 19, s.h - 2, tr("Compact"), P::Panel, ctrl('3'));
+    }
     s.draw(s.w - 9, s.h - 2,
            state.appearance == 1   ? tr("Day")
            : state.appearance == 2 ? tr("Night")
@@ -380,5 +399,40 @@ void Browser::paint() {
         s.draw(s.w - 14, s.h - 1, tr(" Enter Apply "), P::Bar, Enter);
     } else if (dialog != Dialog::None)
         draw_dialog();
+    else {
+        // Give small toolbar controls at least three character cells where free.
+        for (int y = 0; y < s.h - 1; y++)
+            for (int x = 0; x < s.w;) {
+                auto &first_cell = s.grid[y][x];
+                int hit = first_cell.hit, end = x + 1;
+                while (end < s.w && s.grid[y][end].hit == hit) end++;
+                if (hit && end - x < 3) {
+                    int left = x;
+                    while (end - left < 3 && left > 0 && !s.grid[y][left - 1].hit &&
+                           s.grid[y][left - 1].ch == ' ')
+                        s.grid[y][--left].hit = hit;
+                    while (end - left < 3 && end < s.w && !s.grid[y][end].hit &&
+                           s.grid[y][end].ch == ' ')
+                        s.grid[y][end++].hit = hit;
+                }
+                x = end;
+            }
+        if (key_focus) {
+            bool seen = false;
+            for (int y = 0; y < s.h; y++)
+                for (int x = 0; x < s.w; x++)
+                    if (s.grid[y][x].hit == key_focus) {
+                        s.grid[y][x].paint = P::Selected;
+                        if (!seen) {
+                            s.bar(0, s.h - 1, s.w, P::Selected);
+                            s.draw(2, s.h - 1,
+                                   tr("Enter activates    Tab moves    Esc returns to the list"),
+                                   P::Selected, 0, s.w - 4);
+                        }
+                        seen = true;
+                    }
+            if (!seen) key_focus = 0;
+        }
+    }
 }
 } // namespace files

@@ -88,6 +88,10 @@ struct Browser {
     void transfer_prompt();
     bool gather(Request &r, Op op);
     int down{}, from_x{}, from_y{};
+    int key_focus{};
+    unsigned first_pane{};
+    bool traversing{};
+    void traverse(bool backwards);
     bool dragging{}, deferred{}, band{};
     void pointer(Event event, int hit);
     Applications apps;
@@ -105,7 +109,22 @@ struct Browser {
     Tab closed[4];
     unsigned closed_count{};
     void pin(View target, bool edit);
-    void jump(View target);
+    void jump(View target, const Workspace::BookmarkIdentity *identity = nullptr,
+              bool in_tab = false);
+    struct Probe {
+        Shared result;
+        Path target;
+        long pid{};
+        U64 begun{};
+        bool in_tab{};
+        void cancel() {
+            os::retire_reader(pid);
+            pid = 0;
+            result.release();
+        }
+        ~Probe() { cancel(); }
+    } probe;
+    void finish_jump();
     void tab_action(int key);
     void crumbs(unsigned side, int left, int width);
     void open_location(View value);

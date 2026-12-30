@@ -128,6 +128,8 @@ Text<32768> failure_report(Op op, const Outcome &result, unsigned planned);
 Line progress_report(const Channel &c);
 struct Pending {
     Line id, kind;
+    Name stage_name() const;
+    void recovery(Text<65536> &report) const;
     Path source, destination;
 };
 class Journal {

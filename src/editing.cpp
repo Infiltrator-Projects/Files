@@ -12,8 +12,7 @@ size_t next_code(View v, size_t i) {
 size_t previous_code(View v, size_t i) {
     if (!i) return 0;
     size_t a = i - 1;
-    while (a && i - a < 4 && (Byte(v[a]) & 192) == 128)
-        --a;
+    while (a && i - a < 4 && (Byte(v[a]) & 192) == 128) --a;
     return next_code(v, a) == i ? a : i - 1;
 }
 } // namespace
@@ -31,13 +30,15 @@ Text<16384> printable_path(View v) {
                 escaped.ch(char(c));
         } else {
             c &= (1u << (7 - (j - i))) - 1;
-            for (size_t k = i + 1; k < j; ++k)
-                c = 64 * c + (Byte(v[k]) & 63);
+            for (size_t k = i + 1; k < j; ++k) c = 64 * c + (Byte(v[k]) & 63);
             if (c > 65535)
                 escaped.add("\\U").number(c, 16, 8);
             else if (c <= 0x9f || c == 0xad || c == 0x61c || c == 0xfeff ||
                      (c >= 0x200b && c <= 0x200f) || (c >= 0x2028 && c <= 0x202e) ||
-                     (c >= 0x2060 && c <= 0x206f))
+                     (c >= 0x2060 && c <= 0x206f) || c == 0x034f || c == 0x115f || c == 0x1160 ||
+                     c == 0x180e || c == 0x2800 || c == 0x3164 || c == 0xffa0 || c == 0x00a0 ||
+                     (c >= 0x2000 && c <= 0x200a) || (c >= 0xfe00 && c <= 0xfe0f) ||
+                     (c >= 0xfff9 && c <= 0xfffb))
                 escaped.add("\\u").number(c, 16, 4);
             else
                 escaped.add(part(v, i, j - i));

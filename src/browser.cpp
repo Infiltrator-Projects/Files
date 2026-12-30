@@ -16,8 +16,9 @@ void Browser::check_places() {
         auto &place = special[i];
         Info dir{};
         auto volume = volumes.containing(place);
-        visible[i] = i == 6 || (!place.empty() && ((volume && volume->remote) ||
-                                                   (!os::stat(place, dir) && folder(dir))));
+        visible[i] =
+            i == 6 || (!place.empty() && ((volume && (volume->remote || volume->removable)) ||
+                                          (!os::stat(place, dir) && folder(dir))));
     }
 }
 void Browser::init(int argc, char **argv, int start_index, bool snapshot) {
@@ -48,6 +49,13 @@ void Browser::init(int argc, char **argv, int start_index, bool snapshot) {
             Path arg = value.find("://") != View::npos && !value.starts_with("file://")
                            ? volumes.local(value)
                            : argument(root, value);
+            if (arg.good && !arg.empty()) {
+                auto volume = volumes.containing(arg);
+                if (volume && (volume->remote || volume->removable)) {
+                    if (!state.add(arg)) break;
+                    continue;
+                }
+            }
             Info f{};
             if (!arg.good || os::stat(arg, f)) {
                 notice("A requested location could not be opened.");
@@ -69,14 +77,21 @@ void Browser::init(int argc, char **argv, int start_index, bool snapshot) {
             notice("Cannot inspect the journal. Check permissions or active operations.");
         else if (count) {
             body.reset();
-            for (unsigned i = 0; i < count; i++)
-                if (body.used + 9000 < sizeof(body.data))
-                    body.add(records[i].kind)
-                        .add("\n   From  ")
-                        .add(records[i].source)
-                        .add("\n   To    ")
-                        .add(records[i].destination)
-                        .add("\n\n");
+            for (unsigned i = 0; i < count; i++) {
+                Text<65536> detail;
+                detail.add(records[i].kind)
+                    .add("\n   From  ")
+                    .add(printable_path(records[i].source))
+                    .add("\n   To    ")
+                    .add(printable_path(records[i].destination))
+                    .add("\n");
+                records[i].recovery(detail);
+                if (!detail.good || body.used + detail.used + 100 >= sizeof(body.data)) {
+                    body.add("More details available with files --pending");
+                    break;
+                }
+                body.add(detail).add("\n\n");
+            }
             dialog = Dialog::Info;
             title.assign(tr("Unfinished operations   /   Check both locations before proceeding"));
         }
@@ -95,6 +110,7 @@ void Browser::save_view() {
     schedule();
 }
 void Browser::refresh(bool switch_tab) {
+    probe.cancel();
     down = 0;
     dragging = band = deferred = false;
     images.stop();
@@ -173,6 +189,7 @@ void Browser::close_tab() {
 }
 void Browser::poll() {
     reap_readers();
+    finish_jump();
     if (images.collect()) redraw = true;
     if (dialog == Dialog::Devices && now() >= devices_due) {
         volumes.scan();

@@ -4,13 +4,31 @@ namespace files {
 using namespace os;
 void Browser::pin(View target, bool edit) {
     Path p(target);
-    if (p.empty()) return;
+    if (p.empty() || !p.good) return;
+    if (!valid_remote(p)) {
+        auto uri = volumes.uri(p);
+        if (!uri.empty()) p = uri;
+    }
     unsigned i = 0;
     while (i < state.pinned && state.bookmarks[i].view() != p.view()) ++i;
     if (i == state.pinned) {
         if (i >= 32) {
             notice("Bookmark list full.");
             return;
+        }
+        state.pinned_ids[i] = {};
+        if (!valid_remote(p)) {
+            auto &l = list();
+            const Info *id = nullptr;
+            if (!l.loading && !l.error && l.catalogue && l.location.view() == p.view())
+                id = &l.catalogue->directory_id;
+            else if (l.size && l.full(l.cursor).view() == p.view())
+                id = &l.item(l.cursor).id;
+            if (!id || !id->st_ino) {
+                notice("Refresh before bookmarking an unavailable item.");
+                return;
+            }
+            state.pinned_ids[i] = {id->st_dev, id->st_ino};
         }
         state.bookmarks[i] = p;
         state.labels[i].reset();
@@ -28,16 +46,73 @@ void Browser::pin(View target, bool edit) {
     }
     schedule();
 }
-void Browser::jump(View target) {
-    Info f{};
-    if (os::stat(target, f)) {
-        notice("This location is unavailable. Its reference has been kept.");
+namespace {
+struct Resolved {
+    Info id{};
+    long error{};
+};
+} // namespace
+void Browser::jump(View target, const Workspace::BookmarkIdentity *identity, bool in_tab) {
+    probe.cancel();
+    if (valid_remote(target)) {
+        open_location(target);
         return;
     }
-    if (folder(f))
-        go(target);
+    if (target.empty() || !target.starts_with('/') || target.size() >= 4096) {
+        notice("Invalid location.");
+        return;
+    }
+    if (!reap_readers() || !probe.result.allocate(sizeof(Resolved))) {
+        notice("No reader available.");
+        return;
+    }
+    probe.target.assign(target);
+    probe.in_tab = in_tab;
+    auto &answer = *::new (probe.result.data) Resolved{};
+    probe.begun = now();
+    probe.pid = sys(__NR_fork);
+    if (probe.pid < 0) {
+        probe.cancel();
+        notice("No reader available.");
+        return;
+    }
+    if (!probe.pid) {
+        answer.error = os::stat(probe.target, answer.id);
+        if (!answer.error && identity && identity->inode &&
+            (answer.id.st_dev != identity->device || answer.id.st_ino != identity->inode))
+            answer.error = -ESTALE;
+        quit(0);
+    }
+    notice("Checking location. Esc cancels.");
+}
+void Browser::finish_jump() {
+    if (!probe.pid) return;
+    int status_code{};
+    long done = sys(__NR_wait4, probe.pid, &status_code, 1, 0);
+    if (!done || done == -EINTR) {
+        if (now() - probe.begun > 15000) {
+            probe.cancel();
+            notice("Location timed out. Retry when available.");
+        }
+        return;
+    }
+    const auto answer = *reinterpret_cast<Resolved *>(probe.result.data);
+    probe.pid = 0;
+    probe.result.release();
+    if (done < 0 || status_code || answer.error) {
+        notice(answer.error == -ESTALE
+                   ? "This bookmark now points to another object. Its reference has been kept."
+                   : "This location is unavailable. Its reference has been kept.");
+        return;
+    }
+    if (probe.in_tab && folder(answer.id)) {
+        new_tab(probe.target);
+        return;
+    }
+    if (folder(answer.id))
+        go(probe.target);
     else
-        go(parent(target), base(target));
+        go(parent(probe.target), base(probe.target));
 }
 void Browser::open_location(View value) {
     if (value == "~" || value.starts_with("~/")) {
@@ -118,7 +193,8 @@ void Browser::crumbs(unsigned side, int left, int width) {
     while (from < path_text.size() && x < edge) {
         size_t to = min(path_text.find('/', from), path_text.size());
         auto value = part(path_text, from, to - from);
-        screen.draw(x, 4, value, role, crumb_hit + int(side) * crumb_side + int(to), edge - x);
+        screen.draw(x, 4, printable_path(value), role, crumb_hit + int(side) * crumb_side + int(to),
+                    edge - x);
         x += int(value.size());
         if (to < path_text.size() && x < edge) screen.draw(x++, 4, "/", role);
         from = to + 1;

@@ -77,6 +77,10 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends udisks2
           bash tests/udisks.sh build/portable/files
+      - name: Interrupt an isolated WebDAV provider during listing and copy
+        run: |
+          sudo apt-get install -y --no-install-recommends rclone fuse3
+          python3 tests/webdav.py build/portable/files
   comparison:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

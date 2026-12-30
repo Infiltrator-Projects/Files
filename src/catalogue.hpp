@@ -37,6 +37,7 @@ enum class ViewMode { Details, Icons, Compact, Gallery };
 struct Options {
     bool hidden = false, folders_first = true, reverse = false, extensions = true;
     Order sort = Order::Filename;
+    unsigned group{};
 };
 struct SelectionScope {
     Name folders[32];
@@ -119,7 +120,10 @@ struct Columns {
 };
 struct Workspace {
     Columns fields;
-    unsigned image_policy = 1;
+    unsigned image_policy = 1, thumbnail = 1;
+    struct BookmarkIdentity {
+        U64 device{}, inode{};
+    } pinned_ids[32];
     static constexpr unsigned limit = 16;
     Tab tabs[limit];
     unsigned count{}, active{};
@@ -149,6 +153,7 @@ struct Workspace {
     void filter_recent();
     bool store() const;
     bool restore();
+    bool parse_session(View raw);
 };
 bool glob(View name, View pattern, bool sensitive = false);
 } // namespace files

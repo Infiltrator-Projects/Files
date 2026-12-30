@@ -27,6 +27,8 @@ constexpr Choice actions_list[] = {
     {meta('p'), "Toggle preview pane             Alt+P"},
     {meta('j'), "Inspect removable media         Alt+J"},
     {ctrl('9'), "Gallery                         Ctrl+9"},
+    {meta('6'), "Thumbnail size                  Alt+6"},
+    {meta('7'), "Group by kind or size           Alt+7"},
     {meta('3'), "Thumbnail policy                Alt+3"},
     {meta('n'), "Create from template            Alt+N"},
     {meta('m'), "Batch rename                    Alt+M"},
@@ -144,7 +146,7 @@ void Browser::inspect_item(bool preview) {
     }
     dialog = Dialog::Preview;
     preview_image.path.reset();
-    title.assign(base(target));
+    title.assign(printable_path(base(target)));
     body.reset();
     scroll = 0;
     if (!preview || !regular(id)) {
@@ -241,6 +243,38 @@ void Browser::inspect_item(bool preview) {
     }
     if (body.empty()) body.add(tr("Empty file"));
 }
+void Browser::traverse(bool backwards) {
+    // The current list starts each cycle. In a split window a forward Tab
+    // reaches the other list first. Reverse traversal follows the same ring.
+    if (!traversing) {
+        first_pane = tab().active;
+        traversing = true;
+    }
+    int ring[512]{};
+    unsigned count = 0;
+    ring[count++] = pane_hit + int(first_pane);
+    if (tab().split) ring[count++] = pane_hit + int(1 - first_pane);
+    for (int y = 0; y < screen.h; y++)
+        for (int x = 0; x < screen.w && count < 512; x++) {
+            int hit = screen.grid[y][x].hit;
+            if (!hit || (x && hit == screen.grid[y][x - 1].hit) ||
+                (hit >= row_hit && hit < crumb_hit) || hit == pane_hit || hit == pane_hit + 1)
+                continue;
+            unsigned i = 0;
+            while (i < count && ring[i] != hit) ++i;
+            if (i == count) ring[count++] = hit;
+        }
+    int here = key_focus ? key_focus : pane_hit + int(tab().active);
+    unsigned i = 0;
+    while (i < count && ring[i] != here) ++i;
+    auto next = ring[(i + (backwards ? count - 1 : 1)) % count];
+    if (next == pane_hit || next == pane_hit + 1) {
+        tab().active = unsigned(next - pane_hit);
+        key_focus = 0;
+        schedule();
+    } else
+        key_focus = next;
+}
 void Browser::input_event(Event event) {
     redraw = true;
     int k = event.key, key = k & 65535;
@@ -253,7 +287,28 @@ void Browser::input_event(Event event) {
         running = false;
         return;
     }
-    if (key == Redraw) return;
+    if (key == Redraw || !key) return;
+    if (dialog == Dialog::None && (k == TabKey || k == (TabKey | shift))) {
+        traverse(k & shift);
+        return;
+    }
+    if (key != Motion && key != Release) {
+        int focused = key_focus;
+        key_focus = 0;
+        traversing = false;
+        if (focused && dialog == Dialog::None) {
+            if (k == Esc) return;
+            if (k == Enter || k == ' ') {
+                for (int y = 0; y < screen.h; y++)
+                    for (int x = 0; x < screen.w; x++)
+                        if (screen.grid[y][x].hit == focused) {
+                            input_event({Click, x, y, 0});
+                            return;
+                        }
+                return;
+            }
+        }
+    }
     int hit = 0;
     if ((key == Click || key == Motion || key == Release) && event.y >= 0 && event.x >= 0 &&
         event.x < screen.w && event.y < screen.h)
@@ -516,7 +571,10 @@ void Browser::input_event(Event event) {
                 return;
             }
             if (event.button == 2) {
-                new_tab(state.bookmarks[i]);
+                if (valid_remote(state.bookmarks[i]))
+                    open_location(state.bookmarks[i]);
+                else
+                    jump(state.bookmarks[i], &state.pinned_ids[i], true);
                 return;
             }
             if (ctrl_down) {
@@ -525,7 +583,7 @@ void Browser::input_event(Event event) {
                 state.swap_pins(i, i ? i - 1 : i);
                 schedule();
             } else
-                jump(state.bookmarks[i]);
+                jump(state.bookmarks[i], &state.pinned_ids[i]);
             return;
         }
         if (hit >= place_hit && hit < place_hit + 7) {
@@ -562,6 +620,11 @@ void Browser::input_event(Event event) {
         return;
     }
     if (k == Esc) {
+        if (probe.pid) {
+            probe.cancel();
+            notice("Cancelled.");
+            return;
+        }
         if (worker)
             __atomic_store_n(&channel->stop, 1, __ATOMIC_RELEASE);
         else if (!p.filter.empty() || p.recursive) {
@@ -638,11 +701,6 @@ void Browser::input_event(Event event) {
         if (t.split && !t.panes[1].history.length) t.panes[1] = t.panes[0];
         t.active = 0;
         refresh(true);
-        return;
-    }
-    if ((k == TabKey || k == (TabKey | shift)) && tab().split) {
-        tab().active ^= 1;
-        schedule();
         return;
     }
     if (k == meta(Left)) {
@@ -831,6 +889,22 @@ void Browser::input_event(Event event) {
         prompt(Dialog::Fields,
                "Detail order and widths    /    type size date created mode owner links used",
                state.fields.config());
+        return;
+    }
+    if (k == meta('6')) {
+        state.thumbnail = (state.thumbnail + 1) % 3;
+        notice(state.thumbnail == 0   ? "Small thumbnails"
+               : state.thumbnail == 1 ? "Medium thumbnails"
+                                      : "Large thumbnails");
+        schedule();
+        return;
+    }
+    if (k == meta('7')) {
+        auto &group = state.options.group;
+        group = (group + 1) % 3;
+        save_view();
+        refresh();
+        notice(group == 0 ? "Grouping off" : group == 1 ? "Grouped by kind" : "Grouped by size");
         return;
     }
     if (k == meta('3')) {

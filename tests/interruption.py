@@ -36,6 +36,8 @@ def transfer(action):
             assert proc.returncode == -signal.SIGKILL
             pending = run('--pending', code=2).stdout
             assert b'\tcopy\t' in pending and b'/sink/source' in pending
+            stage, = Path('sink').glob('.files-*')
+            assert b'check='+os.fsencode(stage.absolute()) in pending
             assert run('--pending', code=2).stdout == pending
             assert not Path('sink/source').exists()
         else:

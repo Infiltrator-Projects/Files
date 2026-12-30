@@ -304,11 +304,12 @@ int command(int argc, char **argv) {
         if (!rows || !log.open() || !log.inspect(rows, count))
             return error("Cannot inspect the operation journal.");
         for (unsigned i = 0; i < count; i++) {
-            Text<32768> line;
+            Text<65536> line;
             line.add(rows[i].id).ch('\t').add(rows[i].kind).ch('\t');
             encode(line, rows[i].source);
             line.ch('\t');
             encode(line, rows[i].destination);
+            rows[i].recovery(line);
             line.ch('\n');
             print(line);
         }

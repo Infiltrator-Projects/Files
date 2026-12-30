@@ -105,15 +105,20 @@ struct Stage {
     Name name;
     Fd fd;
     Info id{};
-    long begin(int root) {
-        U64 suffix = random();
-        if (!suffix) return -EIO;
-        name.add(".files-").number(suffix, 16);
+    long begin(int root, const Name &stage, View parent_path, Outcome &result) {
+        if (stage.empty()) return -EIO;
+        auto path = join(parent_path, stage);
+        if (path.empty() || join(path, "source").empty()) return -ENAMETOOLONG;
+        name = stage;
         parent_fd = root;
         auto rc = sys(__NR_mkdirat, root, name.c(), 0700);
         if (rc) return rc;
         fd = openat(root, name.c(), O_RDONLY | O_DIRECTORY);
-        if (!fd || !inspect(fd.n, id) || !owned(id) || (id.st_mode & 077)) return -EACCES;
+        if (!fd || !inspect(fd.n, id) || !owned(id) || (id.st_mode & 077)) {
+            fd.reset();
+            result.retain(path);
+            return -EACCES;
+        }
         return 0;
     }
     ~Stage() {
@@ -662,28 +667,63 @@ Path trash_info(View path) {
     n.add(".trashinfo");
     return join(join(parent(parent(path)), "info"), n);
 }
-bool remember(View old, View trash) {
-    auto info_path = trash_info(trash);
-    auto out = os::open(info_path, O_CREAT | O_EXCL | O_WRONLY);
-    Text<16384> contents;
-    contents.add("[Trash Info]\nPath=");
-    for (char c : old) {
-        if ((lower(c) >= 'a' && lower(c) <= 'z') || digit(c) || View("/-._~").find(c) != View::npos)
-            contents.ch(c);
-        else
-            contents.ch('%').number(Byte(c), 16, 2);
+long forget(View path, Outcome &result, const Info *expected = nullptr) {
+    auto sidecar = trash_info(path);
+    if (sidecar.empty()) return -ENAMETOOLONG;
+    auto dir = directory(parent(sidecar));
+    if (!dir && dir.n == -ENOENT) return 0;
+    Name leafname(base(sidecar));
+    Info id{};
+    auto rc = dir ? info(dir.n, leafname.c(), id) : long(dir.n);
+    if (rc == -ENOENT) return 0;
+    if (!rc && (!regular(id) || (expected && !same(id, *expected)))) rc = -ESTALE;
+    if (!rc) rc = sys(__NR_unlinkat, dir.n, leafname.c(), 0);
+    if (rc && rc != -ENOENT) {
+        result.retain(sidecar);
+        return rc;
     }
-    U64 seconds = now(0) / 1000;
-    auto date = timestamp(seconds);
-    if (date.used != 16) return false;
-    date.data[10] = 'T';
-    contents.add("\nDeletionDate=").add(date).ch(':').number(seconds % 60, 10, 2).ch('\n');
-    auto dir = directory(parent(info_path));
-    return out && contents.good && write(out.n, contents.c(), contents.used) && out.sync() &&
-           dir.sync();
+    if (!dir.sync()) {
+        result.uncertain = true;
+        return -EIO;
+    }
+    return 0;
 }
+struct Receipt {
+    View trash;
+    Outcome &result;
+    Info id{};
+    ~Receipt() {
+        if (id.st_ino && !result.published) forget(trash, result, &id);
+    }
+    bool remember(View old) {
+        auto info_path = trash_info(trash);
+        auto out = os::open(info_path, O_CREAT | O_EXCL | O_WRONLY);
+        if (!out) return false;
+        if (!inspect(out.n, id)) {
+            result.retain(info_path);
+            return false;
+        }
+        Text<16384> contents;
+        contents.add("[Trash Info]\nPath=");
+        for (char c : old) {
+            if ((lower(c) >= 'a' && lower(c) <= 'z') || digit(c) ||
+                View("/-._~").find(c) != View::npos)
+                contents.ch(c);
+            else
+                contents.ch('%').number(Byte(c), 16, 2);
+        }
+        U64 seconds = now(0) / 1000;
+        auto date = timestamp(seconds);
+        if (date.used != 16) return false;
+        date.data[10] = 'T';
+        contents.add("\nDeletionDate=").add(date).ch(':').number(seconds % 60, 10, 2).ch('\n');
+        auto dir = directory(parent(info_path));
+        return out && contents.good && write(out.n, contents.c(), contents.used) && out.sync() &&
+               dir.sync();
+    }
+};
 long perform_one(const Source &s, const Plan &p, const Request &r, Channel &progress,
-                 Outcome &result, Buffers &buffer, View password) {
+                 Outcome &result, Buffers &buffer, View password, const Name &stage) {
     bool create = creating(r.op);
     auto in = directory(create ? s.path.view() : parent(s.path));
     auto out = directory(parent(p.output));
@@ -747,7 +787,7 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
     }
     if (r.op == Op::Delete) {
         Stage q;
-        if ((rc = q.begin(in.n))) return rc;
+        if ((rc = q.begin(in.n, stage, parent(s.path), result))) return rc;
         if ((rc = move(in.n, old.c(), q.fd.n, "old"))) return rc;
         result.retained = join(join(parent(s.path), q.name), "old");
         if (info(q.fd.n, "old", current) || !same(current, s.id)) {
@@ -768,14 +808,12 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
             return rc;
         }
         result.retained.reset();
-        if (parent(s.path) == trash_folder().view()) {
-            auto meta = trash_info(s.path);
-            if (meta.good) sys(__NR_unlinkat, AT_FDCWD, meta.c(), 0);
-        }
+        if (parent(s.path) == trash_folder().view())
+            if (auto e = forget(s.path, result)) return e;
         return q.fd.sync() ? 0 : -EIO;
     }
     Stage q;
-    if ((rc = q.begin(out.n))) return rc;
+    if ((rc = q.begin(out.n, stage, parent(p.output), result))) return rc;
     if (p.spelling) {
         if ((rc = move(in.n, old.c(), q.fd.n, "old"))) return rc;
         result.retained = join(join(parent(s.path), q.name), "old");
@@ -868,7 +906,8 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
         cleanup();
         return rc;
     }
-    if (r.op == Op::Trash && !remember(s.path, p.output)) {
+    Receipt receipt{p.output, result};
+    if (r.op == Op::Trash && !receipt.remember(s.path)) {
         cleanup();
         return -EIO;
     }
@@ -902,7 +941,7 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
         return -EIO;
     if (relocating && !direct) {
         Stage retired;
-        if ((rc = retired.begin(in.n))) return rc;
+        if ((rc = retired.begin(in.n, stage, parent(s.path), result))) return rc;
         if ((rc = move(in.n, old.c(), retired.fd.n, "source"))) return rc;
         if (info(retired.fd.n, "source", current) || !stable(current, s.id) || !retired.fd.sync() ||
             !in.sync())
@@ -927,7 +966,8 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
         if ((rc = discard(q.fd.n, "old", p.directory_id.st_dev))) return rc;
         result.retained.reset();
     }
-    if (r.op == Op::Restore) sys(__NR_unlinkat, AT_FDCWD, trash_info(s.path).c(), 0);
+    if (r.op == Op::Restore)
+        if (auto e = forget(s.path, result)) return e;
     result.uncertain = false;
     return 0;
 }
@@ -1055,8 +1095,8 @@ Outcome perform(const Request &input, Channel &progress, View password) {
             break;
         }
         buffer.reset_links();
-        result.error =
-            perform_one(request.items[index], p, request, progress, result, buffer, password);
+        result.error = perform_one(request.items[index], p, request, progress, result, buffer,
+                                   password, intent.stage_name());
         result.metadata_failure = buffer.metadata_failure;
         if (!result.error) ++result.completed;
         __atomic_store_n(&progress.completed, progress.offset + result.completed + result.skipped,

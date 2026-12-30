@@ -24,6 +24,7 @@ struct Volumes {
     bool changed();
     const Volume *containing(View path) const;
     Path local(View uri) const;
+    Path uri(View path) const;
 };
 void user_folders(Path *places);
 } // namespace files

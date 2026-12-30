@@ -181,7 +181,7 @@ void Tree::read(Browser &app) {
                 n.detail.assign(
                     part(printable_path(app.state.tabs[hit - tab_hit].pane().history.path()).view(),
                          0, 495));
-            if (choice && n.selected) {
+            if ((choice && n.selected) || (!modal && hit == app.key_focus)) {
                 nodes[focus].focused = false;
                 focus = count - 1;
                 n.focused = true;

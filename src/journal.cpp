@@ -144,6 +144,31 @@ bool Journal::append(View line) {
     end += long(line.size());
     return true;
 }
+Name Pending::stage_name() const {
+    auto suffix = id.view().rfind("-s");
+    if (suffix == View::npos) return {};
+    U64 n{};
+    if (!parse(part(id, suffix + 2), n, 16) || !n) return {};
+    Name stage(".files-");
+    stage.number(n, 16);
+    return stage;
+}
+void Pending::recovery(Text<65536> &report) const {
+    // These are planned locations, not authorisation to remove any object.
+    // No filesystem probe is required, even if a mount has disappeared.
+    auto stage = stage_name();
+    if (stage.empty() || kind.view() == "permissions" || kind.view() == "ownership" ||
+        kind.view() == "acl" || kind.view() == "default-acl")
+        return;
+    auto dest = parent(destination);
+    report.add("\tcheck=");
+    encode(report, join(dest, stage));
+    if (parent(source) != dest &&
+        (kind.view() == "move" || kind.view() == "restore" || kind.view() == "trash")) {
+        report.add("\tcheck=");
+        encode(report, join(parent(source), stage));
+    }
+}
 bool Journal::start(Pending &op) {
     LogGuard lock(log.n);
     if (lock.fd < 0) return false;
@@ -163,9 +188,9 @@ bool Journal::start(Pending &op) {
         .ch('-')
         .number(sys(__NR_getpid), 16)
         .ch('-')
-        .number(nonce, 16)
-        .ch('-')
-        .number(end);
+        .number(end)
+        .add("-s")
+        .number(nonce, 16);
     Record line;
     line.number(now(0)).ch('\t').add(op.id).add("\tSTART\t").add(op.kind).ch('\t');
     escape(line, op.source);

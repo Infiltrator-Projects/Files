@@ -19,7 +19,7 @@ void expect(bool value, const char *why) {
 }
 void settle(Browser &app) {
     U64 end = os::now() + 15000;
-    while (app.lists[0].loading || app.lists[1].loading || app.worker) {
+    while (app.lists[0].loading || app.lists[1].loading || app.worker || app.probe.pid) {
         app.poll();
         expect(os::now() < end, "background operation timeout");
         os::wait(nullptr, 0, 2);
@@ -69,6 +69,16 @@ int interaction(int argc, char **argv) {
                mounts.local("sftp://someone@host/work/file").empty() &&
                mounts.local("smb://server/shares").empty(),
            "no credentials or traversal");
+    mounts.parse("14 2 0:91 / /mnt/DAV rw - fuse.davfs https://vault/team rw");
+    mounts.parse("15 2 0:92 / /mnt/Phone rw - fuse.jmtpfs jmtpfs rw");
+    expect(mounts.uri("/mnt/Office files/a b#c").view() == "smb://server/share/a%20b%23c" &&
+               mounts.uri("/media/test/file").view() == "sftp://host/work/file" &&
+               mounts.local("davs://vault/team/two%20words").view() == "/mnt/DAV/two words" &&
+               mounts.uri("/mnt/DAV/two words").view() == "davs://vault/team/two%20words" &&
+               mounts.rows[3].removable && !mounts.rows[3].remote &&
+               !valid_remote("smb://host/a/%2e%2e") && !valid_remote("sftp://host/a%2fb"),
+           "credential-free URI round trips and mounted phone");
+    mounts.count = 2;
     auto cwd = os::cwd();
     {
         Text<32768> devices;
@@ -107,6 +117,42 @@ int interaction(int argc, char **argv) {
         app.input_event({k});
         settle(app);
     };
+    auto luminance = [](U32 colour) {
+        auto lin = [](unsigned n) {
+            double x = (n & 255) / 255.0;
+            return x < 0.04045 ? x / 12.92 : __builtin_pow((x + 0.055) / 1.055, 2.4);
+        };
+        return 0.05 + 0.2126 * lin(colour >> 16) + 0.7152 * lin(colour >> 8) + 0.0722 * lin(colour);
+    };
+    for (int t = 0; t < 3; t++)
+        for (bool dark : {false, true}) {
+            auto &s = app.screen;
+            s.theme = infiltratr_theme_resolve(InfiltratrThemeMode(t), dark);
+            for (int i = 0; i <= int(Paint::Focus); ++i) {
+                auto a = luminance(s.ink(Paint(i))), b = luminance(s.paper(Paint(i)));
+                expect(max(a, b) / min(a, b) >= 4.5, "contrast for every theme and role");
+            }
+        }
+    for (int width : {36, 52, 72, 96, 132}) {
+        app.screen.resize(width, 20);
+        app.paint();
+        press(TabKey);
+        auto first_focus = app.key_focus;
+        expect(first_focus == meta(Left), "toolbar is reachable by Tab");
+        press(TabKey);
+        expect(app.key_focus == meta(Right), "Tab moves to next visible control");
+        press(TabKey | shift);
+        expect(app.key_focus == first_focus, "reverse traversal");
+        press(TabKey | shift);
+        expect(!app.key_focus, "return to directory");
+        press(TabKey | shift);
+        expect(app.key_focus == F10, "theme accessible from footer");
+        press(Esc);
+        expect(!app.key_focus, "focus reset");
+    }
+    app.screen.resize(132, 36);
+    app.paint();
+    std::puts("Passed System/Day/Night contrast, narrow layouts and reverse traversal");
     app.work.items[0].id = {};
     app.prompt(Dialog::Rename, "Rename", "name.txt");
     app.input_event({Typed, 0, 0, 0, 0xe9});
@@ -376,16 +422,39 @@ int interaction(int argc, char **argv) {
     press(ctrl('9'));
     expect(app.screen.grid[4][app.screen.w - 5].hit == meta('p'), "preview close control");
     app.save_view();
+    press(meta('6'));
+    press(meta('7'));
+    auto stale = app.state.pinned_ids[0];
+    expect(stale.inode, "bookmark retains local identity");
+    stale.inode++;
+    app.jump(location, &stale);
+    settle(app);
+    expect(app.path() == destination.view() && match(app.status, "another object"),
+           "retargeted bookmark refused");
+    app.pin("smb://server/share/a%20b", false);
     expect(app.state.store(), "atomic session");
     os::Map other(sizeof(Workspace));
     expect(other.p, "workspace allocation");
     auto &restored = *::new (other.p) Workspace{};
-    expect(restored.restore() && restored.tab().split && restored.tab().active == 1 &&
-               restored.pinned == 1 && restored.pane().history.path() == app.path() &&
-               restored.image_policy == 2 && restored.open_policy == 1 && restored.preview_pane &&
-               restored.pane().mode == ViewMode::Gallery &&
-               restored.fields.config().view() == "owner:13,mode:7,size:12,date:24",
-           "session round trip");
+    expect(
+        restored.restore() && restored.tab().split && restored.tab().active == 1 &&
+            restored.pinned == 2 && restored.pinned_ids[0].inode == app.state.pinned_ids[0].inode &&
+            restored.bookmarks[1].view() == "smb://server/share/a%20b" && restored.thumbnail == 2 &&
+            restored.options.group == 1 && restored.pane().history.path() == app.path() &&
+            restored.image_policy == 2 && restored.open_policy == 1 && restored.preview_pane &&
+            restored.pane().mode == ViewMode::Gallery &&
+            restored.fields.config().view() == "owner:13,mode:7,size:12,date:24",
+        "session round trip");
+    {
+        auto damaged = os::open(join(os::state(), "workspace-v2"), O_WRONLY | O_APPEND);
+        expect(damaged && os::print("trailing garbage\n", damaged.n), "damage footer");
+        damaged.reset();
+        ::new (&restored) Workspace{};
+        expect(!restored.restore() && !restored.can_save && !restored.pinned && !restored.count &&
+                   restored.thumbnail == 1 && !restored.options.group,
+               "reject partial state without adopting earlier records");
+        expect(app.state.store(), "restore valid fixture");
+    }
     press(TabKey);
     press(ctrl('n'));
     enter(app, "queue-one");

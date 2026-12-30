@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "volumes.hpp"
+#include "desktop.hpp"
+#include "launch.hpp"
 namespace files {
 using namespace os;
 namespace {
@@ -67,8 +69,7 @@ void Volumes::parse(View line) {
         !path.view().starts_with("/mnt/") && !path.view().starts_with("/Volumes/"))
         return;
     unsigned index = 0;
-    while (index < count && rows[index].root.view() != path.view())
-        ++index;
+    while (index < count && rows[index].root.view() != path.view()) ++index;
     if (index == limit) {
         clipped = true;
         return;
@@ -102,8 +103,7 @@ void Volumes::parse(View line) {
             .add(part(src, colon + 1));
     } else if ((kind == "davfs" || kind == "fuse.davfs") && src.starts_with("https://"))
         r.prefix.add("davs://").add(part(src, 8));
-    while (r.prefix.view().ends_with('/'))
-        r.prefix.trim(r.prefix.used - 1);
+    while (r.prefix.view().ends_with('/')) r.prefix.trim(r.prefix.used - 1);
 }
 bool Volumes::scan() {
     watch = os::open("/proc/self/mountinfo");
@@ -144,6 +144,16 @@ const Volume *Volumes::containing(View path) const {
         if (beneath(path, rows[i].root) && (!best || rows[i].root.used > best->root.used))
             best = &rows[i];
     return best;
+}
+Path Volumes::uri(View path) const {
+    auto v = containing(path);
+    if (!v || !v->remote || !v->prefix.good || v->prefix.empty()) return {};
+    auto encoded = file_uri(part(path, v->root.used));
+    if (!encoded.good) return {};
+    Path result(v->prefix);
+    result.add(part(encoded, 7));
+    if (!result.good || !valid_remote(result) || local(result).view() != path) return {};
+    return result;
 }
 Path Volumes::local(View uri) const {
     if (uri.find_first_of("@?#\t\r\n\\") != View::npos) return {};

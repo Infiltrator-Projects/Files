@@ -357,6 +357,13 @@ void Catalogue::sort(unsigned *indices, unsigned n, const Options &opts) const {
         if (opts.folders_first && folder(a) != folder(b)) return folder(a);
         int cmp = 0;
         auto compare = [](U64 u, U64 v) { return u > v ? 1 : u < v ? -1 : 0; };
+        if (opts.group == 1 && type(a) != type(b)) return type(a) < type(b);
+        if (opts.group == 2) {
+            auto group = [](U64 size) {
+                return size == 0 ? 0 : size < 1048576 ? 1 : size < 1073741824 ? 2 : 3;
+            };
+            if (group(a.st_size) != group(b.st_size)) return group(a.st_size) < group(b.st_size);
+        }
         switch (opts.sort) {
         case Order::Created:
             if (rows[x].birth_known != rows[y].birth_known) return rows[x].birth_known;
