@@ -186,8 +186,9 @@ xdotool windowsize "$target" 580 510 windowmove "$target" 640 0
 sleep .5
 for key in Escape Return; do
     xdotool windowfocus --sync "$wid"
-    xdotool mousemove --window "$wid" 370 180 mousedown 1
-    xdotool mousemove --window "$wid" 442 180
+    # The only item is row 6 in the details view, at y=144..167.
+    xdotool mousemove --window "$wid" 370 156 mousedown 1
+    xdotool mousemove --window "$wid" 442 156
     xdotool keydown Shift mousemove --window "$target" 310 300 mouseup 1 keyup Shift
     sleep .85
     test ! -e "$root/receiver/item #1"
