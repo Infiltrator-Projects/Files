@@ -84,6 +84,12 @@ jobs:
       - name: Lose the backing device during a read and during a write
         run: |
           sudo env RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" unshare --mount --propagation private python3 tests/media_faults.py build/portable/files "$(id -u)" "$(id -g)"
+      - name: Verify mounted SFTP and SMB in a private network namespace
+        run: |
+          sudo apt-get install -y --no-install-recommends sshfs openssh-sftp-server cifs-utils samba-common-bin samba-libs samba-vfs-modules
+          scratch=$(mktemp -d)
+          (cd "$scratch" && apt-get download samba && dpkg-deb -x samba_*.deb test-server)
+          sudo unshare --mount --net --propagation private bash tests/providers.sh build/portable/files "$(id -u)" "$(id -g)" "$scratch/test-server/usr/sbin/smbd"
   comparison:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
