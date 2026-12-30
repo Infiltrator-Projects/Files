@@ -174,6 +174,8 @@ jobs:
           cmake --build build/original --parallel 3
       - name: Compare identical cases through the two operation engines
         run: bash tests/compare.sh build/reference build/original build/portable/files
+      - name: Measure desktop first map and process memory on an isolated display
+        run: xvfb-run -a dbus-run-session -- python3 tests/startup.py build/original/files build/portable/files
       - name: Run all original tests in the original tree
         if: always()
         run: ctest --test-dir build/original --output-on-failure --no-tests=error

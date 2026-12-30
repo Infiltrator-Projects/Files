@@ -274,7 +274,7 @@ void Browser::tab_action(int k) {
     auto i = state.active;
     if (k == (ctrl('t') | shift) || k == (ctrl('d') | shift)) {
         if (state.count == state.limit) {
-            notice("This window has reached 16 tabs.");
+            notice("This window has reached 128 tabs.");
             return;
         }
         if (k == (ctrl('t') | shift) && !closed_count) {

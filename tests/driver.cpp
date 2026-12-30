@@ -376,6 +376,14 @@ int interaction(int argc, char **argv) {
     press(ctrl('u'));
     enter(app, "item*");
     expect(app.list().marked() == 2, "pattern selection");
+    press(ctrl('t'));
+    expect(!app.list().marked(), "new tab starts without a selection");
+    press(ctrl('w'));
+    expect(app.list().marked() == 2 && app.list().select("item10") &&
+               app.list().item(app.list().cursor).marked && app.list().select("item2") &&
+               app.list().item(app.list().cursor).marked,
+           "multiple selection restored in listing");
+
     press(meta('i'));
     expect(app.list().marked() == 1, "invert selection");
     press(Esc);
@@ -592,7 +600,7 @@ int interaction(int argc, char **argv) {
             "[Tab 0]\nuri=file:///tmp\nview=0\nhistory=file:///tmp;\nindex=0\nselection=\n\n"
             "[Tab "
             "1]\nuri=file:///tmp/a;b\nview=2\nhistory=file:///;file:///tmp/a\\;b;file:///tmp/"
-            "end;\nindex=1\nselection=ZmlsZQ==;\n";
+            "end;\nindex=1\nselection=ZmlsZQ==;aXRlbTI=;\n";
         expect(fixture && os::print(record, fixture.n), "release session fixture");
         os::Map migration(sizeof(Workspace));
         expect(migration.p, "previous session memory");
@@ -600,13 +608,61 @@ int interaction(int argc, char **argv) {
         expect(import_previous(old) && old.count == 2 && old.active == 1 &&
                    old.pane().mode == ViewMode::Compact && old.pane().history.length == 3 &&
                    old.pane().history.path() == "/tmp/a;b" &&
-                   old.pane().history.visits[1].focus.view() == "file" &&
+                   old.pane().history.visits[1].focus() == "file" &&
+                   old.pane().selection.view() == View("file\0item2\0", 11) &&
                    old.pane().history.step(1) && old.pane().history.path() == "/tmp/end",
                "previous window and history");
         expect(os::print("[Tab 2]\nuri=smb://unused/\n", fixture.n) && !import_previous(old) &&
                    old.pane().history.path() == "/tmp/end",
                "atomic rejection of trailing tab");
+        fixture.reset();
+        fixture = os::open(legacy, O_WRONLY | O_TRUNC);
+        expect(fixture && os::print("[Session]\nversion=1\ntabs=128\nactive=127\nwidth=900\n"
+                                    "height=600\nmaximized=false\n",
+                                    fixture.n),
+               "large session");
+        for (unsigned i = 0; i < 128; ++i) {
+            Text<8192> record128("\n[Tab ");
+            record128.number(i).add("]\nuri=file:///tmp/85\nview=0\nhistory=");
+            // Exercise both sides of the cursor on the final tab.
+            if (i == 127) {
+                for (unsigned k = 0; k < 128; ++k) record128.add("file:///tmp/").number(k).ch(';');
+                record128.add("\nindex=85\nselection=ZmlsZQ==;aXRlbTI=;\n");
+            } else
+                record128.add("file:///tmp/85;\nindex=0\nselection=\n");
+            expect(record128.good && os::print(record128, fixture.n), "main tab fixture");
+        }
+        expect(import_previous(old) && old.count == 128 && old.active == 127 && !old.add("/") &&
+                   old.pane().history.length == 128 && old.pane().history.pos == 85 &&
+                   old.pane().history.step(-85) && old.pane().history.path() == "/tmp/0" &&
+                   old.pane().history.step(127) && old.pane().history.path() == "/tmp/127" &&
+                   old.pane().history.step(-42),
+               "128 tabs and history visits from main");
+        SelectionNames full;
+        for (unsigned i = 0; i < 1024; ++i) {
+            Name leaf_name("saved-");
+            expect(full.add(leaf_name.number(i)), "append selected name");
+        }
+        expect(!full.add("overflow") && old.tabs[0].pane().selection.assign(full.view()) &&
+                   old.store(),
+               "save main-sized workspace and selections");
+        WorkspaceCandidate check;
+        expect(check.value && check.value->restore() && check.value->count == 128 &&
+                   check.value->active == 127 && check.value->pane().history.path() == "/tmp/85" &&
+                   check.value->pane().history.length == 128 &&
+                   check.value->pane().selection.view() == View("file\0item2\0", 11) &&
+                   check.value->tabs[0].pane().selection.view() == full.view(),
+               "large session round trip");
+        auto cloned_history = check.value->pane().history;
+        expect(cloned_history.step(42) && cloned_history.go("/tmp/new") &&
+                   cloned_history.length == 128 &&
+                   cloned_history.visits[0].directory() == "/tmp/1" &&
+                   cloned_history.path() == "/tmp/new" &&
+                   check.value->pane().history.visits[0].directory() == "/tmp/0",
+               "evict oldest visit without modifying the original tab");
+        old.~Workspace();
         expect(!os::sys(__NR_unlinkat, AT_FDCWD, legacy.c(), 0), "release fixture cleanup");
+        std::puts("Passed 128 tabs, 128 visits, 1024 selected names and independent history");
         std::puts("Passed main window import, escaped URIs, active tab, history and malformed "
                   "state refusal");
     }
@@ -627,6 +683,7 @@ int interaction(int argc, char **argv) {
         auto damaged = os::open(join(os::state(), "workspace-v2"), O_WRONLY | O_APPEND);
         expect(damaged && os::print("trailing garbage\n", damaged.n), "damage footer");
         damaged.reset();
+        restored.~Workspace();
         ::new (&restored) Workspace{};
         expect(!restored.restore() && !restored.can_save && !restored.pinned && !restored.count &&
                    restored.thumbnail == 1 && !restored.options.group,

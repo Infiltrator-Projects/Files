@@ -327,7 +327,7 @@ constexpr InfiltratrI18nEntry german[] = {
      "Protokoll nicht lesbar. Zugriffsrechte und laufende Vorgänge prüfen."},
     {"Unfinished operations   /   Check both locations before proceeding",
      "Offene Vorgänge   /   Vor dem Fortfahren beide Orte prüfen"},
-    {"This window has reached 16 tabs.", "Dieses Fenster hat bereits 16 Tabs."},
+    {"This window has reached 128 tabs.", "Dieses Fenster hat bereits 128 Tabs."},
     {"Worker stopped. Inspect both locations and the journal.",
      "Vorgang abgebrochen. Beide Orte und das Protokoll prüfen."},
     {"Desktop request stopped", "Desktop-Anfrage beendet"},

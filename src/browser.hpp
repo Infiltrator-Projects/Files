@@ -217,7 +217,7 @@ struct Browser {
     void draw_list(unsigned side, int left, int width);
     void draw_dialog();
 };
-inline constexpr int tab_hit = 1000, place_hit = 1100, pin_hit = 1200, recent_hit = 1300,
+inline constexpr int tab_hit = 900, place_hit = 1100, pin_hit = 1200, recent_hit = 1300,
                      menu_hit = 1400, pane_hit = 1600, volume_hit = 1700, row_hit = 1000000,
                      side_stride = 100001, crumb_hit = 1210000, crumb_side = 4096;
 inline constexpr Op drop_operation(int key) {

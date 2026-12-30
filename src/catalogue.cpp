@@ -546,8 +546,37 @@ void Catalogue::restore_marks(const Catalogue &previous) {
         }
     }
 }
+// Restore only names present in a fresh non-recursive scan. An ordinary
+// refresh still uses restore_marks and checks the original file identity.
+void Catalogue::restore_names(View selected) {
+    constexpr unsigned slots = 2 * Pane::selection_limit;
+    View table[slots]{};
+    auto hash = [](View name) {
+        U32 n = 2166136261;
+        for (char b : name) n = (n ^ Byte(b)) * 16777619;
+        return n & (slots - 1);
+    };
+    for (unsigned n = 0; n < Pane::selection_limit && !selected.empty(); ++n) {
+        View entry = field(selected, '\0');
+        if (!leaf(entry)) return;
+        auto slot = hash(entry);
+        while (!table[slot].empty() && table[slot] != entry) slot = (slot + 1) & (slots - 1);
+        table[slot] = entry;
+    }
+    for (unsigned i = 0; i < count; ++i) {
+        auto current = name(i);
+        auto slot = hash(current);
+        while (!table[slot].empty()) {
+            if (current == table[slot]) {
+                restore[i] = true;
+                break;
+            }
+            slot = (slot + 1) & (slots - 1);
+        }
+    }
+}
 bool List::start(View root, View query, const Options &options, bool recursive, int monitor,
-                 const SelectionScope *scope, const Catalogue *carried) {
+                 const SelectionScope *scope, const Catalogue *carried, View selected) {
     Shared previous;
     if (location.view() == root && catalogue && !loading && marked_count) {
         previous.data = shared.data;
@@ -583,6 +612,8 @@ bool List::start(View root, View query, const Options &options, bool recursive, 
             catalogue->restore_marks(*carried);
         else if (previous.data)
             catalogue->restore_marks(*reinterpret_cast<Catalogue *>(previous.data));
+        else if (!recursive && !selected.empty())
+            catalogue->restore_names(selected);
         quit(0);
     }
     if (child < 0) {
@@ -629,16 +660,44 @@ bool List::collect(const Options &) {
     range = false;
     return true;
 }
-void History::go(View path) {
-    if (length && this->path() == path) return;
-    if (length) length = pos + 1;
-    if (length == 32) {
-        for (unsigned i = 1; i < 32; i++) visits[i - 1] = visits[i];
+void SavedText::reset() {
+    if (block && !--block->users)
+        sys(__NR_munmap, block, sizeof(Block) + block->primary + block->secondary);
+    block = nullptr;
+}
+bool SavedText::assign(View text, View suffix) {
+    if (text.size() > Pane::selection_limit * 256 || suffix.size() > 255) return false;
+    if (text.empty() && suffix.empty()) {
+        reset();
+        return true;
+    }
+    if (view() == text && this->suffix() == suffix) return true;
+    Map mem(sizeof(Block) + text.size() + suffix.size());
+    if (!mem.p) return false;
+    auto *next = ::new (mem.p) Block{1, unsigned(text.size()), unsigned(suffix.size())};
+    if (!text.empty()) __builtin_memcpy(mem.p + sizeof(Block), text.data(), text.size());
+    if (!suffix.empty())
+        __builtin_memcpy(mem.p + sizeof(Block) + text.size(), suffix.data(), suffix.size());
+    mem.p = nullptr;
+    reset();
+    block = next;
+    return true;
+}
+bool History::go(View path) {
+    if (length && this->path() == path) return true;
+    Visit next;
+    if (!next.set(path)) return false;
+    if (length) {
+        for (unsigned i = pos + 1; i < length; ++i) visits[i] = {};
+        length = pos + 1;
+    }
+    if (length == limit) {
+        for (unsigned i = 1; i < limit; i++) visits[i - 1] = visits[i];
         --length;
     }
     pos = length++;
-    visits[pos] = {};
-    visits[pos].directory.assign(path);
+    visits[pos] = next;
+    return true;
 }
 bool History::step(int delta) {
     int next = int(pos) + delta;

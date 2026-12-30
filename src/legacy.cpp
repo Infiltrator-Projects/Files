@@ -90,11 +90,12 @@ bool import_previous(Workspace &out) {
     if (!file || !inspect(file.n, id) || !regular(id) || !owned(id) || (id.st_mode & 0022) ||
         id.st_size <= 0 || id.st_size > 1048576)
         return false;
-    Map data(size_t(id.st_size)), scratch(sizeof(Workspace));
-    if (!data.p || !scratch.p || !pread(file.n, data.p, data.size, 0)) return false;
+    Map data(size_t(id.st_size));
+    WorkspaceCandidate scratch;
+    if (!data.p || !scratch.value || !pread(file.n, data.p, data.size, 0)) return false;
     View raw(reinterpret_cast<char *>(data.p), data.size);
     if (raw.find('\0') != raw.npos || !valid_utf8(raw)) return false;
-    auto &workspace = *::new (scratch.p) Workspace{};
+    auto &workspace = *scratch.value;
     Section session{};
     unsigned count{}, active{}, width{}, height{};
     if (!session.read(raw, "[Session]",
@@ -122,28 +123,26 @@ bool import_previous(Workspace &out) {
         auto &history = pane.history;
         history.length = 0;
         unsigned entries = 0;
-        // Keep the active visit and its neighbours when a release history
-        // exceeds the capacity of a rewrite pane.
-        const auto start = position > 23 ? position - 23 : 0;
         View locations = tab.keys[2];
         while (!locations.empty()) {
             Path path;
-            if (entries >= 128 || !next_location(locations, path) || !privacy.permits(path))
+            if (entries >= History::limit || !next_location(locations, path) ||
+                !privacy.permits(path))
                 return false;
             if (entries == position && path.view() != current.view()) return false;
-            if (entries >= start && history.length < 32)
-                history.visits[history.length++].directory = path;
+            if (!history.visits[history.length++].set(path)) return false;
             ++entries;
         }
         if (entries <= position) return false;
-        history.pos = position - start;
-        unsigned selections = 0;
+        history.pos = position;
+        SelectionNames names;
         auto selected = tab.keys[4];
         while (!selected.empty()) {
             Name focus;
-            if (++selections > 1024 || !label(field(selected, ';'), focus)) return false;
-            if (selections == 1) history.visits[history.pos].focus = focus;
+            if (!label(field(selected, ';'), focus) || !names.add(focus)) return false;
+            if (names.count == 1 && !history.visits[position].refocus(focus)) return false;
         }
+        if (!pane.selection.assign(names.view())) return false;
     }
     if (!raw.empty()) return false;
     workspace.active = active;

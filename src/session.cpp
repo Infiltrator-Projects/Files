@@ -31,19 +31,12 @@ void Workspace::swap_pins(unsigned a, unsigned b) {
 }
 bool Workspace::add(View p) {
     if (count == limit || !p.starts_with('/') || p.size() >= 4096) return false;
+    Tab next;
+    if (!next.panes[0].history.go(p)) return false;
+    next.panes[0].mode = view(p);
+    next.panes[1] = next.panes[0];
     active = count++;
-    Tab &t = tab();
-    t.active = 0;
-    t.split = false;
-    for (auto &pane : t.panes) {
-        pane.history.length = 0;
-        pane.history.pos = 0;
-        pane.history.go(p);
-        pane.mode = view(p);
-        pane.scope.count = 0;
-        pane.recursive = false;
-        pane.filter.reset();
-    }
+    tab() = next;
     return true;
 }
 void Workspace::filter_recent() {
@@ -66,7 +59,7 @@ void Workspace::remember(View path) {
     recent[0].assign(path);
 }
 namespace {
-constexpr size_t max_session = 2 * 1024 * 1024;
+constexpr size_t max_session = 8 * 1024 * 1024;
 using Record = Text<16384>;
 bool take_number(View &rest, unsigned &result, unsigned limit) {
     U64 parsed = 0;
@@ -136,13 +129,13 @@ bool Workspace::store() const {
                 for (unsigned k = 0; k < h.length; k++) {
                     auto &visit = h.visits[k];
                     r.reset();
-                    const bool visible = policy.permits(visit.directory);
+                    const bool visible = policy.permits(visit.directory());
                     r.number(visible ? visit.first : 0).ch('\t');
-                    if (visible && !visit.focus.empty() &&
-                        policy.permits(join(visit.directory, visit.focus)))
-                        encode(r, visit.focus);
+                    if (visible && !visit.focus().empty() &&
+                        policy.permits(join(visit.directory(), visit.focus())))
+                        encode(r, visit.focus());
                     r.ch('\t');
-                    encode(r, visible ? visit.directory.view() : View("/"));
+                    encode(r, visible ? visit.directory() : View("/"));
                     if (!save(r)) return false;
                 }
             }
@@ -186,6 +179,37 @@ bool Workspace::store() const {
                 .number(pinned_ids[i].inode);
             if (!save(r)) return false;
         }
+        // Optional trailing records keep older unmarked Files2 sessions
+        // readable. A hidden name must not escape via a selection record.
+        for (unsigned i = 0; i < count; ++i) {
+            const auto &t = tabs[i];
+            for (unsigned j = 0; j <= unsigned(t.split); ++j) {
+                const auto &pane = t.panes[j];
+                View names = pane.selection.view();
+                if (names.empty() || !policy.permits(pane.history.path())) continue;
+                SelectionNames permitted;
+                while (!names.empty()) {
+                    View item = field(names, '\0');
+                    auto full = join(pane.history.path(), item);
+                    if (full.good && !full.empty() && policy.permits(full) && !permitted.add(item))
+                        return false;
+                }
+                if (!permitted.count) continue;
+                r.assign("Selection\t")
+                    .number(i)
+                    .ch('\t')
+                    .number(j)
+                    .ch('\t')
+                    .number(permitted.count);
+                if (!save(r)) return false;
+                names = permitted.view();
+                while (!names.empty()) {
+                    r.reset();
+                    encode(r, field(names, '\0'));
+                    if (!save(r)) return false;
+                }
+            }
+        }
         return true;
     };
     bool ok = emit() && dest.sync() &&
@@ -208,11 +232,9 @@ bool Workspace::restore() {
     Map data(size_t(st.st_size));
     if (!data.p || !pread(fd.n, data.p, data.size, 0)) return false;
     View raw(reinterpret_cast<char *>(data.p), data.size);
-    Map candidate(sizeof(Workspace));
-    if (!candidate.p) return false;
-    auto &next = *::new (candidate.p) Workspace{};
-    if (!next.parse_session(raw)) return false;
-    *this = next;
+    WorkspaceCandidate candidate;
+    if (!candidate.value || !candidate.value->parse_session(raw)) return false;
+    *this = *candidate.value;
     return true;
 }
 bool Workspace::parse_session(View raw) {
@@ -245,16 +267,18 @@ bool Workspace::parse_session(View raw) {
             auto &h = pane.history;
             unsigned mode;
             line = field(raw, '\n');
-            if (!take_number(line, mode, 3) || !take_number(line, h.length, 32) || !h.length ||
-                !take_number(line, h.pos, h.length - 1) || !line.empty())
+            if (!take_number(line, mode, 3) || !take_number(line, h.length, History::limit) ||
+                !h.length || !take_number(line, h.pos, h.length - 1) || !line.empty())
                 return false;
             pane.mode = ViewMode(mode);
             for (unsigned k = 0; k < h.length; k++) {
                 auto &v = h.visits[k];
                 line = field(raw, '\n');
+                Path directory;
+                Name focus;
                 if (!take_number(line, v.first, Catalogue::capacity) ||
-                    !decode(v.focus, field(line)) || (!v.focus.empty() && !leaf(v.focus)) ||
-                    !read_path(line, v.directory))
+                    !decode(focus, field(line)) || (!focus.empty() && !leaf(focus)) ||
+                    !read_path(line, directory) || !v.set(directory, focus))
                     return false;
             }
         }
@@ -295,7 +319,23 @@ bool Workspace::parse_session(View raw) {
                         (valid_remote(bookmarks[i]) && pinned_ids[i].inode))
                         return false;
                 }
-                if (!raw.empty()) return false;
+                while (!raw.empty()) {
+                    line = field(raw, '\n');
+                    unsigned tab_index{}, side{}, items{};
+                    if (field(line) != "Selection" || !take_number(line, tab_index, nt - 1) ||
+                        !take_number(line, side, unsigned(tabs[tab_index].split)) ||
+                        !take_number(line, items, Pane::selection_limit) || !items || !line.empty())
+                        return false;
+                    auto &selected = tabs[tab_index].panes[side].selection;
+                    if (!selected.view().empty()) return false;
+                    SelectionNames names;
+                    for (unsigned k = 0; k < items; ++k) {
+                        Name name;
+                        if (raw.empty() || !decode(name, field(raw, '\n')) || !names.add(name))
+                            return false;
+                    }
+                    if (!selected.assign(names.view())) return false;
+                }
             }
         }
         width = w;

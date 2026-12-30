@@ -49,7 +49,7 @@ void Browser::init(int argc, char **argv, int start_index, bool snapshot) {
     check_places();
     if (!snapshot && !secondary) (void)state.restore();
     if (start_index < argc) {
-        state.count = 0;
+        while (state.count) state.tabs[--state.count] = {};
         Path root = cwd();
         for (int i = start_index; i < argc; i++) {
             auto value = View(argv[i]);
@@ -69,7 +69,7 @@ void Browser::init(int argc, char **argv, int start_index, bool snapshot) {
                 continue;
             }
             if (!state.add(folder(f) ? arg.view() : parent(arg))) break;
-            if (!folder(f)) pane().history.visits[0].focus.assign(base(arg));
+            if (!folder(f)) pane().history.visits[0].refocus(base(arg));
         }
     }
     if (!state.count) state.add("/");
@@ -111,8 +111,16 @@ void Browser::save_view() {
         auto &visit = p.history.visits[p.history.pos];
         if (l.loading || l.error || p.recursive || p.history.path() != l.location.view()) continue;
         visit.first = l.first;
-        visit.focus.reset();
-        if (l.size) visit.focus.assign(l.name(l.cursor));
+        if (!visit.refocus(l.size ? l.name(l.cursor) : View{})) state.can_save = false;
+        SelectionNames names;
+        if (l.marked_count) {
+            for (unsigned n = 0; n < l.size && names.count < Pane::selection_limit; ++n)
+                if (l.item(n).marked && !names.add(l.name(n))) {
+                    state.can_save = false;
+                    break;
+                }
+        }
+        if (!p.selection.assign(names.view())) state.can_save = false;
     }
     schedule();
 }
@@ -134,8 +142,9 @@ void Browser::refresh(bool switch_tab) {
         }
         if (switch_tab) l.location.reset();
         l.first = h.visits[h.pos].first;
-        l.focus.assign(h.visits[h.pos].focus);
-        l.start(h.path(), p.filter, state.options, p.recursive, monitor.n, &p.scope);
+        l.focus.assign(h.visits[h.pos].focus());
+        l.start(h.path(), p.filter, state.options, p.recursive, monitor.n, &p.scope, nullptr,
+                switch_tab ? p.selection.view() : View{});
     }
     refresh_at = 0;
     redraw = true;
@@ -150,12 +159,16 @@ void Browser::go(View location, View select_name) {
     save_view();
     auto &p = pane();
     auto &h = p.history;
+    if (!h.go(stable_path)) {
+        notice("This folder is unavailable.");
+        return;
+    }
+    p.selection.reset();
     p.scope.count = 0;
     p.filter.reset();
     p.recursive = false;
-    h.go(stable_path);
     p.mode = state.view(stable_path);
-    if (!focus.empty()) h.visits[h.pos].focus.assign(focus);
+    if (!focus.empty()) h.visits[h.pos].refocus(focus);
     state.remember(stable_path);
     status.reset();
     refresh();
@@ -163,6 +176,7 @@ void Browser::go(View location, View select_name) {
 void Browser::step(int delta) {
     save_view();
     if (!pane().history.step(delta)) return;
+    pane().selection.reset();
     pane().scope.count = 0;
     pane().filter.reset();
     pane().mode = state.view(path());
@@ -174,7 +188,7 @@ void Browser::new_tab(View target) {
     Path p(target);
     save_view();
     if (!state.add(p)) {
-        notice("This window has reached 16 tabs.");
+        notice("This window has reached 128 tabs.");
         return;
     }
     refresh(true);
@@ -189,7 +203,7 @@ void Browser::close_tab() {
     for (unsigned i = closed_count - 1; i; --i) closed[i] = closed[i - 1];
     closed[0] = tab();
     for (unsigned i = state.active + 1; i < state.count; i++) state.tabs[i - 1] = state.tabs[i];
-    --state.count;
+    state.tabs[--state.count] = {};
     state.active = min(state.active, state.count - 1);
     schedule();
     refresh(true);
@@ -765,7 +779,7 @@ void Browser::result() {
         notice(message);
         for (unsigned i = 0; i <= unsigned(tab().split); i++) {
             auto &h = tab().panes[i].history;
-            if (parent(r.target) == h.path()) h.visits[h.pos].focus.assign(base(r.target));
+            if (parent(r.target) == h.path()) h.visits[h.pos].refocus(base(r.target));
             lists[i].clear();
         }
     }

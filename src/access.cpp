@@ -162,7 +162,7 @@ void Tree::read(Browser &app) {
             if (hit == ctrl('t')) name.assign(tr("New tab"));
             if (hit == Esc) name.assign(tr("Cancel"));
             if (hit == Enter) name.assign(tr("Apply"));
-            bool tab = hit >= tab_hit && hit < tab_hit + 16;
+            bool tab = hit >= tab_hit && hit < tab_hit + int(app.state.count);
             auto &n = add(choice ? Role::Menu
                           : tab  ? Role::Tab
                                  : Role::Button,

@@ -88,7 +88,8 @@ struct Windows {
             receiver->secondary = true;
             auto &s = receiver->state;
             s = sender.state;
-            s.count = s.active = 0;
+            while (s.count) s.tabs[--s.count] = {};
+            s.active = 0;
             if (move) {
                 s.tabs[0] = sender.tab();
                 s.count = 1;
