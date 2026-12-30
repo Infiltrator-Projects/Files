@@ -8,6 +8,7 @@
 #include "language.hpp"
 #include "images.hpp"
 #include "desktop.hpp"
+#include "secret.hpp"
 #include <new>
 namespace files {
 using namespace os;
@@ -54,6 +55,7 @@ int command(int argc, char **argv) {
               "  copy --merge SOURCE_FOLDER DIRECTORY\n"
               "  batch-rename [--preview] PATTERN PATH..., template SOURCE TARGET\n"
               "  empty-trash --permanent, restore [--keep|--skip] ITEM...\n"
+              "  archive-add SOURCE ARCHIVE.zip | archive-copy ARCHIVE MEMBER DIRECTORY\n"
               "  zip|extract SOURCE DIRECTORY, delete --permanent PATH...\n");
         return 0;
     }
@@ -296,7 +298,15 @@ int command(int argc, char **argv) {
             return error("Invalid mode or length.");
         --end;
     }
-    if (creating(r.op)) {
+    if (r.op == Op::Member) {
+        if (argc != 6 || !r.items[0].capture(path(3, true)))
+            return error("Choose one archive, member and destination folder.");
+        r.count = 1;
+        r.member.assign(arg(4));
+        r.destination = path(5);
+        if (r.member.empty() || r.destination.empty())
+            return error("Invalid member or destination.");
+    } else if (creating(r.op)) {
         r.destination = path(begin, true);
         if (end - begin != 1 || !r.destination.good || !leaf(base(r.destination)))
             return error("Supply a new path.");
@@ -307,8 +317,9 @@ int command(int argc, char **argv) {
         if (r.op != Op::Batch && r.op != Op::Delete && r.op != Op::Trash && r.op != Op::Restore &&
             r.op != Op::Mode && r.op != Op::Owner) {
             if (end - begin < 2) return error("Supply a source and destination.");
-            r.destination = path(--end, r.op == Op::Template || r.op == Op::Rename ||
-                                            r.op == Op::HardLink || r.op == Op::SymLink);
+            r.destination =
+                path(--end, r.op == Op::Append || r.op == Op::Template || r.op == Op::Rename ||
+                                r.op == Op::HardLink || r.op == Op::SymLink);
             if (r.destination.empty()) return error("Invalid destination.");
             if (r.op != Op::Copy && r.op != Op::Move && end - begin != 1)
                 return error("Choose one source.");
@@ -326,6 +337,16 @@ int command(int argc, char **argv) {
     }
     Channel progress{};
     auto result = perform(r, progress);
+    if ((r.op == Op::Member || r.op == Op::Extract) && result.error == -ENOKEY &&
+        result.retained.empty() && !result.uncertain) {
+        Secret secret;
+        if (!secret.prompt()) return error("This archive needs a password entered at a terminal.");
+        Channel retry{};
+        result = perform(r, retry, secret.value());
+        secret.clear();
+        if (result.error == -EKEYREJECTED)
+            return error("The archive did not accept that password.");
+    }
     if (!result.retained.empty()) {
         print("Retained at ", 2);
         print(result.retained, 2);

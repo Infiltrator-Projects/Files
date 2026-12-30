@@ -153,6 +153,7 @@ void Browser::pointer(Event event, int hit) {
     bool moving = event.key & shift, linking = moving && (event.key & control);
     auto op = linking ? Op::SymLink : moving ? Op::Move : Op::Copy;
     Path target;
+    Info archive{};
     if (hit >= crumb_hit) {
         unsigned id = unsigned(hit - crumb_hit);
         if (id / crumb_side <= unsigned(tab().split))
@@ -162,6 +163,12 @@ void Browser::pointer(Event event, int hit) {
         n %= side_stride;
         if (side <= unsigned(tab().split) && n < lists[side].size && folder(lists[side].item(n).id))
             target = lists[side].full(n);
+        else if (!moving && side <= unsigned(tab().split) && n < lists[side].size &&
+                 regular(lists[side].item(n).id) && lists[side].name(n).ends_with(".zip")) {
+            archive = lists[side].item(n).id;
+            target = lists[side].full(n);
+            op = Op::Append;
+        }
     } else if (hit >= pane_hit && hit <= pane_hit + int(tab().split))
         target.assign(tab().panes[hit - pane_hit].history.path());
     else if (hit >= tab_hit && hit < tab_hit + int(state.count))
@@ -189,6 +196,21 @@ void Browser::pointer(Event event, int hit) {
     work.destination = linking ? join(target, base(work.items[0].path)) : target;
     if (work.destination.empty()) {
         notice("Destination is too long.");
+        return;
+    }
+    if (op == Op::Append) {
+        if (work.count != 1) {
+            notice("Drop one file or folder into the ZIP at a time.");
+            return;
+        }
+        work.bound = true;
+        work.directory = archive;
+        Text<32768> detail("Copy ");
+        detail.add(printable_path(work.items[0].path))
+            .add("\nInto ")
+            .add(printable_path(target))
+            .add("\nAn existing member with the same name stops the copy.");
+        show(Dialog::Transfer, "Add to ZIP?", detail);
         return;
     }
     transfer_prompt();

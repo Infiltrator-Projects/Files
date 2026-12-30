@@ -6,12 +6,8 @@ using namespace os;
 namespace {
 constexpr U64 max_file = 256ULL << 20, max_archive = 1ULL << 30, max_index = 16ULL << 20;
 constexpr unsigned max_entries = 50000;
-constexpr U16 u16(const Byte *s) {
-    return U16(s[0] | (s[1] << 8));
-}
-constexpr U32 u32(const Byte *s) {
-    return U32(u16(s)) | (U32(u16(s + 2)) << 16);
-}
+constexpr U16 u16(const Byte *s) { return U16(s[0] | (s[1] << 8)); }
+constexpr U32 u32(const Byte *s) { return U32(u16(s)) | (U32(u16(s + 2)) << 16); }
 void put(Byte *p, U32 n, int bytes = 4) {
     for (int i = 0; i < bytes; i++, n >>= 8)
         p[i] = Byte(n);
@@ -156,8 +152,8 @@ bool inflate(Bits bits, Byte *out, size_t capacity, Channel &progress) {
     return bits.good && last && used == capacity && ((bits.bit + 7) / 8 == bits.count);
 }
 bool safe(View path) {
-    if (path.empty() || path.front() == '/' || path.size() >= 4096 || path.find('\\') != path.npos ||
-        path.find(':') != path.npos || !valid_utf8(path))
+    if (path.empty() || path.front() == '/' || path.size() >= 4096 ||
+        path.find('\\') != path.npos || path.find(':') != path.npos || !valid_utf8(path))
         return false;
     unsigned depth = 0;
     while (!path.empty()) {
@@ -217,7 +213,61 @@ View tar_field(const Byte *p, size_t n) {
     View raw(reinterpret_cast<const char *>(p), n);
     return part(raw, 0, raw.find('\0'));
 }
-long tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &channel) {
+struct Selection {
+    View member, password;
+    bool found{};
+    bool selected(View name) const { return member.empty() || member == name; }
+    long extract(int root, View name, Byte *bytes, size_t n) {
+        if (member.empty()) return extract_member(root, name, bytes, n);
+        if (found || name.ends_with('/')) return -EEXIST;
+        found = true;
+        return extract_member(root, "new", bytes, n);
+    }
+};
+// PKWARE traditional ZIP, read-only interoperability with a supplied password.
+// The standard header byte is only an early rejection. Check the complete
+// expanded length and CRC before any member can be published.
+struct Traditional {
+    U32 a = 305419896, b = 591751049, c = 878082192;
+    void absorb(Byte plain) {
+        a = crc.entries[Byte(a ^ plain)] ^ (a >> 8);
+        b = (b + Byte(a)) * 134775813u + 1;
+        c = crc.entries[Byte(c ^ (b >> 24))] ^ (c >> 8);
+    }
+    long open(View password, Byte *&bytes, U64 &size, Byte check, Channel &channel) {
+        if (password.empty()) return -ENOKEY;
+        if (size < 12) return -EBADMSG;
+        for (char ch : password)
+            absorb(Byte(ch));
+        for (U64 i = 0; i < size; ++i) {
+            if (!(i % 65536) && channel.cancelled()) return -ECANCELED;
+            U32 key = (c | 2) & 65535;
+            bytes[i] ^= Byte((key * (key ^ 1)) >> 8);
+            absorb(bytes[i]);
+            if (i == 11 && bytes[i] != check) return -EKEYREJECTED;
+        }
+        bytes += 12;
+        size -= 12;
+        return 0;
+    }
+    ~Traditional() {
+        volatile Traditional *state = this;
+        state->a = 0;
+        state->b = 0;
+        state->c = 0;
+    }
+};
+struct Existing {
+    View incoming;
+    int output;
+    Byte *central;
+    U64 used{}, offset{};
+    unsigned count{};
+    Text<65536> comment;
+    U64 expanded{};
+};
+long tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &channel,
+         Selection &selection) {
     if (n < 1024 || n % 512) return -EBADMSG;
     size_t at = 0;
     unsigned count = 0;
@@ -241,7 +291,8 @@ long tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &channel)
             sum += i >= 148 && i < 156 ? 32 : header[i];
         if (sum != expected || __builtin_memcmp(header + 257, "ustar", 5)) return -EBADMSG;
         bool folder = header[156] == '5';
-        if ((!folder && header[156] != '0' && header[156]) || (folder && length)) return -EOPNOTSUPP;
+        if ((!folder && header[156] != '0' && header[156]) || (folder && length))
+            return -EOPNOTSUPP;
         Path name;
         if (!header[262] && header[345]) name.add(tar_field(header + 345, 155)).ch('/');
         name.add(tar_field(header, 100));
@@ -252,15 +303,16 @@ long tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &channel)
         if (padded > n - at || (total += length) > max_archive) return -EBADMSG;
         if (listing)
             member_line(*listing, name, length);
-        else {
-            if (auto rc = extract_member(root, name, data + at, length)) return rc;
+        else if (selection.selected(name)) {
+            if (auto rc = selection.extract(root, name, data + at, length)) return rc;
             channel.advance(length);
         }
         at += padded;
     }
     return -EBADMSG;
 }
-long gzip_tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &channel) {
+long gzip_tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &channel,
+              Selection &selection) {
     if (n < 18 || data[2] != 8 || data[3] & 224) return -EBADMSG;
     size_t at = 10, end = n - 8;
     if (data[3] & 4) {
@@ -286,17 +338,20 @@ long gzip_tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &cha
     if (!inflate({data + at, end - at}, output.p, length, channel) ||
         checksum(output.p, length) != u32(data + end))
         return channel.cancelled() ? -ECANCELED : -EBADMSG;
-    return tar(output.p, length, root, listing, channel);
+    return tar(output.p, length, root, listing, channel, selection);
 }
-long unpack(int fd, int root, Text<32768> *listing, Channel &channel) {
+long unpack(int fd, int root, Text<32768> *listing, Channel &channel, Selection &selection,
+            Existing *existing = nullptr) {
     Info file{};
-    if (!inspect(fd, file) || !regular(file) || file.st_size < 22 || U64(file.st_size) > max_archive)
+    if (!inspect(fd, file) || !regular(file) || file.st_size < 22 ||
+        U64(file.st_size) > max_archive)
         return -EINVAL;
     Map m(size_t(file.st_size));
     if (!m.p || !pread(fd, m.p, m.size, 0)) return -EIO;
-    if (m.p[0] == 31 && m.p[1] == 139) return gzip_tar(m.p, m.size, root, listing, channel);
+    if (m.p[0] == 31 && m.p[1] == 139)
+        return existing ? -EOPNOTSUPP : gzip_tar(m.p, m.size, root, listing, channel, selection);
     if (m.size >= 1024 && (!m.p[0] || !__builtin_memcmp(m.p + 257, "ustar", 5)))
-        return tar(m.p, m.size, root, listing, channel);
+        return existing ? -EOPNOTSUPP : tar(m.p, m.size, root, listing, channel, selection);
     size_t pos = m.size - 22;
     while (u32(m.p + pos) != 0x06054b50 || pos + 22 + u16(m.p + pos + 20) != m.size) {
         if (!pos || m.size - pos > 65557) return -EBADMSG;
@@ -317,22 +372,33 @@ long unpack(int fd, int root, Text<32768> *listing, Channel &channel) {
         if (u32(c) != 0x02014b50 || off > pos) return -EBADMSG;
         View name(reinterpret_cast<char *>(c + 46), size_t(n));
         auto method = u16(c + 10);
+        auto flags = u16(c + 8);
+        if ((flags & ~0x080f) || method == 99) return -EOPNOTSUPP;
+        if (existing && ((flags & 1) || beneath(name, existing->incoming)))
+            return (flags & 1) ? -EOPNOTSUPP : -EEXIST;
         U64 packed = u32(c + 20), length = u32(c + 24), local = u32(c + 42);
         unsigned attrs = (u32(c + 38) >> 16) & 0170000;
-        if (!safe(name) || (attrs && attrs != 0100000 && attrs != 0040000) || (u16(c + 8) & 1) ||
+        if (!safe(name) || (attrs && attrs != 0100000 && attrs != 0040000) ||
             (method != 0 && method != 8) || (name.ends_with('/') && length) || length > max_file ||
             (total += length) > max_archive || local + 30 > start)
             return -EBADMSG;
         auto h = m.p + local;
         U64 data = local + 30 + n + u16(h + 28);
         if (u32(h) != 0x04034b50 || u16(h + 8) != method || u16(h + 26) != n ||
-            data + packed > start || (u16(h + 6) & 1) || __builtin_memcmp(c + 46, h + 30, n))
+            data + packed > start || u16(h + 6) != flags || __builtin_memcmp(c + 46, h + 30, n))
             return -EBADMSG;
         if (listing) {
             member_line(*listing, name, length);
             continue;
         }
+        if (!selection.selected(name)) continue;
         Byte *bytes = m.p + data;
+        if (flags & 1) {
+            Traditional zip;
+            if (auto rc = zip.open(selection.password, bytes, packed, (flags & 8) ? h[11] : c[19],
+                                   channel))
+                return rc;
+        }
         Map decoded;
         if (method == 8) {
             if (!decoded.get(size_t(length + 1)) ||
@@ -342,17 +408,30 @@ long unpack(int fd, int root, Text<32768> *listing, Channel &channel) {
         } else if (packed != length)
             return -EBADMSG;
         if (checksum(bytes, length) != u32(c + 16)) return -EBADMSG;
-        if (auto rc = extract_member(root, name, bytes, length)) return rc;
+        if (existing) continue;
+        if (auto rc = selection.extract(root, name, bytes, length)) return rc;
         channel.advance(length);
     }
     if (listing) totals(*listing, count, total);
-    return off == pos ? 0 : -EBADMSG;
+    if (off != pos) return -EBADMSG;
+    if (existing) {
+        if (pos - start > max_index || !existing->central) return -E2BIG;
+        existing->used = pos - start;
+        existing->offset = start;
+        existing->count = count;
+        existing->expanded = total;
+        existing->comment.assign(View(reinterpret_cast<const char *>(e + 22), u16(e + 20)));
+        if (!existing->comment.good) return -EOPNOTSUPP;
+        __builtin_memcpy(existing->central, m.p + start, existing->used);
+        if (!write(existing->output, m.p, start)) return -EIO;
+    }
+    return 0;
 }
 struct Writer {
     int fd;
     Channel &progress;
     Map index{max_index};
-    U64 used{}, offset{};
+    U64 used{}, offset{}, expanded{};
     unsigned count{};
     long append(int dir, const char *name, View path, unsigned depth) {
         if (progress.cancelled()) return -ECANCELED;
@@ -371,7 +450,9 @@ struct Writer {
             size_t size = folder(s) ? 0 : size_t(s.st_size);
             Map bytes;
             if (size && (!bytes.get(size) || !pread(input.n, bytes.p, size, 0))) return -EIO;
-            if (offset + size + 30 + label.used + max_index > max_archive) return -E2BIG;
+            if ((expanded += size) > max_archive ||
+                offset + size + 30 + label.used + max_index > max_archive)
+                return -E2BIG;
             Byte local[30]{};
             put(local, 0x04034b50);
             put(local + 4, 20, 2);
@@ -411,27 +492,50 @@ struct Writer {
     }
 };
 } // namespace
-long zip_write(int dir, const char *name, int stage, Channel &progress) {
+long zip_write(int dir, const char *name, int stage, Channel &progress, int original) {
     auto out = openat(stage, "new", O_CREAT | O_EXCL | O_RDWR);
     if (!out) return out.n;
     Info root{};
     if (info(dir, name, root)) return -EIO;
     Writer w{out.n, progress};
-    if (auto rc = w.append(dir, name, folder(root) ? View{} : View(name), 0)) return rc;
+    Existing existing{View(name), out.n, w.index.p, 0, 0, 0, {}, 0};
+    if (original >= 0) {
+        Selection selection{};
+        if (auto rc = unpack(original, -1, nullptr, progress, selection, &existing)) return rc;
+        w.used = existing.used;
+        w.offset = existing.offset;
+        w.count = existing.count;
+        w.expanded = existing.expanded;
+    }
+    if (auto rc = w.append(dir, name, folder(root) && original < 0 ? View{} : View(name), 0))
+        return rc;
+    if (w.offset + w.used + 22 + existing.comment.used > max_archive) return -E2BIG;
     Byte end[22]{};
     put(end, 0x06054b50);
     put(end + 8, w.count, 2);
     put(end + 10, w.count, 2);
     put(end + 12, U32(w.used));
     put(end + 16, U32(w.offset));
-    return write(out.n, w.index.p, w.used) && write(out.n, end, sizeof end) && out.sync() ? 0 : -EIO;
+    put(end + 20, U32(existing.comment.used), 2);
+    return write(out.n, w.index.p, w.used) && write(out.n, end, sizeof end) &&
+                   print(existing.comment, out.n) && out.sync()
+               ? 0
+               : -EIO;
 }
-long zip_read(int dir, const char *name, int stage, Channel &progress) {
+long zip_read(int dir, const char *name, int stage, Channel &progress, View member, View password) {
+    Selection selection{member, password};
+    if (!member.empty()) {
+        if (!safe(member) || member.ends_with('/')) return -EINVAL;
+        auto archive = openat(dir, name);
+        if (!archive) return archive.n;
+        if (auto rc = unpack(archive.n, stage, nullptr, progress, selection)) return rc;
+        return selection.found ? 0 : -ENOENT;
+    }
     if (auto rc = sys(__NR_mkdirat, stage, "new", 0700)) return rc;
     auto archive = openat(dir, name);
     auto dest = openat(stage, "new", O_DIRECTORY | O_RDONLY);
     if (!archive || !dest) return -EIO;
-    long rc = unpack(archive.n, dest.n, nullptr, progress);
+    long rc = unpack(archive.n, dest.n, nullptr, progress, selection);
     return rc ? rc : dest.sync() ? 0 : -EIO;
 }
 long archive_list(const Source &source, Channel &channel, Text<32768> &dest) {
@@ -439,14 +543,13 @@ long archive_list(const Source &source, Channel &channel, Text<32768> &dest) {
     Info current{};
     if (!fd || !inspect(fd.n, current) || !regular(current) || !stable(current, source.id))
         return -ESTALE;
-    if (auto rc = unpack(fd.n, -1, &dest, channel)) return rc;
+    Selection selection{};
+    if (auto rc = unpack(fd.n, -1, &dest, channel, selection)) return rc;
     return inspect(fd.n, current) && stable(current, source.id) ? 0 : -ESTALE;
 }
 } // namespace files
 namespace files {
-U32 crc32_bytes(const Byte *bytes, size_t n) {
-    return checksum(bytes, n);
-}
+U32 crc32_bytes(const Byte *bytes, size_t n) { return checksum(bytes, n); }
 bool inflate_zlib(const Byte *bytes, size_t n, Byte *out, size_t total) {
     if (n < 6 || (bytes[0] & 15) != 8 || (bytes[0] >> 4) > 7 || (bytes[1] & 32) ||
         ((unsigned(bytes[0]) << 8) + bytes[1]) % 31)

@@ -19,12 +19,14 @@ enum class Op {
     Extract,
     Batch,
     Template,
-    Owner
+    Owner,
+    Member,
+    Append
 };
-inline constexpr View verbs[] = {"folder",   "new-file",    "sparse", "rename",  "hard-link",
-                                 "symlink",  "permissions", "copy",   "move",    "trash",
-                                 "restore",  "delete",      "zip",    "extract", "batch-rename",
-                                 "template", "ownership"};
+inline constexpr View verbs[] = {
+    "folder",       "new-file", "sparse",    "rename",       "hard-link",  "symlink", "permissions",
+    "copy",         "move",     "trash",     "restore",      "delete",     "zip",     "extract",
+    "batch-rename", "template", "ownership", "archive-copy", "archive-add"};
 inline bool owner_pair(View text, U64 &pair) {
     U64 uid, gid;
     if (!parse(field(text, ':'), uid) || !parse(text, gid) || uid >= 0xffffffffULL ||
@@ -58,7 +60,7 @@ struct Request {
     bool bound{}, contents_only{};
     Op op{};
     Conflict conflict{};
-    Path destination;
+    Path destination, member;
     U64 parameter{};
     unsigned count{};
     Source items[batch_limit];
@@ -88,7 +90,7 @@ struct Channel {
 Name rename_as(View format, const Source &item, unsigned ordinal);
 long trash_contents(Request &request);
 long preview_rename(const Request &request, Text<32768> &out);
-Outcome perform(const Request &request, Channel &progress);
+Outcome perform(const Request &request, Channel &progress, View password = {});
 View describe(long status);
 struct Pending {
     Line id, kind;
@@ -108,8 +110,8 @@ class Journal {
 };
 Path trash_folder();
 bool original_path(View trashed, Path &original);
-long zip_write(int input, const char *name, int stage, Channel &channel);
-long zip_read(int input, const char *name, int stage, Channel &channel);
+long zip_write(int input, const char *name, int stage, Channel &channel, int original = -1);
+long zip_read(int input, const char *name, int stage, Channel &channel, View member, View password);
 long archive_list(const Source &source, Channel &channel, Text<32768> &dest);
 inline size_t archive_suffix(View name) {
     for (auto extension : {View(".zip"), View(".tar"), View(".tar.gz"), View(".tgz")})

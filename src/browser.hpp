@@ -3,6 +3,7 @@
 #include "surface.hpp"
 #include "language.hpp"
 #include "desktop.hpp"
+#include "secret.hpp"
 #include "volumes.hpp"
 #include "presentation.hpp"
 #include "commands.hpp"
@@ -46,7 +47,10 @@ enum class Dialog {
     OpenWith,
     Verify,
     Finder,
-    DeviceRequest
+    DeviceRequest,
+    Member,
+    Append,
+    Password
 };
 struct Browser {
     Workspace state;
@@ -107,6 +111,7 @@ struct Browser {
     U64 worker_started{}, last_notification{};
     Name platform_action;
     Path platform_target;
+    Secret password;
     void request_service(View action, View target);
     os::Fd monitor;
     bool running = true, redraw = true, dirty = false, prompt_replace = false;

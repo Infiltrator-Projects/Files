@@ -64,6 +64,8 @@ constexpr Choice actions_list[] = {
     {ctrl('j'), "Create hard link                Ctrl+J"},
     {meta('o'), "Change ownership                Alt+O"},
     {ctrl('m'), "Change permissions              Ctrl+M"},
+    {meta('z'), "Add to existing ZIP             Alt+Z"},
+    {meta('a'), "Copy member out of archive      Alt+A"},
     {ctrl('z'), "Create ZIP                      Ctrl+Z"},
     {ctrl('e'), "Extract archive                     Ctrl+E"},
     {F8, "Move to Trash                   Delete"},
@@ -255,6 +257,27 @@ void Browser::input_event(Event event) {
     if ((key == Click || key == Motion || key == Release) && event.y >= 0 && event.x >= 0 &&
         event.x < screen.w && event.y < screen.h)
         hit = screen.grid[event.y][event.x].hit;
+    if (dialog == Dialog::Password) {
+        if (k == Esc || hit == Esc) {
+            dismiss();
+            return;
+        }
+        if (k == Enter || hit == Enter) {
+            if (password.used) start();
+            return;
+        }
+        if (k == Back) {
+            password.back();
+            return;
+        }
+        if (k == Typed || (k >= 32 && k < 127)) {
+            if (!password.append(k == Typed ? event.scalar : U32(k))) {
+                dismiss();
+                notice("Password too long or unsupported character.");
+            }
+        }
+        return;
+    }
     if (key == Received) {
         receive();
         return;
@@ -1088,6 +1111,12 @@ void Browser::input_event(Event event) {
         break;
     case ctrl('u'):
         capture(Op::Restore);
+        break;
+    case meta('z'):
+        capture(Op::Append);
+        break;
+    case meta('a'):
+        capture(Op::Member);
         break;
     case ctrl('z'):
         capture(Op::Zip);

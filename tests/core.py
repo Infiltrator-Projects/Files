@@ -131,3 +131,82 @@ with tempfile.TemporaryDirectory() as tmp:
     assert str(pic) in run("--list", one)
     assert not thumb()
     print("Passed provider capabilities, ABI version, conflicts, disabling and browsing")
+
+    import base64
+    import pty
+    import select
+    import termios
+    import zipfile
+    import tarfile
+
+    archive = root/"sample.zip"
+    file = root/"addition.txt"
+    file.write_bytes(b"new member data")
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as z:
+        z.comment = b"archive comment"
+        z.writestr("original/node", b"payload" * 300)
+    archive.chmod(0o640)
+    run("--file", "archive-add", file, archive)
+    assert archive.stat().st_mode & 0o777 == 0o640
+    with zipfile.ZipFile(archive) as z:
+        assert z.testzip() is None and z.comment == b"archive comment"
+        assert z.read(file.name) == file.read_bytes() and z.read("original/node") == b"payload"*300
+    before = archive.read_bytes()
+    run("--file", "archive-add", file, archive, ok=False)
+    assert archive.read_bytes() == before
+    run("--file", "archive-copy", archive, "original/node", two)
+    assert (two/"node").read_bytes() == b"payload"*300 and not (two/"addition.txt").exists()
+    for member in ("original/node", "../unsafe", "missing"):
+        run("--file", "archive-copy", archive, member, two, ok=False)
+    with tarfile.open(root/"sample.tgz", "w:gz", format=tarfile.USTAR_FORMAT) as tar:
+        tar.add(file, arcname="nested/in-tar")
+    run("--file", "archive-copy", root/"sample.tgz", "nested/in-tar", two)
+    assert (two/"in-tar").read_bytes() == file.read_bytes()
+    print("Passed ZIP staged additions, collision handling, selective ZIP and compressed TAR copy")
+
+    # Public interoperability fixture produced independently with Info-ZIP.
+    locked = root/"locked.zip"
+    locked.write_bytes(base64.b64decode(
+        "UEsDBBQACQAIAO+dnl3unKxKIwAAAOYCAAAJAAAAc21hbGwudHh0rnC5nqV7X+wrwTM8wlgicz/iafzY"
+        "cKv1sos/2RnmRjeDA8ZQSwcI7pysSiMAAADmAgAAUEsBAh4DFAAJAAgA752eXe6crEojAAAA5gIAAAkA"
+        "AAAAAAAAAQAAAKSBAAAAAHNtYWxsLnR4dFBLBQYAAAAAAQABADcAAABaAAAAAAA="))
+    def enter_password(answer, expected):
+        pid, term = pty.fork()
+        if pid == 0:
+            os.execve(exe, [str(exe), "--file", "extract", str(locked), str(two)], env)
+        output = b""
+        sent = False
+        try:
+            while select.select([term], [], [], 6)[0]:
+                try:
+                    block = os.read(term, 4096)
+                except OSError:
+                    break
+                if not block:
+                    break
+                output += block
+                if not sent and b"hidden" in output:
+                    assert not termios.tcgetattr(term)[3] & termios.ECHO
+                    os.write(term, answer + b"\n")
+                    sent = True
+            status = os.waitpid(pid, os.WNOHANG)
+            if status[0] == 0:
+                time.sleep(0.1)
+                status = os.waitpid(pid, os.WNOHANG)
+            if status[0] == 0:
+                os.kill(pid, 9)
+                os.waitpid(pid, 0)
+                raise AssertionError("Password prompt hung")
+            assert sent and os.waitstatus_to_exitcode(status[1]) == expected, (output, status)
+            assert answer not in output and termios.tcgetattr(term)[3] & termios.ECHO
+        finally:
+            os.close(term)
+    enter_password(b"invalid-test-string", 1)
+    assert not (two/"locked").exists()
+    enter_password(b"public-test-string", 0)
+    assert (two/"locked/small.txt").read_bytes() == b"verified data\n" * 53
+    for item in state.rglob("*"):
+        if item.is_file():
+            assert b"public-test-string" not in item.read_bytes()
+            assert b"invalid-test-string" not in item.read_bytes()
+    print("Passed encrypted ZIP prompt, no echo, rejection, restoration and no saved password")

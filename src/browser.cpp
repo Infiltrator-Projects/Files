@@ -305,6 +305,7 @@ void Browser::activate() {
         inspect_item(true);
 }
 void Browser::dismiss() {
+    if (dialog == Dialog::Password) password.clear();
     dialog = Dialog::None;
     filter_deadline = 0;
     if (filtering) {
@@ -348,6 +349,7 @@ void Browser::capture(Op op, bool stash) {
 bool Browser::gather(Request &r, Op op) {
     auto &l = list();
     r.bound = r.contents_only = false;
+    r.member.reset();
     r.op = op;
     r.count = 0;
     r.conflict = Conflict::Ask;
@@ -443,6 +445,14 @@ void Browser::capture_ready(Op op) {
                op == Op::Copy ? "Copy to folder" : "Move to folder", other);
         return;
     }
+    case Op::Member:
+        r.destination.assign(tab().split ? tab().panes[1 - tab().active].history.path() : path());
+        prompt(Dialog::Member,
+               "Copy member to other pane or current folder    /    Exact name inside archive");
+        return;
+    case Op::Append:
+        prompt(Dialog::Append, "Add selection to existing ZIP    /    Enter the archive path");
+        return;
     case Op::Extract:
     case Op::Zip:
         r.destination.assign(path());
@@ -474,12 +484,19 @@ void Browser::start() {
         work.bound = true;
     }
     if (!shared.allocate(sizeof(Channel))) {
+        password.clear();
         notice("Insufficient memory.");
         return;
     }
     channel = ::new (shared.data) Channel{};
+    if (!password.pass_to_worker()) {
+        password.clear();
+        notice("Cannot secure password memory.");
+        return;
+    }
     worker_started = now();
     worker = sys(__NR_fork);
+    if (worker) password.clear();
     if (worker < 0) {
         worker = 0;
         notice("Could not start file operation.");
@@ -493,8 +510,13 @@ void Browser::start() {
             channel->result.error = archive_list(work.items[0], *channel, channel->details);
         else if (inspecting)
             channel->result.error = examine(work.items[0], *channel, checksum, channel->details);
-        else
-            channel->result = perform(work, *channel);
+        else {
+            if (password.used && !password.relock())
+                channel->result.error = -ENOMEM;
+            else
+                channel->result = perform(work, *channel, password.value());
+            password.clear();
+        }
         __atomic_store_n(&channel->ready, 1, __ATOMIC_RELEASE);
         quit(0);
     }
@@ -537,6 +559,17 @@ void Browser::result() {
                  : checksum.empty()       ? "File SHA-256"
                                           : "File SHA-256 verified",
                  channel->details);
+        return;
+    }
+    if ((work.op == Op::Member || work.op == Op::Extract) && r.retained.empty() && !r.uncertain &&
+        (r.error == -ENOKEY || r.error == -EKEYREJECTED)) {
+        if (!password.create()) {
+            notice("Cannot secure password memory.");
+            return;
+        }
+        prompt(Dialog::Password, r.error == -ENOKEY
+                                     ? "Archive password    /    Hidden    /    Esc cancels"
+                                     : "Password not accepted. Try again or Esc to cancel");
         return;
     }
     if (!r.error && work.op == Op::Trash && r.completed == 1) undo_trash.capture(r.target);
@@ -620,6 +653,14 @@ void Browser::complete() {
     if (input.empty() && which != Dialog::Tags && which != Dialog::Filter &&
         which != Dialog::Search && which != Dialog::OpenWith) {
         notice("Enter a valid value.");
+        return;
+    }
+    if (which == Dialog::Member || which == Dialog::Append) {
+        if (which == Dialog::Member)
+            work.member.assign(input);
+        else
+            work.destination = argument(path(), input, true);
+        start();
         return;
     }
     if (which == Dialog::DeviceRequest) {

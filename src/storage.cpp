@@ -424,6 +424,10 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
             p.output = join(r.destination, n);
             break;
         }
+        case Op::Member:
+            if (r.member.empty() || r.count != 1) return -EINVAL;
+            p.output = join(r.destination, base(r.member));
+            break;
         case Op::Extract: {
             auto stem = part(name, 0, name.size() - archive_suffix(name));
             p.output = join(r.destination, stem);
@@ -441,12 +445,25 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
         if ((r.op == Op::Copy || r.op == Op::Move) && r.bound && !same(r.directory, p.directory_id))
             return -ESTALE;
         if (r.op == Op::Owner || r.op == Op::Mode || r.op == Op::Delete) continue;
-        if (folder(s.id) && (r.op == Op::Copy || r.op == Op::Move || r.op == Op::Rename ||
-                             r.op == Op::Trash || r.op == Op::Zip || r.op == Op::Restore)) {
+        if (folder(s.id) &&
+            (r.op == Op::Copy || r.op == Op::Move || r.op == Op::Rename || r.op == Op::Trash ||
+             r.op == Op::Zip || r.op == Op::Append || r.op == Op::Restore)) {
             if (auto e = check_parent(dir.n, s.id)) return e;
         }
         long rc = os::stat(p.output, p.previous);
         if (rc && rc != -ENOENT) return rc;
+        if (r.op == Op::Append) {
+            if (rc) return rc;
+            if (r.count != 1 || !regular(p.previous) || p.previous.st_nlink != 1 ||
+                !owned(p.previous) || !p.output.view().ends_with(".zip") || same(p.previous, s.id))
+                return -EINVAL;
+            if (r.bound &&
+                (!stable(r.directory, p.previous) || r.directory.st_ctime != p.previous.st_ctime ||
+                 r.directory.st_ctime_nsec != p.previous.st_ctime_nsec))
+                return -ESTALE;
+            p.exists = true;
+            continue;
+        }
         if (r.conflict == Conflict::Replace && r.confirmed.conflicts) {
             const auto &old = r.confirmed.entries[i];
             if (!same(r.confirmed.directory, p.directory_id) || r.confirmed.present[i] != (!rc) ||
@@ -592,7 +609,7 @@ bool remember(View old, View trash) {
            dir.sync();
 }
 long perform_one(const Source &s, const Plan &p, const Request &r, Channel &progress,
-                 Outcome &result, Buffers &buffer) {
+                 Outcome &result, Buffers &buffer, View password) {
     bool create = creating(r.op);
     auto in = directory(create ? s.path.view() : parent(s.path));
     auto out = directory(parent(p.output));
@@ -693,8 +710,24 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
                        q.fd.n, "new");
         case Op::Zip:
             return zip_write(in.n, old.c(), q.fd.n, progress);
+        case Op::Append: {
+            auto original = openat(out.n, next.c(), O_RDWR);
+            Info old_id{};
+            if (!original) return original.n;
+            if (!inspect(original.n, old_id) || !stable(old_id, p.previous)) return -ESTALE;
+            if (auto e = zip_write(in.n, old.c(), q.fd.n, progress, original.n)) return e;
+            auto created = openat(q.fd.n, "new", O_RDWR);
+            Info new_id{};
+            if (!created || !inspect(created.n, new_id)) return -EIO;
+            old_id.st_mtime = new_id.st_mtime;
+            old_id.st_mtime_nsec = new_id.st_mtime_nsec;
+            if (auto e = buffer.metadata(original.n, created.n, old_id)) return e;
+            return created.sync() ? 0 : -EIO;
+        }
+        case Op::Member:
         case Op::Extract:
-            return zip_read(in.n, old.c(), q.fd.n, progress);
+            return zip_read(in.n, old.c(), q.fd.n, progress,
+                            r.op == Op::Member ? r.member.view() : View{}, password);
         default:
             return buffer.tree(in.n, old.c(), q.fd.n, "new", s.id.st_dev, progress);
         }
@@ -712,6 +745,8 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
     if (!rc && progress.cancelled()) rc = -ECANCELED;
     if (!rc && (!q.fd.sync() || info(in.n, old.c(), current) || !same(current, s.id) ||
                 (create && !matches_request(r.op, s.id, current)) ||
+                ((r.op == Op::Member || r.op == Op::Append || r.op == Op::Extract) &&
+                 !stable(current, s.id)) ||
                 !same_dir(directory(parent(p.output)).n, p.directory_id)))
         rc = -ESTALE;
     if (rc) {
@@ -817,7 +852,7 @@ long preview_rename(const Request &request, Text<32768> &out) {
     }
     return 0;
 }
-Outcome perform(const Request &input, Channel &progress) {
+Outcome perform(const Request &input, Channel &progress, View password) {
     Outcome result;
     if (input.contents_only && (input.op != Op::Copy || input.conflict == Conflict::Replace ||
                                 input.conflict == Conflict::Merge)) {
@@ -884,7 +919,8 @@ Outcome perform(const Request &input, Channel &progress) {
             break;
         }
         buffer.reset_links();
-        result.error = perform_one(request.items[index], p, request, progress, result, buffer);
+        result.error =
+            perform_one(request.items[index], p, request, progress, result, buffer, password);
         result.metadata_failure = buffer.metadata_failure;
         if (!result.error) ++result.completed;
         __atomic_store_n(&progress.completed, result.completed, __ATOMIC_RELEASE);
