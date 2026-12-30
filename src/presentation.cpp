@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "presentation.hpp"
+#include "language.hpp"
 #include <infiltratr/arithmetic.h>
 namespace files {
 using namespace os;
 namespace {
 U64 big(const Byte *p, size_t n = 4) {
     U64 x = 0;
-    while (n--)
-        x = (x << 8) | *p++;
+    while (n--) x = (x << 8) | *p++;
     return x;
 }
 long instant(const Byte *p, size_t n) {
@@ -87,7 +87,10 @@ void Presentation::load() {
     infiltratr_temporal_policy_v3_default(&policy);
     Path dir = config_home();
     auto file = os::open(join(join(dir, "infiltrator"), "presentation.conf"));
-    if (!file && file.n == -ENOENT) return;
+    if (!file && file.n == -ENOENT) {
+        select_resources();
+        return;
+    }
     Info s{};
     char raw[1024]{};
     InfiltratrTemporalPolicyV3 parsed{};
@@ -95,14 +98,12 @@ void Presentation::load() {
         s.st_size >= long(sizeof raw) || !pread(file.n, raw, s.st_size, 0) ||
         View(raw, size_t(s.st_size)).find('\0') != View::npos ||
         !infiltratr_temporal_policy_v3_parse(raw, &parsed)) {
+        select_resources();
         fallback = true;
         return;
     }
     policy = parsed;
-    View mode = policy.clock_mode;
-    if (View(policy.calendar) != "gregorian" ||
-        (mode != "standard" && mode != "standard-12" && mode != "standard-24"))
-        fallback = true;
+    select_resources();
 }
 bool Presentation::offset(long epoch, long &seconds) const {
     seconds = 0;
@@ -140,6 +141,53 @@ Line Presentation::show(long epoch, bool detail) const {
     }
     if (detail || policy.show_seconds) out.ch(':').number(U64((adjusted % 60 + 60) % 60), 10, 2);
     if (twelve) out.add(h < 12 ? " AM" : " PM");
+    if (calendar || clock || View(policy.calendar) != "gregorian" ||
+        (View(policy.clock_mode) != "standard" && View(policy.clock_mode) != "standard-12" &&
+         View(policy.clock_mode) != "standard-24")) {
+        Line rendered;
+        auto valid = [](const char *s, size_t n, size_t cap) {
+            if (!n || n >= cap || s[n] || !valid_utf8(View(s, n))) return false;
+            for (auto c : View(s, n))
+                if (Byte(c) < 32 || Byte(c) == 127) return false;
+            return true;
+        };
+        if (calendar) {
+            char date[INFILTRATR_TEMPORAL_CALENDAR_TEXT_CAPACITY]{};
+            size_t n{};
+            const auto jdn = 2440588 + adjusted / 86400 - (adjusted % 86400 < 0);
+            if (calendar->format(calendar, jdn, INFILTRATR_TEMPORAL_CALENDAR_DATE_PART_SHORT, date,
+                                 sizeof(date), &n) &&
+                valid(date, n, sizeof date))
+                rendered.add(View(date, n));
+            else
+                rendered.add("calendar resource unavailable");
+        } else if (View(policy.calendar) == "gregorian")
+            rendered.add(part(out, 0, 10));
+        else
+            rendered.add("calendar resource unavailable");
+        rendered.ch(' ');
+        if (clock) {
+            char time[INFILTRATR_TEMPORAL_CLOCK_TEXT_CAPACITY]{};
+            Name lang(message_locale());
+            size_t n{};
+            if ((!needs_location || policy.location_configured) &&
+                clock->format(clock, lang.c(), epoch * 1000000, int32_t(delta),
+                              detail || policy.show_seconds, false, policy.latitude,
+                              policy.longitude, time, sizeof time, &n) &&
+                valid(time, n, sizeof time))
+                rendered.add(View(time, n));
+            else
+                rendered.add(needs_location && !policy.location_configured
+                                 ? "location required"
+                                 : "clock resource unavailable");
+        } else if (twelve || View(policy.clock_mode) == "standard" ||
+                   View(policy.clock_mode) == "standard-24")
+            rendered.add(part(out, 11));
+        else
+            rendered.add("clock resource unavailable");
+        if (!rendered.good) return Line("-");
+        out = rendered;
+    }
     if (detail) {
         out.add(" UTC");
         if (local && delta) {

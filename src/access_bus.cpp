@@ -298,7 +298,7 @@ struct Bridge {
         }
         return -ETIMEDOUT;
     }
-    void event(unsigned i, View name, View detail, U32 active, View value) {
+    void event(unsigned i, View name, View detail, U32 active, View value, bool window = false) {
         Message args;
         args.str(detail);
         args.word(active);
@@ -306,7 +306,9 @@ struct Bridge {
         args.sig("s");
         args.str(value);
         args.dict();
-        bus.send(4, {}, object(int(i)), "org.a11y.atspi.Event.Object", name, "siiva{sv}", args);
+        bus.send(4, {}, object(int(i)),
+                 window ? "org.a11y.atspi.Event.Window" : "org.a11y.atspi.Event.Object", name,
+                 "siiva{sv}", args);
     }
 };
 } // namespace
@@ -316,6 +318,7 @@ void Access::serve(long parent) {
     if (!data.p || bridge.start()) return;
     auto &tree = *::new (data.p) Tree{};
     unsigned seen = 0, focus = 0;
+    bool active = false;
     Text<1024> previous, status;
     U64 last_update = 0;
     while (parent == sys(__NR_getppid)) {
@@ -327,6 +330,13 @@ void Access::serve(long parent) {
             if (begin != __atomic_load_n(&pub->sequence, __ATOMIC_ACQUIRE)) continue;
             if (!tree.count || tree.focus >= tree.count || tree.message >= tree.count) continue;
             seen = begin;
+            if (active != tree.nodes[1].active) {
+                active = tree.nodes[1].active;
+                bridge.event(1, "StateChanged", "active", active, "");
+                bridge.event(1, active ? "Activate" : "Deactivate", "", 0, tree.nodes[1].name,
+                             true);
+                if (active) focus = 0;
+            }
             const auto &current = tree.nodes[tree.focus];
             if (focus != tree.focus || previous.view() != current.name.view()) {
                 if (focus && focus != tree.focus)

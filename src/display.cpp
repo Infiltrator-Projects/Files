@@ -235,7 +235,7 @@ bool Display::open(bool force, Surface &s, Exchange &clip, bool spoken) {
     store(w + 22, 1, 2);
     store(w + 28, 2 | 2048);
     store(w + 32, 0x101318);
-    store(w + 36, 1 | 4 | 8 | 256 | 32768 | 131072);
+    store(w + 36, 1 | 4 | 8 | 256 | 32768 | 131072 | (1u << 21));
     auto pen = request(55, 20);
     store(pen + 4, gc);
     store(pen + 8, win);
@@ -411,6 +411,11 @@ Event Display::next(int timeout, Surface &s) {
         drop_pending = false;
         if (!type || !p[1] || load(p + 4)) return {Release, -1, -1};
         return {WindowDrop | drop_modifiers, 0, 0, 1, load(p + 8)};
+    }
+    if ((type == 9 || type == 10) && !(p[0] & 128) && load(p + 4) == win && p[1] != 2) {
+        // An X focus transition to an inferior keeps focus inside the frame.
+        s.active = type == 9;
+        return {Redraw};
     }
     if (type == 21 && !(p[0] & 128) && load(p + 8) == win) {
         auto parent_id = load(p + 12);

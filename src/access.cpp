@@ -34,6 +34,7 @@ View role_name(Role role) {
 U32 Accessible::states() const {
     U32 s = (1u << 25) | (1u << 30); // showing, visible
     if (!disabled) s |= (1u << 8) | (1u << 24);
+    if (active) s |= 1u << 1;
     if (busy) s |= 1u << 3;
     if (focused) s |= 1u << 12;
     if (selected) s |= 1u << 23;
@@ -84,7 +85,7 @@ void Tree::read(Browser &app) {
     focus = 1;
     auto &s = app.screen;
     add(Role::App, -1, "Files");
-    add(Role::Frame, 0, printable_path(app.path()));
+    add(Role::Frame, 0, printable_path(app.path())).active = s.active;
     bool modal = app.dialog != Dialog::None;
     if (!modal) {
         for (unsigned side = 0; side <= unsigned(app.tab().split); ++side) {

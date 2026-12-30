@@ -93,6 +93,13 @@ enter(long *stack) {
             memcpy(&__stack_chk_guard, reinterpret_cast<void *>(words[1]),
                    sizeof(__stack_chk_guard));
     if (!__stack_chk_guard) files::os::quit(126);
+    // The optional first-party time resources use the Linux amd64 TLS
+    // stack-guard ABI. Files itself uses the global guard above. There is
+    // one thread per process, and fork inherits this private guard.
+    alignas(16) static uintptr_t thread[8];
+    thread[0] = uintptr_t(thread);
+    thread[5] = __stack_chk_guard;
+    if (files::os::sys(__NR_arch_prctl, 0x1002, thread)) files::os::quit(126);
     files::os::quit(run(argc, argv));
 }
 asm(".global _start\n.type _start,@function\n_start:\n"

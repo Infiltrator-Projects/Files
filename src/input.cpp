@@ -197,7 +197,7 @@ void Browser::display_item(bool preview) {
         }
         describe_attributes(target, id, body);
         if (presentation.fallback)
-            body.add(tr("\nDisplay        Gregorian fallback. System provider unavailable."));
+            body.add(tr("\nDisplay        Check the system time policy and selected resources."));
         Labels labels;
         if (!labels.load() && !labels.lookup(target).empty())
             body.add(tr("\nTags           ")).add(labels.lookup(target));

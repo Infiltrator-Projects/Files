@@ -21,7 +21,7 @@ struct Accessible {
     Role role{};
     int parent = -1;
     int hit{};
-    bool selected{}, focused{}, busy{}, disabled{};
+    bool selected{}, focused{}, busy{}, disabled{}, active{};
     Text<1024> name;
     Line detail;
     U32 states() const;

@@ -202,7 +202,8 @@ void Browser::refresh_policy() {
                 __builtin_memcmp(&current.temporal, &presentation.policy,
                                  sizeof current.temporal)) {
                 presentation.policy = current.temporal;
-                presentation.fallback = current.fallback;
+                presentation.select_resources();
+                presentation.fallback |= current.fallback;
                 s.dark = dark;
                 redraw = true;
             }

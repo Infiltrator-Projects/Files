@@ -7,6 +7,7 @@
 #include "labels.hpp"
 #include "language.hpp"
 #include "providers.hpp"
+#include "presentation.hpp"
 #include "secret.hpp"
 #include "volumes.hpp"
 #include <new>
@@ -64,6 +65,18 @@ int command(int argc, char **argv) {
     }
     Path cwd_path = cwd();
     auto path = [&](int i, bool item = false) { return argument(cwd_path, arg(i), item); };
+    if (arg(1) == "--timestamp" && argc == 3) {
+        View raw = arg(2);
+        bool negative = raw.starts_with('-');
+        if (negative) raw.remove_prefix(1);
+        U64 epoch{};
+        if (!parse(raw, epoch) || epoch > (negative ? 62135596800ULL : 253402300799ULL))
+            return error("Invalid timestamp.");
+        Presentation value;
+        value.load();
+        auto line = value.show(negative ? -long(epoch) : long(epoch));
+        return print(line.ch('\n')) ? 0 : 1;
+    }
     if (arg(1) == "--properties" && argc == 3) {
         Source target;
         if (!target.capture(path(2, true))) return error("Choose a local item.");
@@ -80,6 +93,7 @@ int command(int argc, char **argv) {
               "screen readers\n"
               "  --accessibility-tree [PATH]   Inspect names, roles and states\n"
               "  --terminal [PATH]            Keyboard interface\n"
+              "  --timestamp SECONDS          Format a Unix time with the system policy\n"
               "  --snapshot [PATH]            Render the browser as text\n"
               "  --list [PATH] [--all]       Browse a folder\n"
               "  --properties PATH            Inspect file type, origin and ACLs\n"

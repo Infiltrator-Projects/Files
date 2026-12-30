@@ -80,7 +80,7 @@ struct Surface {
         const Raster *image;
     };
     Picture pictures[Images::slots]{};
-    bool graphical{};
+    bool graphical{}, active{};
     unsigned used{};
     void picture(int x, int y, int width, int height, const Raster *r) {
         if (used < Images::slots && r && x >= 0 && y >= 0 && width > 0 && height > 0 &&

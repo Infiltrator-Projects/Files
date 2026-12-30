@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as temp:
         (folder/n).touch()
     env = dict(os.environ, HOME=temp, LC_ALL="C.UTF-8", XDG_CONFIG_HOME=temp+"/config",
                XDG_STATE_HOME=temp+"/state", XDG_DATA_HOME=temp+"/resources",
-               XDG_CACHE_HOME=temp+"/cache", GSETTINGS_BACKEND="memory")
+               XDG_CACHE_HOME=temp+"/cache", GSETTINGS_BACKEND="memory", PYTHONUNBUFFERED="1")
     log = base/"reader.log"
     err = base/"stderr"
 
@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory() as temp:
         if not log.exists():
             return ""
         return "\n".join(s for s in log.read_text(errors="replace").lower().splitlines()
-                         if "speak" in s or "speech output" in s or "braille line" in s)
+                         if "speak message" in s or "speech output" in s or "braille line" in s)
 
     reader = subprocess.Popen(["orca", "--debug", "--debug-file="+str(log)], env=env,
                               stdout=err.open("wb"), stderr=subprocess.STDOUT)
@@ -70,13 +70,17 @@ with tempfile.TemporaryDirectory() as temp:
         assert p.wait(timeout=4) == 0
         print("Passed Orca output for an operation waiting on another writer")
     except Exception:
+        reader.terminate()
+        reader.wait(timeout=6)
         print(err.read_text(errors="replace")[-1000:])
         if log.exists():
             lines = log.read_text(errors="replace").splitlines()
             print("\n".join(x[:200] for x in [s for s in lines if any(term in s.lower()
                   for term in ("alpha", "bravo", "waiting for storage", "error", "traceback",
                                "exception", "speech output", "braille line"))][-28:]))
-            print("\n".join(x[:200] for x in lines[-8:]))
+            print("\n".join(x[:200] for x in lines[-16:]))
+            print("\n".join(x[:200] for x in [s for s in lines if any(term in s.lower() for term in
+                ("speech", "focus manager", "activated", "active window", "exception"))][-30:]))
         raise
     finally:
         for process in (p, reader):

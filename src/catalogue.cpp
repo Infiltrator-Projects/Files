@@ -43,7 +43,7 @@ struct Query {
     Byte key(char c) const { return Byte(sensitive ? c : lower(c)); }
     bool contains(View body) const {
         const auto n = needle.size();
-        if (n < 3) return contains(body);
+        if (n < 3) return match(body, needle, sensitive);
         // Horspool's shift is based on the last aligned byte even if the
         // comparison failed earlier. Folding uses the normal search rules.
         for (size_t end = n - 1; end < body.size();) {

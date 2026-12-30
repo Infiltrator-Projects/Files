@@ -57,6 +57,19 @@ jobs:
         run: make sanitise
       - name: Check packed checksums
         run: for sum in dist/*.sha256; do sha256sum --check "$sum"; done
+  time-resources:
+    if: github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 9
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          submodules: true
+          persist-credentials: false
+      - name: Build Files without installed time packages
+        run: make -j3
+      - name: Compare 54 pinned resources in an isolated installation
+        run: python3 -u tests/time-packages.py build/portable/files
   desktop:
     runs-on: ubuntu-24.04
     timeout-minutes: 9
