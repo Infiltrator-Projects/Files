@@ -6,13 +6,14 @@ root=$(mktemp -d)
 pid=
 cleanup() {
     if [[ -n $pid ]]; then kill "$pid" 2>/dev/null || true; wait "$pid" || true; fi
+    cat "$root/stdout" "$root/errors" || true
     rm -rf -- "$root"
 }
 trap cleanup EXIT
 export HOME="$root" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_DATA_HOME="$root/data"
 mkdir "$root/test"
 printf 'Files display acceptance\n' >"$root/test/sample.txt"
-"$bin" "$root/test" >"$root/stdout" 2>"$root/errors" &
+FILES_DISPLAY_TRACE=1 "$bin" "$root/test" >"$root/stdout" 2>"$root/errors" &
 pid=$!
 for n in {1..100}; do
     if ! kill -0 "$pid" 2>/dev/null; then cat "$root/errors"; exit 1; fi

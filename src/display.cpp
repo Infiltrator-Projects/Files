@@ -361,12 +361,26 @@ void Display::sync_exchange() {
     }
     if (c.request) {
         c.request = false;
-        if (!wanted && !fetching) convert(gnome);
+        if (!wanted && !fetching) convert(targets);
     }
 }
 Event Display::selection_event(Byte *p) {
     auto &c = *exchange;
     auto kind = p[0] & 127;
+    if (env("FILES_DISPLAY_TRACE") == "1") {
+        Line log("X11 selection ");
+        log.number(kind)
+            .ch(' ')
+            .number(load(p + 2, 2))
+            .ch('/')
+            .number(reply_id)
+            .add(" wanted ")
+            .number(wanted);
+        for (int n = 8; n <= 20; n += 4)
+            log.ch(' ').number(load(p + n));
+        log.ch('\n');
+        print(log);
+    }
     if (kind == 29) {
         if (p[0] == 29 && load(p + 8) == win && load(p + 12) == selection) c.owned = false;
         return {};
@@ -413,7 +427,7 @@ Event Display::selection_event(Byte *p) {
             load(p + 16) != wanted)
             return {};
         if (load(p + 20) != property_atom) {
-            if (wanted == gnome) {
+            if (wanted == gnome || wanted == targets) {
                 convert(uris);
                 return {};
             }
@@ -437,6 +451,16 @@ Event Display::selection_event(Byte *p) {
     auto goal = wanted;
     wanted = 0;
     auto n = load(p + 16);
+    if (goal == targets) {
+        if (p[1] == 32 && load(p + 8) == 4 && !load(p + 12) && bytes == size_t(n) * 4) {
+            bool has_native = false;
+            for (unsigned i = 0; i < n; ++i)
+                if (load(buffer + 4 * i) == gnome) has_native = true;
+            convert(has_native ? gnome : uris);
+        } else
+            convert(uris);
+        return {};
+    }
     if (p[1] != 8 || load(p + 8) != goal || load(p + 12) != 0 || !n || n > Exchange::limit ||
         pad(n) != bytes)
         return {PasteFailed};
