@@ -255,6 +255,50 @@ long spawn(const char *program, const char *const *args, int cwd = -1, int held 
     auto n = read(rx.n, &err, sizeof err);
     return !n ? 0 : n == long(sizeof err) ? err : -EIO;
 }
+// The same ordered application directories must be used when resolving
+// associations and when opening the chosen desktop entry.
+struct DesktopPaths {
+    Path dirs[34];
+    unsigned count{}, first_application{};
+    Name desktops[8];
+    unsigned desktop_count{};
+    void add(View root, bool apps) {
+        if (!root.starts_with('/') || root.size() >= 4096 || count == 34) return;
+        auto directory_name = resolve("/", root);
+        if (apps) directory_name = join(directory_name, "applications");
+        if (!directory_name.good || directory_name.empty()) return;
+        for (unsigned i = 0; i < count; ++i)
+            if (dirs[i].view() == directory_name.view()) return;
+        dirs[count++] = directory_name;
+    }
+    void add_list(View values, View defaults, bool apps) {
+        if (values.empty()) values = defaults;
+        for (unsigned i = 0; i < 16 && !values.empty(); ++i) add(field(values, ':'), apps);
+    }
+    DesktopPaths() {
+        add(config_dir(), false);
+        add_list(env("XDG_CONFIG_DIRS"), "/etc/xdg", false);
+        first_application = count;
+        add(data_dir(), true);
+        add_list(env("XDG_DATA_DIRS"), "/usr/local/share:/usr/share", true);
+        auto current = env("XDG_CURRENT_DESKTOP");
+        while (!current.empty() && desktop_count < 8) {
+            auto item = field(current, ':');
+            if (!leaf(item)) continue;
+            Name profile;
+            for (char c : item) {
+                if (!digit(c) && !(lower(c) >= 'a' && lower(c) <= 'z') &&
+                    View("._-").find(c) == View::npos) {
+                    profile.reset();
+                    break;
+                }
+                profile.ch(lower(c));
+            }
+            if (!profile.empty() && profile.add("-mimeapps.list").good)
+                desktops[desktop_count++] = profile;
+        }
+    }
+};
 bool desktop_id(View id) {
     if (!leaf(id) || !id.ends_with(".desktop") || id == "files.desktop") return false;
     for (char c : id)
@@ -297,45 +341,56 @@ void Applications::discover(const Source &target) {
     error = fd ? identify(fd.n, file, policy) : fd.n;
     if (error || policy.program || policy.origin || policy.unknown) return;
     auto mime = policy.type;
-    auto collect = [&](View data) {
-        while (!data.empty() && count < 32) {
+    DesktopPaths paths;
+    Name excluded[64], alternatives[32];
+    unsigned blocked = 0, extra = 0;
+    auto collect = [&](View data, Name *items, unsigned &used, unsigned limit) {
+        while (!data.empty() && used < limit) {
             auto id = field(data, ';');
             if (!desktop_id(id)) continue;
-            unsigned n = 0;
-            while (n < count && choices[n].view() != id) ++n;
-            if (n == count) choices[count++].assign(id);
+            auto contains = [&](Name *names, unsigned amount) {
+                for (unsigned n = 0; n < amount; ++n)
+                    if (names[n].view() == id) return true;
+                return false;
+            };
+            if (contains(excluded, blocked) || contains(items, used)) continue;
+            items[used++].assign(id);
         }
     };
-    Path user = join(data_dir(), "applications");
-    Path files[] = {join(config_dir(), "mimeapps.list"),
-                    Path("/etc/xdg/mimeapps.list"),
-                    join(user, "mimeapps.list"),
-                    Path("/usr/local/share/applications/mimeapps.list"),
-                    Path("/usr/share/applications/mimeapps.list"),
-                    join(user, "mimeinfo.cache"),
-                    Path("/usr/share/applications/mimeinfo.cache")};
-    for (auto &path : files) {
-        Document d;
-        if (d.load(path)) continue;
-        collect(d.value("[Default Applications]", mime));
+    for (unsigned i = 0; i < paths.count && blocked < 64; ++i) {
+        const auto &dir = paths.dirs[i];
+        for (unsigned j = 0; j < paths.desktop_count; ++j) {
+            Document profile;
+            if (!profile.load(join(dir, paths.desktops[j])))
+                collect(profile.value("[Default Applications]", mime), choices, count, 32);
+        }
+        Document file_list;
+        if (!file_list.load(join(dir, "mimeapps.list"))) {
+            collect(file_list.value("[Default Applications]", mime), choices, count, 32);
+            collect(file_list.value("[Removed Associations]", mime), excluded, blocked, 64);
+            collect(file_list.value("[Added Associations]", mime), alternatives, extra, 32);
+        }
+        if (i >= paths.first_application && blocked < 64) {
+            Document cache;
+            if (!cache.load(join(dir, "mimeinfo.cache")))
+                collect(cache.value("[MIME Cache]", mime), alternatives, extra, 32);
+        }
     }
     has_default = count != 0;
-    for (auto &path : files) {
-        Document d;
-        if (d.load(path)) continue;
-        collect(d.value("[Added Associations]", mime));
-        collect(d.value("[MIME Cache]", mime));
+    for (unsigned i = 0; i < extra && count < 32; ++i) {
+        unsigned j = 0;
+        while (j < count && choices[j].view() != alternatives[i].view()) ++j;
+        if (j == count) choices[count++] = alternatives[i];
     }
 }
 long Applications::launch(unsigned index, bool remember) const {
     if (index >= count || !desktop_id(choices[index])) return -EINVAL;
     auto id = choices[index].view();
-    Path dirs[] = {join(data_dir(), "applications"), Path("/usr/local/share/applications"),
-                   Path("/usr/share/applications")};
+    DesktopPaths paths;
     Document desktop;
     bool found = false;
-    for (auto &dir : dirs) {
-        auto rc = desktop.load(join(dir, id));
+    for (unsigned i = paths.first_application; i < paths.count; ++i) {
+        auto rc = desktop.load(join(paths.dirs[i], id));
         if (rc == -ENOENT) continue;
         if (rc) return rc;
         found = true;

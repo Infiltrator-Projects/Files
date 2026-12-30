@@ -7,6 +7,8 @@ namespace files {
 // only once the complete compressed stream has passed its integrity checks.
 bool unpack_bzip(const Byte *source, size_t bytes, Byte *out, size_t capacity, size_t &used,
                  const Channel &channel);
+bool unpack_zip_lzma(const Byte *source, size_t bytes, Byte *out, size_t length, bool marker,
+                     const Channel &channel);
 bool unpack_xz(const Byte *source, size_t bytes, Byte *out, size_t capacity, size_t &used,
                const Channel &channel);
 } // namespace files

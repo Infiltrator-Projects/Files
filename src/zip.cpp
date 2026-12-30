@@ -9,6 +9,7 @@ constexpr U64 max_file = 256ULL << 20, max_archive = 1ULL << 30, max_index = 16U
 constexpr unsigned max_entries = 50000;
 constexpr U16 u16(const Byte *s) { return U16(s[0] | (s[1] << 8)); }
 constexpr U32 u32(const Byte *s) { return U32(u16(s)) | (U32(u16(s + 2)) << 16); }
+constexpr U64 u64(const Byte *s) { return U64(u32(s)) | (U64(u32(s + 4)) << 32); }
 void put(Byte *p, U32 n, int bytes = 4) {
     for (int i = 0; i < bytes; i++, n >>= 8) p[i] = Byte(n);
 }
@@ -402,6 +403,38 @@ long gzip_tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &cha
         return channel.cancelled() ? -ECANCELED : -EBADMSG;
     return tar(output.p, length, root, listing, channel, selection);
 }
+// ZIP64 extends only saturated fields, in a fixed order. Validate the
+// block sizes before accessing them and keep the ordinary extraction limits.
+bool zip_fields(const Byte *extra, size_t size, U64 &length, U64 &packed, U64 &local, U32 disk) {
+    bool need = length == ~0u || packed == ~0u || local == ~0u || disk == 65535;
+    bool found = false;
+    while (size) {
+        if (size < 4) return false;
+        auto type = u16(extra);
+        size_t n = u16(extra + 2);
+        if (n > size - 4) return false;
+        if (type == 1) {
+            if (found) return false;
+            found = true;
+            auto *value = extra + 4;
+            size_t left = n;
+            for (auto *field_value : {&length, &packed, &local}) {
+                if (*field_value != ~0u) continue;
+                if (left < 8) return false;
+                *field_value = u64(value);
+                value += 8;
+                left -= 8;
+            }
+            if (disk == 65535) {
+                if (left < 4) return false;
+                disk = u32(value);
+            }
+        }
+        extra += 4 + n;
+        size -= 4 + n;
+    }
+    return (!need || found) && !disk;
+}
 long unpack_zip(Map &m, int root, Text<32768> *listing, Channel &channel, Selection &selection,
                 Existing *existing) {
     size_t pos = m.size - 22;
@@ -410,10 +443,25 @@ long unpack_zip(Map &m, int root, Text<32768> *listing, Channel &channel, Select
         --pos;
     }
     const auto e = m.p + pos;
-    unsigned count = u16(e + 10);
-    U64 start = u32(e + 16), off = start;
-    if (u32(e + 4) || u16(e + 8) != count || count > max_entries || start + u32(e + 12) != pos)
-        return -EBADMSG;
+    U64 count = u16(e + 10), start = u32(e + 16), directory_size = u32(e + 12);
+    if (u32(e + 4) || u16(e + 8) != count) return -EBADMSG;
+    if (pos >= 20 && u32(e - 20) == 0x07064b50) {
+        if (existing) return -EOPNOTSUPP;
+        U64 offset = u64(e - 12);
+        if (u32(e - 16) || u32(e - 4) != 1 || pos < 76 || offset > pos - 76) return -EBADMSG;
+        const Byte *record = m.p + offset;
+        if (u32(record) != 0x06064b50 || u64(record + 4) != pos - 32 - offset || u64(record + 16) ||
+            u64(record + 24) != u64(record + 32) || (count != 65535 && count != u64(record + 32)) ||
+            (directory_size != ~0u && directory_size != u64(record + 40)) ||
+            (start != ~0u && start != u64(record + 48)))
+            return -EBADMSG;
+        count = u64(record + 32);
+        directory_size = u64(record + 40);
+        start = u64(record + 48);
+        pos = size_t(offset);
+    }
+    if (count > max_entries || start > pos || directory_size != pos - start) return -EBADMSG;
+    U64 off = start;
     U64 total = 0;
     for (unsigned index = 0; index < count; index++) {
         if (channel.cancelled()) return -ECANCELED;
@@ -429,9 +477,13 @@ long unpack_zip(Map &m, int root, Text<32768> *listing, Channel &channel, Select
         if (existing && ((flags & 1) || beneath(name, existing->incoming)))
             return (flags & 1) ? -EOPNOTSUPP : -EEXIST;
         U64 packed = u32(c + 20), length = u32(c + 24), local = u32(c + 42);
+        if (!zip_fields(c + 46 + n, u16(c + 30), length, packed, local, u16(c + 34)) ||
+            packed > start || local > start)
+            return -EBADMSG;
         unsigned attrs = (u32(c + 38) >> 16) & 0170000;
         if (!safe(name) || (attrs && attrs != 0100000 && attrs != 0040000) ||
-            (method != 0 && method != 8) || (name.ends_with('/') && length) || length > max_file ||
+            (method != 0 && method != 8 && method != 12 && method != 14) ||
+            (name.ends_with('/') && length) || length > max_file ||
             (total += length) > max_archive || local + 30 > start)
             return -EBADMSG;
         auto h = m.p + local;
@@ -453,10 +505,18 @@ long unpack_zip(Map &m, int root, Text<32768> *listing, Channel &channel, Select
                 return rc;
         }
         Map decoded;
-        if (method == 8) {
-            if (!decoded.get(size_t(length + 1)) ||
-                !inflate({bytes, size_t(packed)}, decoded.p, size_t(length), channel))
-                return channel.cancelled() ? -ECANCELED : -EBADMSG;
+        if (method) {
+            if (!decoded.get(size_t(length + 1))) return -ENOMEM;
+            bool valid;
+            if (method == 8)
+                valid = inflate({bytes, size_t(packed)}, decoded.p, size_t(length), channel);
+            else if (method == 12) {
+                size_t produced{};
+                valid = unpack_bzip(bytes, packed, decoded.p, length, produced, channel) &&
+                        produced == length;
+            } else
+                valid = unpack_zip_lzma(bytes, packed, decoded.p, length, bool(flags & 2), channel);
+            if (!valid) return channel.cancelled() ? -ECANCELED : -EBADMSG;
             bytes = decoded.p;
         } else if (packed != length)
             return -EBADMSG;
@@ -471,7 +531,7 @@ long unpack_zip(Map &m, int root, Text<32768> *listing, Channel &channel, Select
         if (pos - start > max_index || !existing->central) return -E2BIG;
         existing->used = pos - start;
         existing->offset = start;
-        existing->count = count;
+        existing->count = unsigned(count);
         existing->expanded = total;
         existing->comment.assign(View(reinterpret_cast<const char *>(e + 22), u16(e + 20)));
         if (!existing->comment.good) return -EOPNOTSUPP;

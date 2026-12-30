@@ -173,6 +173,14 @@ int interaction(int argc, char **argv) {
     apps.discover(preview);
     expect(apps.has_default && apps.count && apps.choices[0].view() == "fixture.desktop",
            "desktop defaults");
+    expect(app.special[2].view() == join(cwd, "Office Desktop").view() &&
+               app.special[3].view() == join(cwd, "Work Files").view() &&
+               app.special[4].view() == join(cwd, "Incoming").view() && app.visible[2] &&
+               app.visible[3] && app.visible[4],
+           "custom desktop, documents and downloads");
+    expect(apps.count == 2 && apps.choices[1].view() == "desktop-choice.desktop" &&
+               apps.launch(1, false) == 0,
+           "desktop-specific XDG defaults, removals and URI handler");
     expect(apps.launch(0, true) == 0, "launch without shell");
     auto choice = apps.choices[0];
     apps.choices[0].assign("missing-app.desktop");

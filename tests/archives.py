@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import zipfile
 
 
 def archive(name, data, kind=tarfile.USTAR_FORMAT, timestamp=0, pax=None):
@@ -41,6 +42,23 @@ def extract(program, filename, data, expected_name, expected_bytes):
     assert files[0].read_bytes() == expected_bytes, filename
 
 
+def zip_sample(method, extended):
+    plain = b"Files archive comparison\n" * 160
+    buf = BytesIO()
+    limit = zipfile.ZIP64_LIMIT
+    try:
+        # Exercise real 64-bit end records and extra fields on small inputs.
+        if extended:
+            zipfile.ZIP64_LIMIT = 100
+        with zipfile.ZipFile(buf, "w", compression=method) as writer:
+            writer.writestr("item.txt", plain)
+    finally:
+        zipfile.ZIP64_LIMIT = limit
+    encoded = buf.getvalue()
+    assert (b"PK\x06\x06" in encoded) == extended
+    return encoded, plain
+
+
 def compare(program):
     data = b"Files archive comparison\n"
     long_name = "Examples " * 18 + "photo.txt"
@@ -51,6 +69,10 @@ def compare(program):
     plain = archive("inner/document", data)
     extract(program, "book.tar.bz2", bz2.compress(plain), "document", data)
     extract(program, "book.tar.xz", lzma.compress(plain), "document", data)
+    for method in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED, zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+        for extended in (False, True):
+            packed, plain = zip_sample(method, extended)
+            extract(program, f"member-{method}-{int(extended)}.zip", packed, "item.txt", plain)
 
 
 def additional(program):
@@ -89,6 +111,19 @@ def additional(program):
         run(program, "--archive-list", bad, ok=False)
         run(program, "--file", "extract", bad, ".", ok=False)
         assert not bad.with_suffix("").exists() and not Path("outside").exists()
+    packed, _ = zip_sample(zipfile.ZIP_DEFLATED, True)
+    end = packed.rindex(b"PK\x06\x06")
+    locator = packed.rindex(b"PK\x06\x07")
+    entry = packed.rindex(b"PK\x01\x02")
+    for i, pos in enumerate((locator + 8, end + 32, end + 40, end + 48,
+                             entry + 46 + len("item.txt") + 4)):
+        damaged = bytearray(packed)
+        damaged[pos:pos+8] = b"\xff" * 8
+        bad = Path(f"broken{i}.zip")
+        bad.write_bytes(damaged)
+        run(program, "--archive-list", bad, ok=False)
+        run(program, "--file", "extract", bad, ".", ok=False)
+        assert not bad.with_suffix("").exists()
     path = Path("malformed.tar")
     wrong = bytearray(archive("safe", b"data", tarfile.PAX_FORMAT, pax={"path": "renamed"}))
     wrong[512:514] = b"99"
@@ -112,4 +147,4 @@ for i, binary in enumerate(programs):
         finally:
             os.chdir(original)
 if len(programs) == 2:
-    print("Both implementations passed five shared archive cases (PAX name and time, GNU, bzip2, XZ)")
+    print("Both implementations passed 13 shared archive cases (five TAR and eight ZIP variants)")

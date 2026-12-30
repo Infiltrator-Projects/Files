@@ -284,12 +284,33 @@ void user_folders(Path *places) {
             if (!line.starts_with(keys[i]) || !line.ends_with('"') || line.size() <= keys[i].size())
                 continue;
             auto raw = part(line, keys[i].size(), line.size() - keys[i].size() - 1);
+            // Parse the restricted quoted path syntax without a shell.
             Path value;
-            if (raw.starts_with("$HOME/"))
-                value = resolve(home(), part(raw, 6));
-            else if (raw.starts_with('/'))
-                value = resolve("/", raw);
-            if (value.view() != home().view() && raw.find_first_of("\r\n\\\"") == View::npos)
+            if (raw.starts_with("$HOME/")) {
+                value = home();
+                raw.remove_prefix(5);
+            } else if (!raw.starts_with('/'))
+                continue;
+            bool valid = true;
+            while (!raw.empty()) {
+                char c = raw.front();
+                raw.remove_prefix(1);
+                if (c == '\\') {
+                    if (raw.empty() || View("\\\"$\x60").find(raw.front()) == View::npos) {
+                        valid = false;
+                        break;
+                    }
+                    c = raw.front();
+                    raw.remove_prefix(1);
+                } else if (c == '"' || c == '$' || c == '\x60' || Byte(c) < 32) {
+                    valid = false;
+                    break;
+                }
+                value.ch(c);
+            }
+            if (!valid || !value.good || value.empty()) continue;
+            value = resolve("/", value);
+            if (value.view() != home().view())
                 places[i + 2] = value;
             else
                 places[i + 2].reset();

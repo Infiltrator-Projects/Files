@@ -17,6 +17,13 @@ export HOME="$root" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" 
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME/applications"
 printf '[Default Applications]\ntext/plain=fixture.desktop;\n' >"$XDG_CONFIG_HOME/mimeapps.list"
 printf '[Desktop Entry]\nType=Application\nExec=/usr/bin/true %%f\n' >"$XDG_DATA_HOME/applications/fixture.desktop"
+export XDG_CONFIG_DIRS="relative:$root/site-config" XDG_DATA_DIRS="$root/site-data" XDG_CURRENT_DESKTOP=X-Cinnamon
+mkdir -p "$root/site-config" "$root/site-data/applications" "$root/Office Desktop" "$root/Work Files" "$root/Incoming"
+printf 'XDG_DESKTOP_DIR="$HOME/Office Desktop"\nXDG_DOCUMENTS_DIR="%s/Work Files"\nXDG_DOWNLOAD_DIR="$HOME/Incoming"\n' "$root" >"$XDG_CONFIG_HOME/user-dirs.dirs"
+printf '[Default Applications]\ntext/plain=desktop-choice.desktop;\n' >"$root/site-config/x-cinnamon-mimeapps.list"
+printf '[Desktop Entry]\nType=Application\nExec=/usr/bin/true %%u\n' >"$root/site-data/applications/desktop-choice.desktop"
+printf '[MIME Cache]\ntext/plain=hidden.desktop;desktop-choice.desktop;\n' >"$root/site-data/applications/mimeinfo.cache"
+printf '[Removed Associations]\ntext/plain=hidden.desktop;\n' >>"$XDG_CONFIG_HOME/mimeapps.list"
 printf sample >inspect.txt
 printf '#!/bin/sh\nexit 0\n' >different.txt
 mkdir -p devices/usb0/usb0p1 devices/fixed devices/empty aliases

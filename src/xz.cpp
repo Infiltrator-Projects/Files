@@ -180,16 +180,16 @@ struct Dictionary {
         }
         return value + 1;
     }
-    bool chunk(Input input, size_t end) {
+    bool chunk(Input input, size_t end, bool marker = false) {
         Range r{input};
         if (!r.open()) return false;
         unsigned steps = 0;
-        while (used < end) {
+        while (used < end || marker) {
             if (!r.input.good || (!(steps++ & 8191) && channel.cancelled())) return false;
             unsigned pos = unsigned(used - origin);
             unsigned slot = pos & ((1u << pb) - 1);
             if (!r.bit(match[state][slot])) {
-                if (!byte(r, pos)) return false;
+                if (used == end || !byte(r, pos)) return false;
                 continue;
             }
             unsigned length;
@@ -198,6 +198,10 @@ struct Dictionary {
                 state = state < 7 ? 7 : 10;
                 for (unsigned i = 3; i; --i) distance[i] = distance[i - 1];
                 distance[0] = new_distance(r, length);
+                // ZIP method 14 can signal the end with the reserved distance.
+                // The indicated length and the range stream must also agree.
+                if (marker && !distance[0])
+                    return length == 2 && used == end && r.input.good && !r.input.left && !r.code;
             } else {
                 unsigned index = 0;
                 if (r.bit(first[state]))
@@ -317,6 +321,17 @@ bool read_block(const Byte *data, size_t size, unsigned check, Byte *out, size_t
     return !check || crc32.verify(out, length, trailer, channel);
 }
 } // namespace
+
+bool unpack_zip_lzma(const Byte *source, size_t bytes, Byte *out, size_t length, bool marker,
+                     const Channel &channel) {
+    if (bytes < 14 || source[2] != 5 || source[3]) return false;
+    size_t bound = 0;
+    for (unsigned i = 9; i > 5; --i) bound = bound * 256 + source[i - 1];
+    Dictionary decoder(out, length, max(size_t(4096), bound), channel);
+    if (!decoder.properties(source[4])) return false;
+    decoder.reset();
+    return decoder.chunk({source + 9, bytes - 9}, length, marker);
+}
 
 bool unpack_xz(const Byte *source, size_t bytes, Byte *out, size_t capacity, size_t &used,
                const Channel &channel) {
