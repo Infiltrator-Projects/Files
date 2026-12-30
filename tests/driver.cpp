@@ -38,6 +38,13 @@ int interaction(int argc, char **argv) {
     auto &app = *::new (memory.p) Browser{};
     app.init(argc, argv, 2, false);
     settle(app);
+    Presentation seasonal;
+    seasonal.civil = true;
+    seasonal.future = "AEST-10AEDT,M10.1.0,M4.1.0/3";
+    expect(infiltratr_temporal_policy_v3_default(&seasonal.policy), "Common temporal defaults");
+    expect(seasonal.show(1704067200).view() == "2024-01-01 11:00" &&
+               seasonal.show(1719792000).view() == "2024-07-01 10:00",
+           "Melbourne seasonal dates");
     long delta = 0;
     expect(seasonal_offset("AEST-10AEDT,M10.1.0,M4.1.0/3", 1704067200, delta) && delta == 39600,
            "southern summer");

@@ -54,7 +54,14 @@ TZ=UTC "$exe" --snapshot dates > date-view
 grep -F '1969-12-31 11:59:59 PMZ' date-view
 if [[ -f /usr/share/zoneinfo/Australia/Melbourne ]]; then
     TZ=Australia/Melbourne "$exe" --snapshot dates > date-view
-    grep -F '2024-01-01 11:00:00 AM' date-view || { cat date-view; stat -L /usr/share/zoneinfo/Australia/Melbourne; exit 1; }
+    zone_mode=$(stat -Lc %a /usr/share/zoneinfo/Australia/Melbourne)
+    if (( (8#$zone_mode & 0022) != 0 )); then
+        grep -F '2024-01-01 12:00:00 AMZ' date-view
+        check untrusted-zone-utc-fallback
+    else
+        grep -F '2024-01-01 11:00:00 AM' date-view
+        check melbourne-zone
+    fi
 fi
 printf 'version=3\nclock-mode=standard-12\n' >"$pref"
 TZ=UTC "$exe" --snapshot dates > date-view
