@@ -31,6 +31,23 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as home:
                XDG_CONFIG_HOME=home+"/config", XDG_DATA_HOME=home+"/data")
     root = Path(home)/"workspace"
     root.mkdir()
+    # Search never consumes bytes left by a longer previous read. Exercise
+    # repeated suffixes, byte alignment and non-ASCII matches in the fast path.
+    scan = root/"patterns"
+    scan.mkdir()
+    fixtures = ["x"*65527+"aaab"+"漢字"*11, "z", "", "AaaaB", "aaaaba", "漢字", "k"*88,
+                "a"*1009+"AAB", "hello"*128, "Last one", "last ONE"]
+    for i, body in enumerate(fixtures):
+        (scan/str(i)).write_text(body)
+    for pattern in ("a", "aa", "aaab", "aaaba", "AAB", "漢字", "B漢", "k"*88,
+                    "k"*89, "hello", "elloh", "last ONE", "ast one", "XAAa"):
+        for sensitive in [False, True]:
+            prefix = "case:" if sensitive else ""
+            expected = {str(scan/str(i)) for i, body in enumerate(fixtures)
+                        if (pattern in body if sensitive else pattern.lower() in body.lower())}
+            results = set(invoke("--find", scan, prefix+"text:"+pattern).splitlines())
+            assert results == expected, (prefix, pattern, results, expected)
+    print("Passed content search boundaries, overlapping matches, sensitivity and buffer reuse")
     identity = dict(s.split("=", 1) for s in invoke("--build-info").splitlines())
     assert identity["application-id"] == "au.com.infiltrator.files" and identity["build-profile"]
     assert identity["common-library"].startswith("infiltratr-common-")

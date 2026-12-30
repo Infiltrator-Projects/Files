@@ -36,6 +36,27 @@ bool glob(View text, View pattern, bool sensitive) {
 namespace {
 struct Query {
     View needle;
+    // Plain files share one bounded mapping for this scan. Document readers
+    // own their decoded buffer separately, so no view survives a file.
+    mutable Map plain;
+    size_t shift[256];
+    Byte key(char c) const { return Byte(sensitive ? c : lower(c)); }
+    bool contains(View body) const {
+        const auto n = needle.size();
+        if (n < 3) return contains(body);
+        // Horspool's shift is based on the last aligned byte even if the
+        // comparison failed earlier. Folding uses the normal search rules.
+        for (size_t end = n - 1; end < body.size();) {
+            Byte last = key(body[end]);
+            if (last == key(needle.back())) {
+                size_t start = end - (n - 1), j = 0;
+                while (j < n - 1 && key(body[start + j]) == key(needle[j])) ++j;
+                if (j == n - 1) return true;
+            }
+            end += shift[last];
+        }
+        return false;
+    }
     const Privacy *privacy{};
     bool sensitive = false;
     Labels labels;
@@ -102,6 +123,11 @@ struct Query {
             mode = q.front() == '>' ? Larger : Smaller;
         else if (q.find('*') != q.npos || q.find('?') != q.npos)
             mode = Pattern;
+        if (mode == Content && needle.size() >= 3) {
+            for (auto &distance : shift) distance = needle.size();
+            for (size_t i = 0; i + 1 < needle.size(); ++i)
+                shift[key(needle[i])] = needle.size() - 1 - i;
+        }
     }
     bool accepts(int dir, View name, const Info &s, unsigned &skipped) const {
         switch (mode) {
@@ -143,7 +169,8 @@ struct Query {
             auto fd = openat(dir, name.data(), O_RDONLY | O_NOATIME);
             if (!fd && (fd.n == -EPERM || fd.n == -EINVAL)) fd = openat(dir, name.data());
             Info id{};
-            Map memory;
+            Map document;
+            Map &memory = packaged ? document : plain;
             if (!fd || !inspect(fd.n, id) || !stable(s, id)) {
                 ++skipped;
                 return false;
@@ -153,7 +180,8 @@ struct Query {
                     ++skipped;
                     return false;
                 }
-            } else if (!memory.get(size_t(s.st_size) + 1) ||
+            } else if ((memory.size < size_t(s.st_size) + 1 &&
+                        !memory.get(max<size_t>(65536, size_t(s.st_size) + 1))) ||
                        !pread(fd.n, memory.p, size_t(s.st_size), 0)) {
                 ++skipped;
                 return false;
@@ -172,7 +200,7 @@ struct Query {
                 ++skipped;
                 return false;
             }
-            return match(body, needle, sensitive);
+            return contains(body);
         }
         default:
             return match(name, needle, sensitive);
@@ -189,6 +217,11 @@ bool descend(Catalogue &c, Directory &d, const Query &q, const Options &options,
         }
         ++c.visited;
         if (!options.hidden && raw.starts_with('.')) continue;
+        // Only a definitely non-directory entry can be discarded up front.
+        // Unknown d_type filesystems still take the normal stat path.
+        if (q.mode == Query::Exact && d.kind == 8 &&
+            (raw.size() != q.needle.size() || !match(raw, q.needle, q.sensitive)))
+            continue;
         Info s{};
         if (info(d.fd.n, raw.data(), s)) {
             ++c.skipped;

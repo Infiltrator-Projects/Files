@@ -39,6 +39,17 @@ extern "C" {
 [[gnu::used, gnu::externally_visible]] int memcmp(const void *a, const void *b, size_t n) noexcept {
     auto x = static_cast<const unsigned char *>(a);
     auto y = static_cast<const unsigned char *>(b);
+    // Compare complete words only. Byte order matters at the first unequal
+    // word, so let the byte loop below resolve it in address order.
+    using Word [[gnu::may_alias, gnu::aligned(1)]] = std::uint64_t;
+    while (n >= 32) {
+        auto u = reinterpret_cast<const Word *>(x);
+        auto v = reinterpret_cast<const Word *>(y);
+        if (((u[0] ^ v[0]) | (u[1] ^ v[1]) | (u[2] ^ v[2]) | (u[3] ^ v[3])) != 0) break;
+        x += 32;
+        y += 32;
+        n -= 32;
+    }
     for (size_t i = 0; i < n; ++i)
         if (x[i] != y[i]) return x[i] - y[i];
     return 0;

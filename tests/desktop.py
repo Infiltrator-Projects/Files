@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import secrets
 
 import dbus
 import dbus.service
@@ -109,6 +110,18 @@ gio_errors = {code: type("GioError"+str(code), (dbus.DBusException,), {
 }) for code in (0, 14, 19, 24, 28, 37, 38, 39, 40, 41, 42, 43, 44, 45)}
 
 
+def keyring(action, payload=None):
+    # This runs only in the test provider, with a fresh throwaway session
+    # keyring. No network account or user keyring is involved.
+    label = ["--label=Temporary Files test"] if action == "store" else []
+    p = subprocess.run(["secret-tool", action, *label, "fixture", marker],
+                       input=payload, capture_output=True, timeout=4)
+    if action == "lookup" and p.returncode == 1:
+        return None
+    assert p.returncode == 0, (action, p.returncode, p.stderr)
+    return p.stdout.rstrip(b"\n")
+
+
 class Tracker(dbus.service.Object):
     @dbus.service.method("org.gtk.vfs.MountTracker", in_signature="(aya{sv})(so)", out_signature="")
     def MountLocation(self, spec, source):
@@ -119,6 +132,11 @@ class Tracker(dbus.service.Object):
         assert bytes(spec[0]) == b"/\0"
         if items.get("host", b"").startswith(b"code-"):
             raise gio_errors[int(items["host"][5:-1])]("opaque")
+        if items.get("server") == b"private\0":
+            assert items == {"type": b"smb-share\0", "server": b"private\0", "share": b"data\0"}
+            if keyring("lookup") != token:
+                raise SignIn("No desktop authorisation")
+            return
         if items.get("server") == b"denied\0":
             raise SignIn("Login failed")
         if items.get("host") == b"down\0":
@@ -177,6 +195,21 @@ with tempfile.TemporaryDirectory() as home:
         assert first[-1] == "request" and last[-1] == ("error=16" if index == 2 else "accepted")
     print("Passed portal appearance and per-operation broker audit including refused request")
     assert run("--connect", "smb://office/data/reports").strip() == str(mount/"reports")
+    if "--keyring" in sys.argv:
+        marker = secrets.token_hex(12)
+        token = secrets.token_hex(24).encode()
+        uri = "smb://private/data/reports"
+        assert "Authentication failed" in run("--connect", uri, code=1)
+        keyring("store", token)
+        try:
+            assert run("--connect", uri).strip() == str(mount/"reports")
+        finally:
+            keyring("clear")
+        assert "Authentication failed" in run("--connect", uri, code=1)
+        for file in Path(home).rglob("*"):
+            if file.is_file():
+                assert token not in file.read_bytes()
+        print("Passed real Secret Service lookup and revocation behind the test mount broker")
     assert "Authentication failed" in run("--connect", "smb://denied/test", code=1)
     assert "disconnected" in run("--connect", "sftp://down/test", code=1)
     for code in gio_errors:

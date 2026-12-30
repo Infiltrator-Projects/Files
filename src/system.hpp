@@ -161,6 +161,7 @@ struct Directory {
     alignas(8) Byte bytes[8192];
     long length{}, cursor{};
     long error{};
+    Byte kind{}; // Linux getdents64 d_type, zero if unknown
     explicit Directory(Fd root) : fd(static_cast<Fd &&>(root)) {
         if (!fd) error = fd.n;
     }
@@ -183,6 +184,7 @@ struct Directory {
                 return false;
             }
             cursor += n;
+            kind = p[18];
             auto text = reinterpret_cast<const char *>(p + 19);
             long count = 0;
             while (count < n - 19 && text[count]) ++count;
