@@ -53,6 +53,7 @@ View mime_type(View name) {
         {"xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
         {"7z", "application/x-7z-compressed"},
         {"zst zstd", "application/zstd"},
+        {"lz4 tlz4", "application/x-lz4"},
         {"zip", "application/zip"},
         {"tar", "application/x-tar"},
         {"gz tgz", "application/gzip"},
@@ -142,6 +143,8 @@ long identify(int fd, const Source &file, FilePolicy &policy, bool sample) {
         t = "application/gzip";
     else if (raw.starts_with("7z\xbc\xaf\x27\x1c"))
         t = "application/x-7z-compressed";
+    else if (raw.starts_with("\x04\x22\x4d\x18"))
+        t = "application/x-lz4";
     else if (raw.starts_with("\x28\xb5\x2f\xfd"))
         t = "application/zstd";
     else if (raw.starts_with("BZh"))

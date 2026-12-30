@@ -39,9 +39,9 @@ with tempfile.TemporaryDirectory() as root:
         cmd = [binary, "--file", "extract", archive, out]
         p = subprocess.run(cmd, capture_output=True, timeout=40)
         if not valid:
-            assert p.returncode != 0 and not path.exists(), (archive,p.stderr)
+            assert p.returncode == 1 and not path.exists(), (archive,p.stderr)
             return
-        assert not p.returncode, (archive, p.stderr)
+        assert not p.returncode, (archive, p.returncode, p.stderr)
         listing = subprocess.check_output([binary, "--archive-list", archive], timeout=25)
         assert b"Members" in listing and b"words" in listing
         for item in payload.iterdir():
@@ -58,7 +58,9 @@ with tempfile.TemporaryDirectory() as root:
             def tree(directory):
                 return {str(p.relative_to(directory)):p.read_bytes() if p.is_file() else None
                         for p in directory.rglob("*")}
-            assert tree(destination/folder)==tree(path), archive
+            # main leaves the unrecognised .tar.lz4 suffix on the folder.
+            original = str(archive) if str(archive).endswith(".tar.lz4") else folder
+            assert tree(destination/original)==tree(path), archive
             compared.add(str(archive))
         print("Passed", archive, flush=True)
     # Test bytes chosen to exercise overlapping x86 operands as well as
@@ -66,7 +68,10 @@ with tempfile.TemporaryDirectory() as root:
     (payload/"bytes").write_bytes(bytes(rng.choices([232, 233, 0, 255, 70, 100], k=64000)))
     encodings = [[], ["-mhc=off"], ["-m0=Copy"], ["-m0=LZMA", "-ms=off"],
                  ["-m0=BZip2"], ["-m0=LZMA2","-ms=off"], ["-m0=Deflate"],
-                 ["-m0=BCJ","-m1=Deflate"]]
+                 ["-m0=BCJ","-m1=Deflate"], ["-m0=PPMd"], ["-m0=PPMd:mem=1m:o=6", "-ms=off"],
+                 ["-m0=BCJ2", "-m1=LZMA2"],
+                 ["-m0=BCJ2", "-m1=LZMA2", "-m2=LZMA", "-m3=LZMA",
+                  "-mb0:1", "-mb0s1:2", "-mb0s2:3"]]
     encodings.extend([[f"-m0={name}", "-m1=LZMA2"] for name in
                       ("Delta:4", "BCJ", "PPC", "IA64", "ARM", "ARMT", "SPARC", "ARM64")])
     for i, opts in enumerate(encodings):
@@ -75,6 +80,11 @@ with tempfile.TemporaryDirectory() as root:
         subprocess.run([seven, "a", "-t7z", "-bd", "-y", *opts, archive, payload],
                        check=True, stdout=subprocess.DEVNULL)
         check(archive,name)
+        if opts and opts[0].startswith(("-m0=PPMd", "-m0=BCJ2")):
+            corrupted = bytearray(archive.read_bytes())
+            corrupted[32] ^= 128
+            Path("damaged.7z").write_bytes(corrupted)
+            check("damaged.7z", "damaged", False)
         bad = bytearray(archive.read_bytes())
         bad[8] ^= 16
         Path("bad.7z").write_bytes(bad)
@@ -84,9 +94,29 @@ with tempfile.TemporaryDirectory() as root:
     with zipfile.ZipFile("xz.zip") as archive:
         assert any(info.compress_type == 95 for info in archive.infolist())
     check("xz.zip", "xz")
+    subprocess.run([seven, "a", "-tzip", "-mm=PPMd:mem=1m:o=6", "-bd", "-y", "ppmd.zip", payload],
+                   check=True, stdout=subprocess.DEVNULL)
+    with zipfile.ZipFile("ppmd.zip") as z:
+        member = next(x for x in z.infolist() if x.compress_type == 98)
+        damaged = bytearray(Path("ppmd.zip").read_bytes())
+        lengths = struct.unpack_from("<HH", damaged, member.header_offset+26)
+        damaged[member.header_offset+30+sum(lengths)+3] ^= 2
+        Path("damaged.zip").write_bytes(damaged)
+    check("ppmd.zip", "ppmd")
+    check("damaged.zip", "damaged", False)
     with tarfile.open("plain.tar","w",format=tarfile.PAX_FORMAT) as tar:
         tar.add(payload)
     raw = Path("plain.tar").read_bytes()
+    for basename, parts in (("fast", [raw]), ("split", [raw[:8193],raw[8193:]])):
+        wire = b"".join(subprocess.check_output(["zstd", "-q", "--format=lz4", "-c"], input=part)
+                        for part in parts)
+        assert wire[:4]==bytes.fromhex("04224d18")
+        archive=Path(basename+".tar.lz4")
+        archive.write_bytes(wire)
+        check(archive,basename)
+        for bad in (wire[:-3], wire[:6]+bytes([wire[6]^16])+wire[7:]):
+            Path("damaged.tar.lz4").write_bytes(bad)
+            check("damaged.tar.lz4", "damaged", False)
     transforms = [lzma.FILTER_DELTA, lzma.FILTER_X86, lzma.FILTER_POWERPC, lzma.FILTER_IA64,
                   lzma.FILTER_ARM, lzma.FILTER_ARMTHUMB, lzma.FILTER_SPARC]
     for kind in transforms:
@@ -107,8 +137,18 @@ with tempfile.TemporaryDirectory() as root:
                       for part in [raw[:3333], raw[3333:]])
     Path("frames.tar.zst").write_bytes(packed)
     check("frames.tar.zst", "frames")
+    # A small model with a broad, repetitive alphabet forces multiple free-list
+    # merges and restarts in both variants of PPMd.
+    pressure = payload/"pressure"
+    pressure.write_bytes(bytes(random.Random(147).choices(range(20), k=1300000)))
+    for name, args in (("reset7.7z", ["-m0=PPMd:mem=1m:o=6"]),
+                       ("reset8.zip", ["-tzip", "-mm=PPMd:mem=1m:o=6"])):
+        subprocess.run([seven, "a", "-bd", *args, name, payload], check=True,
+                       stdout=subprocess.DEVNULL)
+        check(name, Path(name).stem)
+    pressure.unlink()
     if reference:
-        assert len(compared) == 30, compared
+        assert len(compared) == 39, compared
         print(f"Both implementations passed {len(compared)} additional archive comparisons")
     # Materialise a member beyond the former 256 MB ceiling, checking all bytes.
     archive = Path("large.zip")

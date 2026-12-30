@@ -489,7 +489,7 @@ long unpack_zip(Map &m, int root, Text<32768> *listing, Channel &channel, Select
         unsigned attrs = (u32(c + 38) >> 16) & 0170000;
         if (!safe(name) || (attrs && attrs != 0100000 && attrs != 0040000) ||
             (method != 0 && method != 8 && method != 12 && method != 14 && method != 20 &&
-             method != 93 && method != 95) ||
+             method != 93 && method != 95 && method != 98) ||
             (name.ends_with('/') && length) || length > max_file ||
             (total += length) > max_archive || local + 30 > start)
             return -EBADMSG;
@@ -517,6 +517,8 @@ long unpack_zip(Map &m, int root, Text<32768> *listing, Channel &channel, Select
             bool valid;
             if (method == 8)
                 valid = inflate({bytes, size_t(packed)}, decoded.p, size_t(length), channel);
+            else if (method == 98)
+                valid = unpack_ppmd(bytes, packed, decoded.p, length, nullptr, channel);
             else if (method == 12 || method == 20 || method == 93 || method == 95) {
                 size_t produced{};
                 auto decode = method == 12 ? unpack_bzip : method == 95 ? unpack_xz : unpack_zstd;
@@ -585,13 +587,20 @@ long unpack(int fd, int root, Text<32768> *listing, Channel &channel, Selection 
                                 "\xfd"
                                 "7zXZ\0",
                                 6);
-    bool zstd = u32(m.p) == 0xfd2fb528 || (u32(m.p) & ~15u) == 0x184d2a50;
-    if (xz || zstd || !__builtin_memcmp(m.p, "BZh", 3)) {
+    size_t first = 0;
+    while (m.size - first >= 8 && (u32(m.p + first) & ~15u) == 0x184d2a50) {
+        auto skip = u32(m.p + first + 4);
+        if (skip > m.size - first - 8) return -EBADMSG;
+        first += 8 + skip;
+    }
+    auto signature = m.size - first >= 4 ? u32(m.p + first) : 0u;
+    bool lz4 = signature == 0x184d2204, zstd = signature == 0xfd2fb528;
+    if (xz || zstd || lz4 || !__builtin_memcmp(m.p, "BZh", 3)) {
         if (existing) return -EOPNOTSUPP;
         Map output(max_container);
         if (!output.p) return -ENOMEM;
         size_t length = 0;
-        auto decoder = xz ? unpack_xz : zstd ? unpack_zstd : unpack_bzip;
+        auto decoder = xz ? unpack_xz : zstd ? unpack_zstd : lz4 ? unpack_lz4 : unpack_bzip;
         if (!decoder(m.p, m.size, output.p, output.size, length, channel))
             return channel.cancelled() ? -ECANCELED : -EBADMSG;
         return tar(output.p, length, root, listing, channel, selection);

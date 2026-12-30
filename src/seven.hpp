@@ -52,30 +52,207 @@ struct Digest {
         return !present || crc32_bytes(bytes, length) == crc;
     }
 };
-struct Block {
-    size_t start{}, packed{}, expanded{};
-    unsigned codec{}, props{}, streams{};
-    const Byte *properties{};
-    Digest digest{}, wire{};
-    StreamFilter filters[3]{};
-    unsigned filter_count{};
-    bool decode(const Byte *input, os::Map &out, const Channel &job) const {
-        const auto *p = input + start;
-        if (!wire.check(p, packed) || !out.get(expanded + 1)) return false;
-        if (!codec) {
-            if (packed != expanded) return false;
-            __builtin_memcpy(out.p, p, packed);
-        } else if (codec == 0x040108) {
-            if (!unpack_deflate(p, packed, out.p, expanded, job)) return false;
-        } else if (codec == 0x040202) {
-            size_t used{};
-            if (!unpack_bzip(p, packed, out.p, expanded, used, job) || used != expanded)
-                return false;
-        } else if (!unpack_raw_lzma(p, packed, out.p, expanded, properties, props, job))
+// In a 7z folder every input is supplied by a packed stream or by exactly
+// one coder output. BCJ2 is the four-input exception to the usual linear chain.
+struct Wire {
+    size_t start{}, size{};
+    Digest crc{};
+};
+struct Buffer {
+    const Byte *data{};
+    size_t size{};
+    os::Map memory;
+    bool allocate(size_t n) {
+        if (!memory.get(n + 1)) return false;
+        data = memory.p;
+        size = n;
+        return true;
+    }
+};
+inline bool combine(const Buffer *s, Byte *dest, size_t size, const Channel &job) {
+    if (s[0].size + s[1].size + s[2].size != size || ((s[1].size | s[2].size) & 3) ||
+        s[3].size < 5 || s[3].data[0])
+        return false;
+    U32 code = 0, range = ~0u;
+    size_t side[3]{}, bits = 1, out = 0;
+    while (bits < 5) code = code * 256 + s[3].data[bits++];
+    if (code == range) return false;
+    unsigned prob[258];
+    for (auto &p : prob) p = 1024;
+    for (size_t i = 0; i < s[0].size; ++i) {
+        if (!(i & 65535) && job.cancelled()) return false;
+        Byte before = out ? dest[out - 1] : 0, op = s[0].data[i];
+        dest[out++] = op;
+        if (op != 0xe8 && op != 0xe9 && !(before == 15 && (op & 0xf0) == 0x80)) continue;
+        unsigned &p = prob[op == 0xe8 ? before + 2 : unsigned(op == 0xe9)];
+        U32 split = (range >> 11) * p;
+        if (code < split) {
+            range = split;
+            p += (2048 - p) >> 5;
+        } else {
+            range -= split;
+            code -= split;
+            p -= p >> 5;
+            auto lane = op == 0xe8 ? 1 : 2;
+            if (side[lane] == s[lane].size || size - out < 4) return false;
+            U32 target = 0;
+            for (unsigned j = 0; j < 4; ++j) target = target * 256 + s[lane].data[side[lane]++];
+            U32 delta = target - U32(out + 4);
+            for (unsigned j = 0; j < 4; ++j, delta >>= 8) dest[out++] = Byte(delta);
+        }
+        if (range < (1u << 24)) {
+            if (bits == s[3].size) return false;
+            code = code * 256 + s[3].data[bits++];
+            range <<= 8;
+        }
+    }
+    return out == size && !code && bits == s[3].size;
+}
+struct Coder {
+    static constexpr unsigned split = 0x0303011b;
+    unsigned id{}, props{}, first{};
+    size_t size{};
+    const Byte *data{};
+    StreamFilter filter{};
+    unsigned inputs() const { return id == split ? 4 : 1; }
+    bool parse(Cursor &r) {
+        unsigned flags = r.byte(), width = flags & 15;
+        if ((flags & 0xc0) || !width || width > 4) return false;
+        while (width--) id = (id << 8) | r.byte();
+        if (flags & 16) {
+            if (r.integer() != inputs() || r.integer() != 1) return false;
+        } else if (inputs() != 1)
             return false;
-        for (unsigned i = 0; i < filter_count; ++i)
-            if (!filters[i].apply(out.p, expanded, job)) return false;
-        return digest.check(out.p, expanded);
+        U64 n = flags & 32 ? r.integer() : 0;
+        if (n > 5) return false;
+        data = r.take(props = unsigned(n));
+        if (!r.ok) return false;
+        unsigned kind;
+        switch (id) {
+        case 0:
+        case 0x040108:
+        case 0x040202:
+        case split:
+            return !props;
+        case 0x21:
+            return props == 1;
+        case 0x30101:
+        case 0x30401:
+            return props == 5;
+        case 0x03030103:
+            kind = 4;
+            break;
+        case 0x03030205:
+            kind = 5;
+            break;
+        case 0x03030401:
+            kind = 6;
+            break;
+        case 0x03030501:
+            kind = 7;
+            break;
+        case 0x03030701:
+            kind = 8;
+            break;
+        case 0x03030805:
+            kind = 9;
+            break;
+        case 3:
+        case 10:
+            kind = id;
+            break;
+        default:
+            return false;
+        }
+        return filter.configure(kind, data, props);
+    }
+    bool run(Buffer *in, Byte *out, const Channel &job) const {
+        auto p = in->data;
+        auto n = in->size;
+        if (filter.kind || !id) {
+            if (n != size) return false;
+            __builtin_memcpy(out, p, n);
+            return !id || filter.apply(out, n, job);
+        }
+        if (id == split) return combine(in, out, size, job);
+        if (id == 0x040108) return unpack_deflate(p, n, out, size, job);
+        if (id == 0x040202) {
+            size_t done{};
+            return unpack_bzip(p, n, out, size, done, job) && done == size;
+        }
+        if (id == 0x30401) return unpack_ppmd(p, n, out, size, data, job);
+        return unpack_raw_lzma(p, n, out, size, data, props, job);
+    }
+};
+struct Block {
+    static constexpr unsigned limit = 8;
+    size_t expanded{};
+    unsigned streams{}, count{}, root{};
+    Digest digest{};
+    const Wire *wire{};
+    Coder nodes[limit]{};
+    Byte edge[limit + 3]{};
+    bool visit(unsigned at, unsigned &seen) const {
+        if (at >= limit) return true;
+        if (seen & (1u << at)) return false;
+        seen |= 1u << at;
+        const auto &node = nodes[at];
+        for (unsigned j = 0; j < node.inputs(); ++j)
+            if (!visit(edge[node.first + j], seen)) return false;
+        return true;
+    }
+    bool parse(Cursor &r, const Wire *packed, unsigned &next, unsigned total) {
+        auto amount = r.integer();
+        if (!amount || amount > limit) return false;
+        count = unsigned(amount);
+        unsigned inputs = 0, bound = 0, consumers = 0;
+        for (unsigned j = 0; j < count; ++j) {
+            nodes[j].first = inputs;
+            if (!nodes[j].parse(r)) return false;
+            inputs += nodes[j].inputs();
+        }
+        unsigned lanes = inputs - count + 1;
+        if (lanes > 4 || lanes > total - next) return false;
+        for (unsigned j = 1; j < count; ++j) {
+            auto in = r.integer(), from = r.integer();
+            if (in >= inputs || from >= count || (bound & (1u << in)) || (consumers & (1u << from)))
+                return false;
+            edge[in] = Byte(from);
+            bound |= 1u << in;
+            consumers |= 1u << from;
+        }
+        wire = packed + next;
+        next += lanes;
+        for (unsigned j = 0; j < lanes; ++j) {
+            auto in = lanes == 1 ? U64(__builtin_ctz(~bound)) : r.integer();
+            if (in >= inputs || (bound & (1u << in))) return false;
+            edge[in] = Byte(limit + j);
+            bound |= 1u << in;
+        }
+        root = __builtin_ctz(~consumers);
+        unsigned seen = 0;
+        return r.ok && visit(root, seen) && seen == (1u << count) - 1;
+    }
+    bool produce(unsigned at, const Byte *input, Byte *out, const Channel &job) const {
+        const auto &node = nodes[at];
+        Buffer sources[4];
+        for (unsigned j = 0; j < node.inputs(); ++j) {
+            auto &src = sources[j];
+            auto index = edge[node.first + j];
+            if (index >= limit) {
+                const auto &stream = wire[index - limit];
+                src.data = input + stream.start;
+                src.size = stream.size;
+                if (!stream.crc.check(src.data, src.size)) return false;
+            } else if (!src.allocate(nodes[index].size) ||
+                       !produce(index, input, src.memory.p, job))
+                return false;
+        }
+        return !job.cancelled() && node.run(sources, out, job);
+    }
+    bool decode(const Byte *input, os::Map &out, const Channel &job) const {
+        return out.get(expanded + 1) && produce(root, input, out.p, job) &&
+               digest.check(out.p, expanded);
     }
 };
 struct Part {
@@ -88,7 +265,7 @@ struct Reader {
     size_t payload, max_expanded, max_member;
     unsigned count{}, entries{};
     U64 expanded{};
-    os::Map a{}, b{};
+    os::Map a{}, b{}, packed_table{};
     Block *blocks{};
     Part *parts{};
     template <class Action> bool digests(Cursor &r, unsigned amount, Action action) {
@@ -102,100 +279,46 @@ struct Reader {
     bool streams(Cursor &r, bool metadata) {
         if (r.byte() != 6) return false;
         auto start = r.integer(), total = r.integer();
-        if (!total || total > (metadata ? 1 : limit) || start > payload || r.byte() != 9)
+        if (!total || total > 4u * (metadata ? 1 : limit) || start > payload || r.byte() != 9)
             return false;
-        count = unsigned(total);
         entries = 0;
         expanded = 0;
-        if (!a.get(count * sizeof(Block))) return false;
-        blocks = ::new (a.p) Block[count]{};
-        for (unsigned i = 0; i < count; ++i) {
-            auto &block = blocks[i];
-            block.start = start;
-            block.packed = r.integer();
-            if (!r.ok || block.packed > payload - start) return false;
-            start += block.packed;
+        if (!packed_table.get(total * sizeof(Wire))) return false;
+        auto *wires = ::new (packed_table.p) Wire[total]{};
+        for (unsigned i = 0; i < total; ++i) {
+            auto &w = wires[i];
+            w.start = start;
+            w.size = r.integer();
+            if (!r.ok || w.size > payload - start) return false;
+            start += w.size;
         }
         auto tag = r.byte();
         if (tag == 10) {
-            if (!digests(r, count, [&](unsigned i, Digest d) { blocks[i].wire = d; })) return false;
+            if (!digests(r, total, [&](unsigned i, Digest d) { wires[i].crc = d; })) return false;
             tag = r.byte();
         }
-        if (tag || r.byte() != 7 || r.byte() != 11 || r.integer() != count || r.byte() != 0)
+        if (tag || r.byte() != 7 || r.byte() != 11) return false;
+        auto folders = r.integer();
+        if (!folders || folders > total || folders > (metadata ? 1 : limit) || r.byte() != 0)
             return false;
-        for (unsigned i = 0; i < count; ++i) {
-            auto coders = r.integer();
-            if (coders < 1 || coders > 4) return false;
-            auto &block = blocks[i];
-            block.filter_count = coders - 1;
-            unsigned flags = r.byte(), width = flags & 15;
-            if ((flags & 0xd0) || !width || width > 4) return false;
-            for (unsigned j = 0; j < width; ++j) block.codec = (block.codec << 8) | r.byte();
-            if (flags & 32) {
-                auto n = r.integer();
-                if (n > 5) return false;
-                block.props = n;
-                block.properties = r.take(n);
-            }
-            if (!r.ok || !((block.codec == 0x21 && block.props == 1) ||
-                           (block.codec == 0x30101 && block.props == 5) ||
-                           (!block.props &&
-                            (!block.codec || block.codec == 0x040202 || block.codec == 0x040108))))
-                return false;
-            for (unsigned j = 0; j < block.filter_count; ++j) {
-                unsigned code = 0;
-                flags = r.byte();
-                width = flags & 15;
-                if ((flags & 0xd0) || !width || width > 4) return false;
-                for (unsigned k = 0; k < width; ++k) code = (code << 8) | r.byte();
-                auto size = flags & 32 ? r.integer() : 0;
-                if (size > 4) return false;
-                auto data = r.take(size);
-                switch (code) {
-                case 0x03030103:
-                    code = 4;
-                    break;
-                case 0x03030205:
-                    code = 5;
-                    break;
-                case 0x03030401:
-                    code = 6;
-                    break;
-                case 0x03030501:
-                    code = 7;
-                    break;
-                case 0x03030701:
-                    code = 8;
-                    break;
-                case 0x03030805:
-                    code = 9;
-                    break;
-                case 3:
-                case 10:
-                    break;
-                default:
-                    return false;
-                }
-                if (!r.ok || !block.filters[j].configure(code, data, size)) return false;
-            }
-            // Each filter must consume only the preceding coder's single output.
-            unsigned seen = 0;
-            for (unsigned j = 0; j < block.filter_count; ++j) {
-                auto in = r.integer(), out = r.integer();
-                if (out >= block.filter_count || in != out + 1 || (seen & (1u << out)))
-                    return false;
-                seen |= 1u << out;
-            }
-        }
-        if (r.byte() != 12) return false;
+        count = unsigned(folders);
+        if (!a.get(count * sizeof(Block))) return false;
+        blocks = ::new (a.p) Block[count]{};
+        unsigned next = 0;
+        for (unsigned i = 0; i < count; ++i)
+            if (!blocks[i].parse(r, wires, next, total)) return false;
+        if (next != total || r.byte() != 12) return false;
         auto bound = metadata ? size_t(16) << 20 : max_expanded;
         for (unsigned i = 0; i < count; ++i) {
-            auto n = r.integer();
-            if (!r.ok || n > bound - expanded) return false;
-            expanded += n;
-            blocks[i].expanded = n;
-            for (unsigned j = 0; j < blocks[i].filter_count; ++j)
-                if (r.integer() != n || !r.ok) return false;
+            auto &block = blocks[i];
+            for (unsigned j = 0; j < block.count; ++j) {
+                auto n = r.integer();
+                if (!r.ok || n > bound) return false;
+                block.nodes[j].size = n;
+            }
+            block.expanded = block.nodes[block.root].size;
+            if (block.expanded > bound - expanded) return false;
+            expanded += block.expanded;
         }
         tag = r.byte();
         if (tag == 10) {

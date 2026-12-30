@@ -157,7 +157,7 @@ inline size_t archive_suffix(View name) {
     for (auto extension :
          {View(".zip"), View(".tar"), View(".tar.gz"), View(".tgz"), View(".tar.xz"), View(".txz"),
           View(".7z"), View(".tar.zst"), View(".tar.zstd"), View(".tzst"), View(".tar.bz2"),
-          View(".tbz"), View(".tbz2")})
+          View(".tbz"), View(".tbz2"), View(".tar.lz4"), View(".tlz4")})
         if (name.ends_with(extension)) return extension.size();
     return 0;
 }
