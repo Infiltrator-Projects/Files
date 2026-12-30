@@ -153,12 +153,15 @@ long zip_write(int input, const char *name, int stage, Channel &channel, int ori
 long read_document(int fd, View member, os::Map &document);
 long zip_read(int input, const char *name, int stage, Channel &channel, View member, View password);
 long archive_list(const Source &source, Channel &channel, Text<32768> &dest);
-inline size_t archive_suffix(View name) {
+inline size_t archive_suffix(View name, bool include_aliases = true) {
     for (auto extension :
-         {View(".zip"), View(".tar"), View(".tar.gz"), View(".tgz"), View(".tar.xz"), View(".txz"),
-          View(".7z"), View(".tar.zst"), View(".tar.zstd"), View(".tzst"), View(".tar.bz2"),
-          View(".tbz"), View(".tbz2"), View(".tar.lz4"), View(".tlz4")})
+         {View(".zip"), View(".tar"), View(".tar.gz"), View(".tgz"), View(".tar.xz"), View(".7z"),
+          View(".tar.zst"), View(".tar.bz2"), View(".tbz")})
         if (name.ends_with(extension)) return extension.size();
+    if (include_aliases)
+        for (auto extension : {View(".txz"), View(".tar.zstd"), View(".tzst"), View(".tbz2"),
+                               View(".tar.lz4"), View(".tlz4")})
+            if (name.ends_with(extension)) return extension.size();
     return 0;
 }
 } // namespace files

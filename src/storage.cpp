@@ -572,7 +572,11 @@ long plan_all(const Request &r, Plan *plans, Channel &progress, Outcome *evidenc
             p.output = join(r.destination, base(r.member));
             break;
         case Op::Extract: {
-            auto stem = part(name, 0, name.size() - archive_suffix(name));
+            // Keep the original folder naming contract. Beside the archive itself,
+            // strip the extra recognised suffixes to avoid targeting the input.
+            bool beside = r.destination.view() == parent(s.path);
+            size_t suffix = archive_suffix(name, beside);
+            auto stem = suffix == name.size() ? name : part(name, 0, name.size() - suffix);
             p.output = join(r.destination, stem);
             break;
         }
