@@ -2,9 +2,11 @@
 """CI-only. Exercise a live HTTP connection, a real FUSE mount and the production ELF."""
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+import faulthandler
 import os
 import pty
 import select
+import signal
 import socket
 import subprocess
 import sys
@@ -12,6 +14,12 @@ import tempfile
 import threading
 import time
 
+def timeout(signum, frame):
+    raise TimeoutError("WebDAV fixture exceeded its time allowance")
+
+
+signal.signal(signal.SIGTERM, timeout)
+faulthandler.dump_traceback_later(100)
 exe = Path(sys.argv[1]).resolve(strict=True)
 contents = bytes(range(256)) * 32768
 tripped = threading.Event()
@@ -126,6 +134,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
             os.close(master)
 
     url = f"http://127.0.0.1:{server.server_port}/"
+    print("Starting isolated WebDAV and waiting for FUSE")
     provider = subprocess.Popen(["rclone", "mount", ":webdav:", folder, "--webdav-url", url,
                                  "--webdav-vendor", "other", "--config", "/dev/null",
                                  "--read-only", "--vfs-cache-mode", "off", "--dir-cache-time", "0s",
@@ -136,19 +145,24 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         while not folder.is_mount():
             assert provider.poll() is None and time.monotonic() < deadline, "FUSE mount unavailable"
             time.sleep(.1)
+        print("Reading the initial WebDAV listing")
         assert b"sample.txt" in run("--list", folder).stdout
+        print("Interrupting enumeration")
         Remote.mode = "drop-list"
         r = run("--list", folder, fail=True)
         assert tripped.is_set() and b"Incomplete listing" in r.stderr
         tripped.clear()
+        print("Interrupting file read")
         Remote.mode = "drop-read"
         assert b"sample.txt" in run("--list", folder).stdout
         failed = copy(True)
         assert tripped.is_set() and b"sample.txt" in failed.stderr and not any(out.iterdir())
         assert not run("--pending").stdout
         Remote.mode = "online"
+        print("Retrying against the restored connection")
         copy(False)
         assert (out/"sample.txt").read_bytes() == contents
+        print("Stalling enumeration with a live input loop")
         stalled_shell()
         print("Passed mounted WebDAV, disconnect during listing and in-flight read, cleanup and verified retry")
     finally:
@@ -162,3 +176,4 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         if folder.is_mount():
             subprocess.run(["fusermount3", "-u", folder], check=True)
         server.shutdown()
+        faulthandler.cancel_dump_traceback_later()

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Check review coverage against the original text, independently of test results."""
 from collections import Counter
+import ast
 import hashlib
 from pathlib import Path
 import re
@@ -42,6 +43,60 @@ def check_core_review(reviews):
     print("Reconciled all 27 original Core gaps with the review ledger", dict(totals))
 
 
+def check_followup(reviews):
+    # Pin the actual 127 Limited + 15 Platform rows at 0f656a2. Changing
+    # an assessment must never shrink or redefine the comparison cohort.
+    previous = []
+    now = Counter()
+    for n, old, new, evidence, scope in rows("core-review.tsv", [
+            "v0.1.61 line", "Previous", "Review", "Evidence", "Scope or outstanding work"]):
+        previous.append(f"{n}\t{old}\n")
+        require(new == reviews.get(n) and new in ("Local", "Limited", "Platform"),
+                f"Stale Core follow-up at {n}")
+        paths = evidence.split()
+        require(paths and all(path.startswith(("src/", "tests/")) and
+                              ".." not in Path(path).parts and (ROOT/path).is_file()
+                              for path in paths), f"Missing evidence at {n}")
+        require(len(scope.strip()) >= 30, f"Missing scope at {n}")
+        now[new] += 1
+    digest = hashlib.sha256("".join(previous).encode()).hexdigest()
+    require(digest == "783b7013c05a575edba9dcb3ecb375ad1c7700e27ad062278bd9a566d815a7b9",
+            "The original 142 Core rows or previous classifications changed")
+    totals = Counter(reviews.values())
+    row = f"| Core | {totals['Local']} | {totals['Limited']} | {totals['Open']} | {totals['Platform']} | {len(reviews)} |"
+    require(row in (ROOT/"QUALIFICATION.md").read_text(), "Stale Core qualification totals")
+    print("Reconciled 142 Core follow-up rows with evidence", dict(now))
+
+
+def check_messages():
+    # Adjacent C++ string literals may wrap across lines. Check UI labels,
+    # never translate user data, URI fields or protocol constants.
+    literal = r'"(?:[^"\\\n]|\\.)*"'
+    sequence = literal + r'(?:\s*' + literal + ')*'
+
+    def decode(key):
+        return "".join(ast.literal_eval(piece) for piece in re.findall(literal, key))
+
+    def source(name):
+        return (ROOT/"src"/(name+".cpp")).read_text(encoding="utf-8")
+
+    language = source("language").split("german[] = {", 1)[1].split("};", 1)[0]
+    pairs = re.findall(r'\{\s*('+sequence+r')\s*,\s*('+sequence+r')\s*\}', language)
+    translated = {decode(key) for key, value in pairs if decode(value).strip()}
+    actions = source("input").split("actions_list[] = {", 1)[1].split("};", 1)[0]
+    labels = [decode(key).split("  ", 1)[0] for key in re.findall(sequence, actions)]
+    require(len(labels) >= 30, "Could not read action menu")
+    required = set(labels)
+    for cpp in (ROOT/"src").glob("*.cpp"):
+        if cpp.name == "language.cpp":
+            continue
+        calls = r'\b(?:tr|notice)\(\s*('+sequence+r')\s*\)'
+        required.update(decode(key) for key in re.findall(calls, cpp.read_text(encoding="utf-8")))
+    missing = sorted(required-translated)
+    require(not missing, f"Missing German UI labels {missing!r}")
+    print(f"Verified {len(required)} direct UI keys and menu labels in the Common catalogue")
+
+
 def check():
     data = (ROOT / "docs" / "FEATURES.md").read_bytes()
     body = data[data.index(b"# 1. Product shell and session model"):]
@@ -74,6 +129,8 @@ def check():
         if category == "CORE":
             core[number] = review
     check_core_review(core)
+    check_followup(core)
+    check_messages()
     print(f"Reviewed {len(spec)} requirements across 35 sections, including release sequencing.")
     print("Review categories, not test results", dict(sorted(counts.items())))
     providers = list(rows("providers.tsv", ["Repository", "Revision", "Common", "ELF_bytes", "Undefined"]))

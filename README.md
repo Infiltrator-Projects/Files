@@ -1,6 +1,6 @@
 # Files for InfiltratorOS
 
-This branch is an experimental C++20 file manager for Linux amd64. It keeps the original project's history and product catalogue. The [qualification report](QUALIFICATION.md) records the comparison with the released line and the [implementation review](REWRITE.md) explains the design. The [27 Core functions](CORE.md) have a separate operating guide with evidence and limits for each original requirement.
+This branch is an experimental C++20 file manager for Linux amd64. It keeps the original project's history and product catalogue. The [qualification report](QUALIFICATION.md) records the comparison with the released line and the [implementation review](REWRITE.md) explains the design. The [Core guide](CORE.md) covers the original 27 missing functions and the [follow-up review](tests/core-review.tsv) records the evidence and remaining limits for 142 requirements.
 
 The application runs directly on Linux with no dynamic loader, shared library imports, third-party libraries or Debian package dependencies. The build compiles the pinned first-party [Common sources](https://github.com/Infiltrator-Projects/Libraries/tree/40229eeab44333eb49039826aca43e6e70e5259b) into Files. A graphical window uses an existing local X11 or XWayland display. Text mode and command-line operations work without a display server. Opening a document or terminal explicitly starts an installed application. Files performs file operations, previews and archive processing itself. Optional host services provide device authorisation, remote mounts, notifications and graphical accessibility through direct D-Bus requests. Those functions need their respective services.
 
@@ -28,14 +28,15 @@ These shortcuts refer to the graphical window. F12 lists actions. Terminal suppo
 | Open a folder, reveal a hit or use a file association | Enter |
 | Back, forward, parent, location, refresh | Alt+Left, Alt+Right, Backspace, Ctrl+L, F5 |
 | New tab, close, reopen, duplicate | Ctrl+T, Ctrl+W, Ctrl+Shift+T, Ctrl+Shift+D |
-| Switch or reorder tabs | Ctrl+PageUp or PageDown, add Shift to reorder |
+| Switch or reorder tabs | Ctrl+Tab or Ctrl+PageUp or PageDown, add Shift to the page keys to reorder |
 | New window here, selected folder in new window, move tab between windows | Alt+W, Ctrl+Shift+W, Alt+Shift+W |
-| Split or join, change active pane | F9, Tab |
+| Split or join, move focus between panes and controls | F9, Tab and Shift+Tab |
 | Details, icons, compact, gallery | Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+9 |
 | Sort by name, size, modified time, type or creation time | Ctrl+4 through Ctrl+8 |
 | Folders first, extensions, hidden entries, sidebar | Ctrl+G, Ctrl+I, Ctrl+H, Ctrl+B |
 | Click policy, save default view, thumbnail policy, columns, folder opening policy | Alt+1 through Alt+5 |
-| Preview pane, quick look, properties, theme | Alt+P, F3, Alt+Enter, F10 |
+| Thumbnail size, group by kind or size | Alt+6, Alt+7 |
+| Preview pane, quick look, properties, theme, System Settings | Alt+P, F3, Alt+Enter, F10, Shift+F10 |
 | Bookmark folder, pin item, edit label, clear Recent | Ctrl+D, Alt+B, Alt+D, Alt+R |
 | Mark, extend, mark all, select by pattern, invert | Insert, Shift+arrows, Ctrl+A, Alt+S, Alt+I |
 | New folder, empty file, sparse file, template | F7, Ctrl+N, Ctrl+S, Alt+N |
@@ -45,7 +46,8 @@ These shortcuts refer to the graphical window. F12 lists actions. Terminal suppo
 | Transfers, pause or resume, cancel active work | Ctrl+Shift+P, Space, Esc |
 | Trash, restore, undo last single Trash, empty Trash | F8, Ctrl+U, Ctrl+Shift+U, Alt+Delete |
 | Permanent deletion, edit ordinary permissions, set numeric UID and GID | Shift+Delete, Ctrl+M, Alt+O |
-| Create ZIP, extract archive | Ctrl+Z, Ctrl+E |
+| Edit access ACL, edit default directory ACL | Alt+Y, Alt+Shift+Y |
+| Create ZIP, create TAR, extract archive | Ctrl+Z, Ctrl+Shift+Z, Ctrl+E |
 | Add to existing ZIP, copy a named member from an archive | Alt+Z, Alt+A |
 | Toggle index root, search all indexed roots | Alt+U, Alt+X |
 | Compare two marked files, calculate hash or tree size, verify hash | F11, Alt+H, Alt+V |
@@ -55,21 +57,26 @@ These shortcuts refer to the graphical window. F12 lists actions. Terminal suppo
 
 Alt+5 cycles between the current pane, a new tab and a new window. Alt+Shift+W sends the tab to the next available window in this Files session. With two or more tabs it can also create a new window. The transfer keeps pane histories and view state. File operations stay in their originating window.
 
+When dragging between Files windows, panes or tabs, Ctrl requests a copy, Shift requests a move and Ctrl+Shift requests a symbolic link. Check the destination and operation in the confirmation before proceeding.
+
+Open With uses Ctrl+Enter to save a default after a successful launch. When Files recognises a program, Enter or V previews it. The R action is offered only when the ownership, location, permissions and origin checks permit execution.
+
 Ctrl+L or `--connect URI` accepts supported SMB, SFTP and secure WebDAV locations without embedded credentials. The desktop manages authentication. Use `--providers` to inspect the versioned thumbnail registry. The [operating guide](CORE.md) covers provider registration, device actions, password prompts for traditional encrypted ZIP input, desktop fonts and locale settings.
 
 The optional terminal action reads `TERMINAL` as an absolute executable path without arguments, defaulting to `/usr/bin/x-terminal-emulator`. The child changes to the verified directory before executing the application. No shell interprets the folder name.
 
 ## Search and organisation
 
-Use Ctrl+F for the current folder, F4 to search below it and Alt+F to search the selected folder. Alt+Q stores a search and Alt+G recalls one. The command line accepts `--find ROOT QUERY`, `--save-search NAME ROOT QUERY`, `--search NAME` and `--drop-search NAME`.
+Use Ctrl+F for the current folder, F4 to search below it and Alt+F to search the focused folder or up to 32 marked folders. Alt+Q stores a search and Alt+G recalls one. The command line accepts `--find ROOT QUERY`, `--find-in QUERY ROOT...`, `--save-search NAME ROOT QUERY`, `--search NAME` and `--drop-search NAME`.
 
-Use `--index-add PATH` to include a folder and `--index-remove PATH` to stop indexing it. `--indexed QUERY` refreshes all configured roots before searching. `--index-refresh` reports the directories scanned and reused. `--index-rebuild` discards cached directory names and rescans. Choose separate, non-overlapping roots.
+Use `--index-add PATH` to include a folder and `--index-remove PATH` to stop indexing it. `--indexed QUERY` refreshes all configured roots before searching. `--index-refresh` reports the directories scanned and reused. `--index-clear` discards derived names and keeps the configured roots. `--index-rebuild` also rescans. Choose separate, non-overlapping roots.
 
 | Query | Meaning |
 | --- | --- |
 | `report`, `=report`, `*.txt` | Substring, exact name, filename pattern |
 | `dir:work`, `file:notes`, `tag:tax` | Filter by kind or tag |
-| `text:needle`, `case:Report` | Search bounded UTF-8 content or match case in a name |
+| `type:text/plain`, `in:Work`, `collection:tax` | Filter by type, location or tag-based collection |
+| `text:needle`, `case:Report` | Search bounded UTF-8 or supported document text, or match case in a name |
 | `>4096`, `<4096`, `uid:1000` | Size in bytes or owner ID |
 | `since:1704067200`, `before:1704067200` | Modification time in Unix seconds |
 | `dup:` or `dup:report` | Find duplicate files, optionally restricting names |
@@ -83,6 +90,8 @@ Ctrl+P toggles a folder exclusion for search and Recent. The policy lives in `$X
 A batch checks sources and destination conflicts before publishing. Copy and move stop on a collision by default. Keep both, skip and replace are explicit choices. Replacing a folder replaces its entire contents. `--file copy --merge SOURCE_FOLDER PARENT` adds missing entries to the same-named folder after checking for conflicting leaves. Completed publications remain visible if a later item fails.
 
 Strict copies check data and supported metadata. If a destination cannot preserve them, `--file copy --contents SOURCE DIRECTORY` explicitly requests a private, data-only copy. It omits source mode, timestamps, owner, ACLs, extended attributes and hard-link relationships. It refuses links and destinations that cannot provide private non-executable files. This option cannot remove the source.
+
+The status line separates known byte totals, work so far and flushing to disk. On failure Files shows the action, error number, completion count and available recovery paths. R retries remaining work only when a retry is safe. A published result or retained private object may require inspection. Ctrl+Shift+P shows the active and queued jobs.
 
 `--pending` inspects unfinished operations. Exit 2 means records remain and exit 1 indicates an inspection error. Files never automatically retries an interrupted mutation. The journal provides evidence for recovery. A power failure can still leave a partial operation.
 
