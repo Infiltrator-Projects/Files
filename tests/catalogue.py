@@ -25,6 +25,23 @@ def rows(filename, heading):
         yield columns
 
 
+def check_core_review(reviews):
+    # Original Core rows classified as Open at revision 194f59a.
+    original = {169, 333, 358, 464, 465, 466, 467, 491, 515, 516, 545, 598, 599,
+                600, 640, 643, 644, 654, 678, 679, 680, 696, 708, 710, 711, 732, 776}
+    content = (ROOT / "CORE.md").read_text(encoding="utf-8")
+    items = re.findall(r"^\| (\d+) \| (\w+) \| (.+) \|$", content, re.MULTILINE)
+    require(Counter(int(n) for n, _, _ in items) == Counter(original),
+            "Missing, duplicate or unexpected rows in the Core review")
+    for number, classification, evidence in items:
+        require(reviews.get(number) == classification, f"Stale Core review at {number}")
+        require(evidence.strip(), f"Missing review notes at {number}")
+    for path in re.findall(r"\]\(((?:src|tests|\.github)/[^)]+)\)", content):
+        require((ROOT / path).is_file(), f"Missing Core evidence file {path}")
+    totals = Counter(classification for _, classification, _ in items)
+    print("Reconciled all 27 original Core gaps with the review ledger", dict(totals))
+
+
 def check():
     data = (ROOT / "docs" / "FEATURES.md").read_bytes()
     body = data[data.index(b"# 1. Product shell and session model"):]
@@ -46,6 +63,7 @@ def check():
     ledger = rows("requirements.tsv", ["v0.1.61 line", "Section", "Class", "Review",
                                        "Original requirement"])
     counts = Counter()
+    core = {}
     for expected, entry in zip(spec, ledger, strict=True):
         number, section, category, review, description = entry
         require((number, section, category, description) == expected,
@@ -53,6 +71,9 @@ def check():
         allowed = {SEPARATE[category]} if category in SEPARATE else {"Local", "Limited", "Platform", "Open"}
         require(review in allowed, f"Bad review class at line {number}")
         counts[review] += 1
+        if category == "CORE":
+            core[number] = review
+    check_core_review(core)
     print(f"Reviewed {len(spec)} requirements across 35 sections, including release sequencing.")
     print("Review categories, not test results", dict(sorted(counts.items())))
     providers = list(rows("providers.tsv", ["Repository", "Revision", "Common", "ELF_bytes", "Undefined"]))

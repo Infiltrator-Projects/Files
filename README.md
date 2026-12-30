@@ -1,8 +1,8 @@
 # Files for InfiltratorOS
 
-This branch is an experimental C++20 file manager for Linux amd64. It keeps the original project's history and product catalogue. The [qualification report](QUALIFICATION.md) records the comparison with the released line and the [implementation review](REWRITE.md) explains the design.
+This branch is an experimental C++20 file manager for Linux amd64. It keeps the original project's history and product catalogue. The [qualification report](QUALIFICATION.md) records the comparison with the released line and the [implementation review](REWRITE.md) explains the design. The [27 Core functions](CORE.md) have a separate operating guide with evidence and limits for each original requirement.
 
-The application runs directly on Linux with no dynamic loader, shared library imports, third-party libraries or Debian package dependencies. The build compiles the pinned first-party [Common sources](https://github.com/Infiltrator-Projects/Libraries/tree/40229eeab44333eb49039826aca43e6e70e5259b) into Files. A graphical window uses an existing local X11 or XWayland display. Text mode and command-line operations work without a display server. Opening a document or terminal explicitly starts an installed application. Files performs file operations, previews and archive processing itself.
+The application runs directly on Linux with no dynamic loader, shared library imports, third-party libraries or Debian package dependencies. The build compiles the pinned first-party [Common sources](https://github.com/Infiltrator-Projects/Libraries/tree/40229eeab44333eb49039826aca43e6e70e5259b) into Files. A graphical window uses an existing local X11 or XWayland display. Text mode and command-line operations work without a display server. Opening a document or terminal explicitly starts an installed application. Files performs file operations, previews and archive processing itself. Optional host services provide device authorisation, remote mounts, notifications and graphical accessibility through direct D-Bus requests. Those functions need their respective services.
 
 ## Build a trial
 
@@ -19,7 +19,7 @@ Run from the build directory to leave an installed copy alone. Both packages ins
 
 ## Use Files
 
-Open folders, files or local `file:///` URIs as arguments. Files reveals a file in its parent. With no arguments it restores its last saved workspace or opens Computer. `--terminal` starts the keyboard interface. `--snapshot PATH` prints a text rendering. `--help` lists the command-line operations.
+Open folders, files or local `file:///` URIs as arguments. Files reveals a file in its parent. With no arguments it restores its last saved workspace or opens Computer. `--terminal` starts the keyboard interface. `--accessible PATH` emits plain focus and operation updates. `--accessibility-tree PATH` prints named controls and rows. `--snapshot PATH` prints a text rendering. `--help` lists the command-line operations.
 
 These shortcuts refer to the graphical window. F12 lists actions. Terminal support varies with the keys your terminal sends.
 
@@ -44,19 +44,26 @@ These shortcuts refer to the graphical window. F12 lists actions. Terminal suppo
 | Copy paths or URIs as text | Ctrl+Shift+C or Ctrl+Alt+C |
 | Transfers, pause or resume, cancel active work | Ctrl+Shift+P, Space, Esc |
 | Trash, restore, undo last single Trash, empty Trash | F8, Ctrl+U, Ctrl+Shift+U, Alt+Delete |
-| Permanent deletion, edit ordinary permissions | Shift+Delete, Ctrl+M |
+| Permanent deletion, edit ordinary permissions, set numeric UID and GID | Shift+Delete, Ctrl+M, Alt+O |
 | Create ZIP, extract archive | Ctrl+Z, Ctrl+E |
+| Add to existing ZIP, copy a named member from an archive | Alt+Z, Alt+A |
+| Toggle index root, search all indexed roots | Alt+U, Alt+X |
 | Compare two marked files, calculate hash or tree size, verify hash | F11, Alt+H, Alt+V |
 | Open with, terminal here, terminal in selected folder | Ctrl+O, Alt+E, Alt+Shift+E |
-| Inspect removable media, help, exit window | Alt+J, F1, Ctrl+Q |
+| Choose a device, then mount, unmount, eject or power off | Alt+J, then M, U, E or P |
+| Help, exit window | F1, Ctrl+Q |
 
 Alt+5 cycles between the current pane, a new tab and a new window. Alt+Shift+W sends the tab to the next available window in this Files session. With two or more tabs it can also create a new window. The transfer keeps pane histories and view state. File operations stay in their originating window.
+
+Ctrl+L or `--connect URI` accepts supported SMB, SFTP and secure WebDAV locations without embedded credentials. The desktop manages authentication. Use `--providers` to inspect the versioned thumbnail registry. The [operating guide](CORE.md) covers provider registration, device actions, password prompts for traditional encrypted ZIP input, desktop fonts and locale settings.
 
 The optional terminal action reads `TERMINAL` as an absolute executable path without arguments, defaulting to `/usr/bin/x-terminal-emulator`. The child changes to the verified directory before executing the application. No shell interprets the folder name.
 
 ## Search and organisation
 
 Use Ctrl+F for the current folder, F4 to search below it and Alt+F to search the selected folder. Alt+Q stores a search and Alt+G recalls one. The command line accepts `--find ROOT QUERY`, `--save-search NAME ROOT QUERY`, `--search NAME` and `--drop-search NAME`.
+
+Use `--index-add PATH` to include a folder and `--index-remove PATH` to stop indexing it. `--indexed QUERY` refreshes all configured roots before searching. `--index-refresh` reports the directories scanned and reused. `--index-rebuild` discards cached directory names and rescans. Choose separate, non-overlapping roots.
 
 | Query | Meaning |
 | --- | --- |

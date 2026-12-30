@@ -219,3 +219,32 @@ with tempfile.TemporaryDirectory() as tmp:
             assert b"public-test-string" not in item.read_bytes()
             assert b"invalid-test-string" not in item.read_bytes()
     print("Passed encrypted ZIP prompt, no echo, rejection, restoration and no saved password")
+
+# Choose names that also occur as UI messages. Changing the language must
+# leave the saved key, query, result filenames and index roots intact.
+with tempfile.TemporaryDirectory() as tmp:
+    root = Path(tmp)
+    env = dict(HOME=tmp, PATH="/absent", XDG_STATE_HOME=tmp+"/state", XDG_CONFIG_HOME=tmp+"/cfg")
+    directories = [root/f"Vol {i:02d}" for i in range(33)]
+    for i, folder in enumerate(directories):
+        folder.mkdir()
+        (folder/"Home").write_text("Zürich 日本語", encoding="utf-8")
+        (folder/"Datei").write_text("Ordner", encoding="utf-8")
+        run("--index-add", folder, ok=i < 32)
+    assert "Scanned 32, reused 0" in run("--index-rebuild")
+    assert "Scanned 0, reused 32" in run("--index-refresh")
+    assert set(run("--indexed", "=Home").splitlines()) == {str(d/"Home") for d in directories[:32]}
+    assert len(run("--indexed", "text:Zürich").splitlines()) == 32
+    run("--index-remove", directories[1])
+    run("--index-add", directories[32])
+    expected = {str(d/"Home") for d in directories if d != directories[1]}
+    assert set(run("--indexed", "=Home").splitlines()) == expected
+    print("Passed 32-root index, overflow refusal, Unicode content and root replacement at capacity")
+
+    run("--save-search", "Home", directories[0], "=Home", locale="de_DE.UTF-8")
+    for language in ("de_DE.UTF-8", "fr_FR.UTF-8", "C"):
+        assert run("--search", "Home", locale=language).strip() == str(directories[0]/"Home")
+        run("--search", "Persönlicher Ordner", locale=language, ok=False)
+    tree = run("--accessibility-tree", directories[0], locale="de_DE.UTF-8")
+    assert "Listeneintrag  Home" in tree and "Listeneintrag  Datei" in tree and "fokussiert" in tree
+    print("Passed saved search identity and literal filenames across locales")

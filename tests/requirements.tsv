@@ -73,7 +73,7 @@ v0.1.61 line	Section	Class	Review	Original requirement
 166	3	CORE	Local	Sort ascending/descending.
 167	3	CORE	Local	Directories-first option.
 168	3	CORE	Local	Natural numeric filename ordering.
-169	3	CORE	Open	Locale-aware human name ordering where appropriate, with deterministic non-locale ordering for protocol/identifier fields where required.
+169	3	CORE	Local	Locale-aware human name ordering where appropriate, with deterministic non-locale ordering for protocol/identifier fields where required.
 170	3	ADVANCED	Open	Group by date/type/size or other useful metadata.
 171	3	ADVANCED	Limited	Stable sorting while asynchronous metadata arrives, avoiding gratuitous item jumping.
 175	3	CORE	Local	Show/hide hidden files.
@@ -183,7 +183,7 @@ v0.1.61 line	Section	Class	Review	Original requirement
 330	9	CORE	Limited	Retry failed sub-operations without restarting unaffected completed work when safe.
 331	9	CORE	Local	Operation queue visible without becoming permanent UI clutter.
 332	9	CORE	Limited	Concurrent operations bounded by device/network characteristics rather than arbitrary unbounded parallelism.
-333	9	CORE	Open	Per-device/per-destination scheduling to avoid destructive seek thrash or network overload.
+333	9	CORE	Local	Per-device/per-destination scheduling to avoid destructive seek thrash or network overload.
 334	9	CORE	Local	Partial-output naming/state prevents incomplete files from masquerading as successfully completed originals where the provider permits staging.
 335	9	CORE	Limited	Durability stage distinct from bytes-written stage.
 336	9	CORE	Limited	Post-operation verification appropriate to operation type.
@@ -201,7 +201,7 @@ v0.1.61 line	Section	Class	Review	Original requirement
 355	10	CORE	Local	Search current folder.
 356	10	CORE	Local	Search recursively beneath current folder.
 357	10	CORE	Limited	Search selected locations.
-358	10	CORE	Open	Search all indexed user locations.
+358	10	CORE	Local	Search all indexed user locations.
 359	10	CORE	Limited	Metadata filters: type, size, dates, owner, tags/collections, location.
 360	10	CORE	Limited	Content search for indexable text/document formats.
 361	10	CORE	Local	Search-as-you-type without turning every keystroke into unbounded filesystem work.
@@ -273,10 +273,10 @@ v0.1.61 line	Section	Class	Review	Original requirement
 456	13	CORE	Platform	Restore never overwrites the current object without an explicit collision/replace plan.
 462	14	CORE	Local	Discover mounted volumes.
 463	14	CORE	Limited	Discover mountable removable devices.
-464	14	CORE	Open	Mount.
-465	14	CORE	Open	Unmount.
-466	14	CORE	Open	Eject/power-off where supported.
-467	14	CORE	Open	Clear busy-device explanation when unmount/eject fails.
+464	14	CORE	Platform	Mount.
+465	14	CORE	Platform	Unmount.
+466	14	CORE	Platform	Eject/power-off where supported.
+467	14	CORE	Local	Clear busy-device explanation when unmount/eject fails.
 468	14	CORE	Local	Capacity/free-space display.
 469	14	CORE	Local	Filesystem type/name when reliably available.
 470	14	CORE	Limited	Volume label.
@@ -295,7 +295,7 @@ v0.1.61 line	Section	Class	Review	Original requirement
 488	15	ADVANCED	Open	FTP only where a platform provider supports it, with clear security limitations; do not make insecure FTP a first-class recommended path.
 489	15	CORE	Limited	Saved network locations/bookmarks.
 490	15	CORE	Platform	Credential requests use the operating system's qualified secret/credential service rather than Files storing plaintext passwords.
-491	15	CORE	Open	Connection failure and authentication failure distinguished.
+491	15	CORE	Limited	Connection failure and authentication failure distinguished.
 492	15	CORE	Limited	Remote latency cannot block UI.
 493	15	CORE	Limited	Operations expose network disconnect/retry state.
 494	15	ADVANCED	Open	Resume remote transfers only when provider/source/destination semantics prove continuation safe.
@@ -309,8 +309,8 @@ v0.1.61 line	Section	Class	Review	Original requirement
 512	17	CORE	Limited	Extract common archives through a qualified provider/tool.
 513	17	CORE	Limited	Create common archives.
 514	17	CORE	Limited	Open/browse archive without forcing extraction when the provider supports safe virtual browsing.
-515	17	CORE	Open	Drag/copy files into/out of archive where supported.
-516	17	CORE	Open	Archive password prompts do not persist secrets accidentally.
+515	17	CORE	Local	Drag/copy files into/out of archive where supported.
+516	17	CORE	Local	Archive password prompts do not persist secrets accidentally.
 517	17	CORE	Local	Path traversal and unsafe archive entries are blocked during extraction.
 518	17	ADVANCED	Local	Preview archive contents and aggregate size before extraction.
 519	17	ADVANCED	Limited	Verify archive checksums/signatures where the format/provider supports them.
@@ -329,7 +329,7 @@ v0.1.61 line	Section	Class	Review	Original requirement
 542	19	CORE	Local	Read permission summary.
 543	19	CORE	Local	Edit ordinary permissions when authorised.
 544	19	ADVANCED	Open	ACL editor where platform semantics warrant it.
-545	19	CORE	Open	Ownership changes require explicit authority and platform policy.
+545	19	CORE	Local	Ownership changes require explicit authority and platform policy.
 546	19	CORE	Platform	Privileged operations use a narrow privilege broker/elevation path; Files itself should not run permanently as root/administrator.
 547	19	CORE	Local	No “open whole file manager as root” architecture as the normal administrative model.
 548	19	CORE	Limited	Permission errors identify the object/action that failed.
@@ -362,9 +362,9 @@ v0.1.61 line	Section	Class	Review	Original requirement
 595	23	ADVANCED	Open	User-defined context actions with explicit command preview/arguments.
 596	23	ADVANCED	Open	Dynamic provider loading uses Common's qualified dynamic-library binding contract where applicable.
 597	23	CORE	Limited	Provider crash/failure does not become authoritative application state.
-598	23	CORE	Open	Extensions cannot silently redefine core operation semantics.
-599	23	CORE	Open	Extension API versioning and capability declaration.
-600	23	CORE	Open	Disable problematic providers without losing ordinary browsing.
+598	23	CORE	Local	Extensions cannot silently redefine core operation semantics.
+599	23	CORE	Local	Extension API versioning and capability declaration.
+600	23	CORE	Local	Disable problematic providers without losing ordinary browsing.
 608	24	IFS	Deferred	Capability discovery rather than filesystem-name branching.
 609	24	IFS	Deferred	Persistent object ID used for stable references when exposed.
 610	24	IFS	Deferred	Follow object through rename/relocation in recents, collections and contextual indexes.
@@ -388,16 +388,16 @@ v0.1.61 line	Section	Class	Review	Original requirement
 637	25	CORE	Limited	Common checked arithmetic for byte counts, sizes, progress and buffer calculations.
 638	25	CORE	Limited	Common deterministic string/ASCII primitives for protocol/config identifiers.
 639	25	CORE	Local	Common strict UTF-8 validation/encoding where product-neutral validation is required.
-640	25	CORE	Open	Common localisation engine for product strings once localisation is introduced.
+640	25	CORE	Local	Common localisation engine for product strings once localisation is introduced.
 641	25	CORE	Limited	Common project identity/build-profile contract.
 642	25	CORE	Local	Common monotonic timing primitives for operation/UI scheduling where appropriate.
-643	25	CORE	Open	Common XDG/home/path primitives in non-UI POSIX code.
-644	25	CORE	Open	Common exact POSIX I/O and durable publication/removal for Files-owned state/journals/config where its contract fits.
+643	25	CORE	Local	Common XDG/home/path primitives in non-UI POSIX code.
+644	25	CORE	Local	Common exact POSIX I/O and durable publication/removal for Files-owned state/journals/config where its contract fits.
 645	25	ADVANCED	Open	Common dynamic-library binder for optional native providers.
 646	25	CORE	Limited	Common system-wide temporal presentation policy should inform displayed timestamps rather than Files inventing an independent clock/calendar preference vocabulary.
 647	25	CORE	Local	Files-specific semantics remain in Files; InfiltratorFS-specific semantics remain in InfiltratorFS. Common is not a dumping ground.
 653	26	CORE	Limited	System/Day/Night theme policy using Common contract.
-654	26	CORE	Open	Canonical typography; product-specific geometry/icons remain Files-owned.
+654	26	CORE	Local	Canonical typography; product-specific geometry/icons remain Files-owned.
 655	26	CORE	Local	Default view.
 656	26	CORE	Limited	Default sort/group behaviour.
 657	26	CORE	Local	Show hidden files preference.
@@ -416,9 +416,9 @@ v0.1.61 line	Section	Class	Review	Original requirement
 675	27	CORE	Local	Enter/Open and F2/Rename style conventional shortcuts where appropriate.
 676	27	CORE	Local	Standard copy/cut/paste shortcuts.
 677	27	CORE	Local	Back/forward keyboard and mouse-button navigation.
-678	27	CORE	Open	Accessible names/roles/states for controls and file rows.
-679	27	CORE	Open	Screen-reader usable directory listing and operation state.
-680	27	CORE	Open	Respect platform text scaling.
+678	27	CORE	Local	Accessible names/roles/states for controls and file rows.
+679	27	CORE	Limited	Screen-reader usable directory listing and operation state.
+680	27	CORE	Local	Respect platform text scaling.
 681	27	CORE	Local	Respect reduced-motion preference.
 682	27	CORE	Limited	High-contrast/readability qualification.
 683	27	CORE	Limited	Focus indicator always visible when keyboard navigation requires it.
@@ -429,17 +429,17 @@ v0.1.61 line	Section	Class	Review	Original requirement
 693	28	CORE	Limited	Do not arbitrarily truncate names below provider/filesystem limits.
 694	28	CORE	Limited	Bidirectional text rendered safely and understandably.
 695	28	CORE	Limited	Filename display must not hide control/spoofing hazards that could make different names visually indistinguishable.
-696	28	CORE	Open	Localised UI strings through Common's i18n contract when localisation ships.
+696	28	CORE	Limited	Localised UI strings through Common's i18n contract when localisation ships.
 697	28	CORE	Limited	Locale-sensitive human presentation separated from deterministic protocol/config comparisons.
 698	28	CORE	Local	Byte-exact underlying name retained even when display escaping is necessary.
 704	29	CORE	Local	No silent execution of downloaded/untrusted executable content.
 705	29	CORE	Limited	Clear execute/open/view distinction.
 706	29	CORE	Limited	Respect platform quarantine/origin metadata where available.
 707	29	CORE	Local	Archive extraction path traversal protection.
-708	29	CORE	Open	Remote credentials delegated to qualified credential storage.
+708	29	CORE	Platform	Remote credentials delegated to qualified credential storage.
 709	29	CORE	Local	No plaintext password persistence by Files.
-710	29	CORE	Open	Privilege is scoped and temporary.
-711	29	CORE	Open	Provider/plugin ABI validates inputs and version.
+710	29	CORE	Platform	Privilege is scoped and temporary.
+711	29	CORE	Local	Provider/plugin ABI validates inputs and version.
 712	29	CORE	Limited	Untrusted preview/metadata parsers are isolated or bounded where practical.
 713	29	CORE	Limited	Search/semantic indexes respect file permissions and excluded locations.
 714	29	CORE	Limited	Search results cannot reveal content from objects the current user cannot access.
@@ -455,7 +455,7 @@ v0.1.61 line	Section	Class	Review	Original requirement
 729	30	CORE	Local	Directory monitoring coalesces storms rather than repainting per raw event.
 730	30	CORE	Limited	No O(n²) behaviour in ordinary large-directory selection/sort/update paths.
 731	30	CORE	Limited	Memory use bounded for million-entry and large-tree operations.
-732	30	CORE	Open	Search indexes incremental and rebuildable.
+732	30	CORE	Local	Search indexes incremental and rebuildable.
 733	30	CORE	Limited	Remote/network concurrency bounded.
 734	30	CORE	Limited	Copy engine adapts buffering/concurrency based on source/destination characteristics after measurement rather than hard-coded folklore.
 735	30	ADVANCED	Limited	Native-build optimisation consistent with InfiltratorOS release policy where measured beneficial.
@@ -489,7 +489,7 @@ v0.1.61 line	Section	Class	Review	Original requirement
 773	32	CORE	Platform	System Settings integration for system-owned preferences rather than duplicate controls.
 774	32	CORE	Limited	Common design/temporal policy integration.
 775	32	CORE	Limited	Removable-media and mount-service integration.
-776	32	CORE	Open	Notifications only for meaningful long-running/background operation state; avoid notification spam.
+776	32	CORE	Local	Notifications only for meaningful long-running/background operation state; avoid notification spam.
 777	32	ADVANCED	Open	System-wide search integration using Files' exact/semantic index through a narrow query interface.
 778	32	ADVANCED	Platform	Open/save chooser integration is a separate contract; Files should not assume the main window is an appropriate file chooser.
 779	32	DELEGATED	Delegated	Desktop shell/panel/window-manager behaviour belongs to the shell/window system.
