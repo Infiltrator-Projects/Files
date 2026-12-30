@@ -193,7 +193,7 @@ void Browser::display_item(bool preview) {
             body.add(tr("\nMounted at     "))
                 .add(v->root)
                 .add(tr("\nFilesystem     "))
-                .add(v->type)
+                .add(v->type_label)
                 .add(v->read_only ? tr(" (read only)") : "")
                 .add(v->remote ? tr(" (remote)") : "")
                 .add(v->removable ? tr(" (removable)") : "");

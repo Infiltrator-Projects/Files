@@ -4,11 +4,11 @@
 namespace files {
 struct Volume {
     Path root;
-    Name type, label, node;
+    Name type_label, label, node;
     Text<32> device;
     bool named{};
     Line prefix;
-    bool remote{}, read_only{}, removable{}, portable{}, virtual_child{};
+    bool remote{}, read_only{}, removable{}, portable{}, bridge{}, virtual_child{};
 };
 struct Phones {
     static constexpr unsigned limit = 16;
@@ -22,7 +22,7 @@ struct Volumes {
     os::Fd watch;
     unsigned count{};
     bool clipped{};
-    void parse(View line);
+    void parse(View line, View bridge_root = {});
     bool scan();
     bool has_bridge() const;
     void discover(Phones &out) const;

@@ -4,11 +4,13 @@
 
 The rewrite implements the fifteen items below. Retain the release while broader compatibility is being established. The [branch workflow](https://github.com/Infiltrator-Projects/Files/actions?query=branch%3Arewrite%2Fcpp20) builds [main 0.1.85](https://github.com/Infiltrator-Projects/Files/tree/d0bf36c5c6987786c2b6ec398f1a109f9a311bed) alongside the current candidate. Test tools and the original libraries are isolated from the product build. No package is published by this workflow.
 
+The [filesystem boundary review](docs/FILESYSTEM-BOUNDARY.md) records the formatter and mount findings, the differences from main and the independent test provider.
+
 ## Functional comparison with main
 
 | Area | Implementation and reproducible evidence |
 | --- | --- |
-| 1. Format Volume | [Device tests](tests/format.sh) exercise the [Common v2 host](src/format.cpp) on two disposable 2 GB loop partitions. They test an exclusive UDisks2 descriptor, stale identities, invalid choices, mounted targets, cancellation and confirmed formats. With both first-party FAT32 and EXT2 installed, the test selects EXT2 on both a blank partition and one previously formatted as FAT32. [Automatic detection on reused media](#format-volume-on-reused-media) remains unresolved. |
+| 1. Format Volume | [Device tests](tests/format.sh) exercise the [Common v2 host](src/format.cpp) on two disposable 2 GB loop partitions and a 4 MB fixture that checks every byte. They test an exclusive UDisks2 descriptor, stale identities, invalid choices, mounted targets, cancellation and confirmed formats. With both first-party FAT32 and EXT2 installed, the test selects EXT2 on both a blank partition and one previously formatted as FAT32. [Automatic detection on reused media](#format-volume-on-reused-media) remains unresolved. |
 | 2. Bookmarks | Up to 128 entries with labels, identity checks, scrolling, reordering and a context menu. [Display tests](tests/display.sh) save a bookmark from a secondary window and check the primary workspace after that window closes. |
 | 3. Folder views | Up to 128 per-folder modes. When full, a new mode applies to the current pane without evicting earlier preferences. [Migration](src/legacy.cpp) reads the main bookmark, view and appearance files independently of session availability. |
 | 4. Archive member size | The 1 GB per-file boundary is exercised on real data and the metadata check rejects an entry one byte over it. |

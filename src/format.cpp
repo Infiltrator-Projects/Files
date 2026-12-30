@@ -2,7 +2,7 @@
 #include "format.hpp"
 #include "desktop.hpp"
 #include <infiltratr/filesystem_format_choices_v2.h>
-#include <infiltratr/filesystem_media_v2.h>
+#include "format_io.hpp"
 #include <linux/fs.h>
 #include <new>
 
@@ -60,9 +60,10 @@ struct Module {
             auto defaults = reinterpret_cast<const IfsFsFormatProfileOpsV2 *>(
                 ifs_fs_group_v2(api, IFS_FS_GROUP_FORMAT_PROFILE));
             item.profile.structure_bytes = sizeof item.profile;
-            if (defaults && defaults->get_default &&
-                defaults->get_default(&item.profile) == IFS_FS_OK &&
-                ifs_fs_format_profile_v2_valid(&item.profile)) {
+            if (defaults) {
+                if (!defaults->get_default || defaults->get_default(&item.profile) != IFS_FS_OK ||
+                    !ifs_fs_format_profile_v2_valid(&item.profile))
+                    return -EINVAL;
                 kind = "default";
                 item.alternate_probe_variant = item.profile.probe_variant;
             } else {
@@ -72,134 +73,46 @@ struct Module {
         }
         return 1;
     }
-};
-struct Block {
-    int fd;
-    U64 size;
-    bool wrote{};
-    bool valid(U64 at, U32 n) const { return at <= size && n <= size - at && size <= INT64_MAX; }
-    static int read_at(void *p, U64 at, void *buf, U32 n) {
-        auto &b = *static_cast<Block *>(p);
-        return buf && b.valid(at, n) && pread(b.fd, buf, n, at) ? 0 : -1;
-    }
-    static int write_at(void *p, U64 at, const void *buf, U32 n) {
-        auto &b = *static_cast<Block *>(p);
-        if (!buf || !b.valid(at, n)) return -1;
-        while (n) {
-            long rc = sys(__NR_pwrite64, b.fd, buf, n, at);
-            if (rc == -EINTR) continue;
-            if (rc <= 0) return -1;
-            b.wrote = true;
-            buf = static_cast<const Byte *>(buf) + rc;
-            at += rc;
-            n -= rc;
-        }
-        return 0;
-    }
-    static int flush(void *p) { return sys(__NR_fsync, static_cast<Block *>(p)->fd) == 0 ? 0 : -1; }
-    static void *allocate(void *, size_t n) {
-        if (n > SIZE_MAX - 16) return nullptr;
-        long mem = sys(__NR_mmap, 0, n + 16, 3, 0x22, -1, 0);
-        if (mem < 0) return nullptr;
-        *reinterpret_cast<size_t *>(mem) = n + 16;
-        return reinterpret_cast<void *>(mem + 16);
-    }
-    static void release(void *, void *p) {
-        if (!p) return;
-        auto mem = static_cast<Byte *>(p) - 16;
-        sys(__NR_munmap, mem, *reinterpret_cast<size_t *>(mem));
-    }
-    static U64 ns(int which) {
-        Time t{};
-        if (sys(__NR_clock_gettime, which, &t) || t.sec < 0 ||
-            U64(t.sec) > (UINT64_MAX - U64(t.nano)) / 1000000000)
-            return 0;
-        return U64(t.sec) * 1000000000 + U64(t.nano);
-    }
-    static int entropy(void *, void *buf, U32 n) {
-        while (n) {
-            long rc = sys(__NR_getrandom, buf, n, 0);
-            if (rc == -EINTR) continue;
-            if (rc <= 0) return -1;
-            n -= rc;
-            buf = static_cast<Byte *>(buf) + rc;
-        }
-        return 0;
-    }
-    long format(const Module &m, const FormatRequest &request, U32 logical, U32 physical) {
-        auto variant = request.choice.variant;
+    long format(FormatIO &io, U32 variant, const Name &label, U32 flags) const {
         IfsFsFormatChoiceV2 item{};
+        View kind;
         bool found = false;
         for (unsigned i = 0; i < FormatList::limit; ++i) {
-            View kind;
-            if (m.option(i, item, kind) != 1) break;
-            auto &profile = item.profile;
-            if (kind == "manual" || (kind == "default" && profile.format_variant != variant)) {
-                profile.probe_variant = item.alternate_probe_variant = variant;
-                profile.flags = IFS_FS_FORMAT_ACCEPTS_LABEL;
-            } else if (profile.format_variant != variant)
-                continue;
-            // A default profile describes the qualification image. Only explicit
-            // advertised choices impose hard volume bounds.
-            if ((kind == "choice" && (size < profile.minimum_bytes ||
-                                      (profile.maximum_bytes && size > profile.maximum_bytes))) ||
-                (request.flags & ~item.supported_format_flags) || !request.label.good ||
-                !valid_utf8(request.label) ||
-                (!request.label.empty() && !(profile.flags & IFS_FS_FORMAT_ACCEPTS_LABEL)))
-                return -EINVAL;
+            auto rc = option(i, item, kind);
+            if (rc < 0) return rc;
+            if (!rc) break;
+            if (kind == "choice" && item.profile.format_variant != variant) continue;
             found = true;
             break;
         }
         if (!found) return -EOPNOTSUPP;
-        bool require_check = item.profile.flags & IFS_FS_FORMAT_REQUIRE_CHECK;
-        if (require_check && (!m.core->mount || !m.core->unmount || !m.volume->check ||
-                              !(m.core->header.capabilities & IFS_FS_CORE_MOUNT) ||
-                              !(m.volume->header.capabilities & IFS_FS_VOLUME_CHECK)))
+        const auto &profile = item.profile;
+        // A default is editable. Changing the input must neither grant
+        // label support nor drop a required check. A module with no profile
+        // receives manual inputs directly through the base VOLUME API.
+        if ((kind == "choice" &&
+             (io.capacity() < profile.minimum_bytes ||
+              (profile.maximum_bytes && io.capacity() > profile.maximum_bytes))) ||
+            (flags & ~item.supported_format_flags) || !label.good || !valid_utf8(label) ||
+            (!label.empty() && kind != "manual" && !(profile.flags & IFS_FS_FORMAT_ACCEPTS_LABEL)))
+            return -EINVAL;
+        bool require_check = profile.flags & IFS_FS_FORMAT_REQUIRE_CHECK;
+        if (require_check && (!core->mount || !core->unmount || !volume->check ||
+                              !(core->header.capabilities & IFS_FS_CORE_MOUNT) ||
+                              !(volume->header.capabilities & IFS_FS_VOLUME_CHECK)))
             return -EOPNOTSUPP;
-        IfsFsHostRuntimeV2 host{};
-        host.abi_version = IFS_FS_HOST_ABI_V2;
-        host.structure_bytes = sizeof host;
-        host.capabilities = IFS_FS_HOST_EXCLUSIVE | IFS_FS_HOST_DURABLE | IFS_FS_HOST_CLOCK;
-        host.volume_bytes = size;
-        host.logical_sector_bytes = logical;
-        host.physical_sector_bytes = physical;
-        host.maximum_transfer_bytes = 65536;
-        host.context = this;
-        host.read_at = read_at;
-        host.write_at = write_at;
-        host.flush = flush;
-        host.allocate = allocate;
-        host.release = release;
-        host.monotonic_ns = [](void *) { return ns(1); };
-        host.realtime_ns = [](void *) { return ns(0); };
-        host.random_bytes = entropy;
-        if (!ifs_fs_host_v2_valid(&host)) return -EINVAL;
-        int rc = m.volume->format(&host, variant, request.label.c(), request.flags);
-        if (!wrote || flush(this) || rc != IFS_FS_OK) return -EIO;
-        host.capabilities = IFS_FS_HOST_READ_ONLY | IFS_FS_HOST_CLOCK;
-        host.write_at = nullptr;
-        host.flush = nullptr;
+        if (auto rc = io.apply(*volume, variant, label.c(), flags)) return rc;
         U32 detected{};
-        if (m.core->probe(&host, &detected) != IFS_FS_OK) return -EIO;
-        if (detected != item.profile.probe_variant) {
-            if (detected != item.alternate_probe_variant) return -EIO;
-            auto media = ifs_fs_volume_media_v2(m.api);
-            IfsFsMediaTargetV2 target{&host, variant};
-            IfsFsMediaInfoV2 result{};
-            result.structure_bytes = sizeof result;
-            if (!media || !media->inspect || media->inspect(&target, &result) != IFS_FS_OK ||
-                result.variant != variant)
-                return -EIO;
-        }
-        if (require_check) {
-            void *volume = nullptr;
-            IfsFsVolumeInfoV2 info{};
-            info.structure_bytes = sizeof info;
-            if (m.core->mount(&host, &volume, &info) != IFS_FS_OK || !volume) return -EIO;
-            uint64_t errors = 0;
-            auto checked = m.volume->check(volume, 0, &errors);
-            if (m.core->unmount(volume) != IFS_FS_OK || checked != IFS_FS_OK || errors) return -EIO;
-        }
+        if (!io.probe(*core, detected)) return -EIO;
+        bool mapped = kind != "manual" && profile.format_variant == variant;
+        if (mapped && detected != profile.probe_variant && detected != item.alternate_probe_variant)
+            return -EIO;
+        // An alternate result or an unmapped, differing variant requires
+        // independent confirmation by this provider's media inspector.
+        if (detected != (mapped ? profile.probe_variant : variant) &&
+            !io.confirm(ifs_fs_volume_media_v2(api), variant))
+            return -EIO;
+        if (require_check && !io.check(*core, *volume)) return -EIO;
         return 0;
     }
 };
@@ -321,8 +234,8 @@ long FormatRequest::execute(Path &answer, bool interactive) const {
         sys(__NR_ioctl, fd.n, BLKPBSZGET, &physical) || physical < logical || physical > 65536 ||
         (physical & (physical - 1)))
         return -EINVAL;
-    Block b{fd.n, capacity};
-    auto rc = b.format(m, *this, logical, physical);
+    FormatIO io(fd.n, capacity, logical, physical);
+    auto rc = m.format(io, choice.variant, label, flags);
     if (!rc) answer.assign(choice.id).add(" partition formatted and verified");
     return rc;
 }

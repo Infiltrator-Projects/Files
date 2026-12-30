@@ -14,8 +14,8 @@ View language(View category) {
 constexpr InfiltratrI18nEntry english[] = {{"Files", "Files"}};
 constexpr InfiltratrI18nEntry german[] = {
     {"Type to unmount and erase", "Zum Aushängen und Löschen eingeben"},
-    {"Check for bad blocks    /    0 skip    256 scan",
-     "Defekte Blöcke    /    0 überspringen    256 prüfen"},
+    {"Check for bad blocks    /    0 skip    Scan with",
+     "Defekte Blöcke    /    0 überspringen    Prüfen mit"},
     {"Replace the whole tag catalogue    /    Type REPLACE",
      "Alle Schlagwörter ersetzen    /    REPLACE eingeben"},
     {"Import cancelled.", "Import abgebrochen."},

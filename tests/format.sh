@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Private CI mount namespace. The only target is a newly allocated loop partition.
+# Private CI mount namespace. All targets belong to one new disposable loop image.
 set -euo pipefail
 [[ $EUID == 0 && $(readlink /proc/self/ns/mnt) != "$(readlink /proc/1/ns/mnt)" ]]
 exe=$(realpath "$1")
@@ -30,20 +30,25 @@ test "$("$exe" --list-formats)" = $'fat32\tFAT32.so'
 python3 - "$root/disk" <<'PY'
 import struct,sys
 with open(sys.argv[1],"xb") as disk:
-    # Two independent 2 GB partitions. The second is a blank control.
-    disk.truncate((1<<32)+(2<<20))
+    # Two independent 2 GB partitions and one 4 MB sentinel fixture.
+    disk.truncate((1<<32)+(6<<20))
     disk.seek(446)
     disk.write(struct.pack("<B3xB3xII",0,12,2048,1<<22))
     disk.write(struct.pack("<B3xB3xII",0,0x83,2048+(1<<22),1<<22))
+    first = 2048+(1<<23)
+    disk.write(struct.pack("<B3xB3xII",0,0xda,first,8192))
     disk.seek(510)
     disk.write(b"\x55\xaa")
+    disk.seek(first*512)
+    disk.write(b"Z"*(4<<20))
 PY
 loop=$(losetup --find --show --partscan "$root/disk")
 [[ "$loop" =~ ^/dev/loop[0-9]+$ ]]
 target=$loop'p1'
 blank=$loop'p2'
-for i in {1..50}; do [[ -b $target && -b $blank ]] && break; sleep .1; done
-[[ -b $target && -b $blank && $(losetup -n -O BACK-FILE "$loop") == "$root/disk" ]]
+fixture=$loop'p3'
+for i in {1..50}; do [[ -b $target && -b $blank && -b $fixture ]] && break; sleep .1; done
+[[ -b $target && -b $blank && -b $fixture && $(losetup -n -O BACK-FILE "$loop") == "$root/disk" ]]
 sys=/sys/class/block/$(basename "$target")
 IFS=: read -r major minor < "$sys/dev"
 sequence=$(cat "$sys/../diskseq")
@@ -177,3 +182,43 @@ for target in "$blank" "$reused"; do
         echo "::warning::Automatic detection failed on reused media (blkid exit $status, ext2 and vfat signatures). See https://github.com/Infiltrator-Projects/Filesystem-EXT2/issues/7"
     fi
 done
+
+# A provider that Files has never seen. Its filename, ID, chosen input and
+# expected probe value are deliberately unrelated. No write by the host is OK.
+g++ -std=c++20 -O2 -ffreestanding -fno-exceptions -fno-rtti -fPIC -fvisibility=hidden \
+    -Icommon/include -nostdlib -shared -Wl,-z,defs,-z,relro,-z,now,-z,noexecstack,--build-id=none \
+    tests/format_provider.cpp -o "$root/Unrelated.so"
+install -m 0644 "$root/Unrelated.so" /System/Filesystems/Unrelated.so
+"$exe" --list-format-choices | grep -F $'fixture_73\tUnrelated.so\t701\t2\t0\tdefault'
+[[ $(losetup -n -O BACK-FILE "$loop") == "$root/disk" ]]
+IFS=: read -r major minor <"/sys/class/block/$(basename "$fixture")/dev"
+synthetic(){
+    "$exe" --format fixture_73 Unrelated.so "$1" "$fixture" "$major" "$minor" "$sequence" "${@:2}"
+}
+unchanged_except_marker(){
+    python3 - "$fixture" "$1" <<'PY'
+import struct, sys
+expected = bytearray(b"Z" * (4 << 20))
+struct.pack_into("<I", expected, 123457, int(sys.argv[2]))
+with open(sys.argv[1], "rb") as part:
+    actual = part.read(len(expected) + 1)
+if actual != expected:
+    raise SystemExit("The partition differs from the provider's requested writes")
+PY
+}
+synthetic 701
+unchanged_except_marker 701
+reject synthetic 946 forbidden-label
+reject synthetic 946 "" 256
+unchanged_except_marker 701
+synthetic 946
+unchanged_except_marker 946
+reject synthetic 947  # Required check reports errors after the write.
+unchanged_except_marker 947
+reject synthetic 948  # Probe disagrees.
+unchanged_except_marker 948
+reject synthetic 950  # Formatter reports failure after the write.
+unchanged_except_marker 950
+reject synthetic 951  # Formatter returns success without writing.
+unchanged_except_marker 950
+echo "Passed unfamiliar Common v2 provider, exact partition bytes and required checks on edited variants"

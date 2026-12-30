@@ -57,6 +57,10 @@ long provider_error(long rc, View error) {
     }
 }
 } // namespace
+Path desktop_mount_root() {
+    auto runtime = os::env("XDG_RUNTIME_DIR");
+    return runtime.starts_with('/') ? join(runtime, "gvfs") : Path{};
+}
 long desktop_mount(Bus &bus, View uri, Path &result) {
     if (!valid_remote(uri)) return -EINVAL;
     bool smb = uri.starts_with("smb://"), dav = uri.starts_with("davs://");
@@ -130,10 +134,8 @@ long desktop_mount(Bus &bus, View uri, Path &result) {
     bytes(r);
     if (!r.done()) return -EBADMSG;
     if (mount.empty()) return -EOPNOTSUPP;
-    auto runtime = os::env("XDG_RUNTIME_DIR");
-    auto mounts = join(runtime, "gvfs");
-    if (!runtime.starts_with('/') || parent(mount) != mounts.view() || !leaf(base(mount)))
-        return -EBADMSG;
+    auto mounts = desktop_mount_root();
+    if (mounts.empty() || parent(mount) != mounts.view() || !leaf(base(mount))) return -EBADMSG;
     if (bound.empty()) bound = "/";
     if (bound.size() > 1 && bound.ends_with('/')) bound.remove_suffix(1);
     if (!beneath(requested, bound)) return -EBADMSG;

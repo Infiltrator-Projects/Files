@@ -3,6 +3,7 @@
 #include "storage.hpp"
 namespace files {
 bool valid_remote(View uri);
+Path desktop_mount_root();
 long system_colour(unsigned &scheme);
 long exclusive_partition(View device, os::Fd &out);
 bool device_action(View verb);

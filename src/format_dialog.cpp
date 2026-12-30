@@ -80,8 +80,6 @@ void Browser::format_step(Dialog which) {
             return;
         }
         if (which == Dialog::FormatVariant) {
-            if (value != formatting.choice.variant && formatting.choice.editable)
-                formatting.choice.manual = true;
             formatting.choice.variant = value;
         } else {
             if (value & ~formatting.choice.supported) {
@@ -92,9 +90,10 @@ void Browser::format_step(Dialog which) {
         }
     }
     if (which <= Dialog::FormatVariant && formatting.choice.supported) {
-        if (formatting.choice.supported == IFS_FS_FORMAT_SCAN_BAD_UNITS)
-            prompt(Dialog::FormatFlags, "Check for bad blocks    /    0 skip    256 scan", "0");
-        else {
+        if (formatting.choice.supported == IFS_FS_FORMAT_SCAN_BAD_UNITS) {
+            prompt(Dialog::FormatFlags, "Check for bad blocks    /    0 skip    Scan with", "0");
+            title.ch(' ').number(formatting.choice.supported);
+        } else {
             prompt(Dialog::FormatFlags, "Format flags    /    0 for defaults, supported mask", "0");
             title.ch(' ').number(formatting.choice.supported);
         }

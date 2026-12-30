@@ -252,7 +252,7 @@ int command(int argc, char **argv) {
             Text<16384> line;
             encode(line, v.root);
             line.ch('\t')
-                .add(v.type)
+                .add(v.type_label)
                 .add(v.read_only ? "\tro" : "\trw")
                 .add(v.remote      ? "\tremote"
                      : v.removable ? "\tremovable"

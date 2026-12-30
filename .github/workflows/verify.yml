@@ -18,6 +18,8 @@ jobs:
           persist-credentials: false
       - name: Reconcile the original feature catalogue
         run: python3 tests/catalogue.py
+      - name: Check filesystem boundaries in shipped code
+        run: python3 tests/filesystem_boundary.py
       - name: Build and verify the portable package
         run: make -j3 deb
       - name: Verify desktop core contracts

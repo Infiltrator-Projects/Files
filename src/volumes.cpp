@@ -42,8 +42,50 @@ bool flag(View all, View value) {
         if (field(all, ',') == value) return true;
     return false;
 }
+bool owner_option(View options, View key) {
+    while (!options.empty()) {
+        auto item = field(options, ',');
+        U64 id{};
+        if (item.starts_with(key) && files::parse(part(item, key.size()), id) && id <= UINT32_MAX)
+            return true;
+    }
+    return false;
+}
+// A mount source can identify a remote endpoint without identifying its
+// protocol. Only construct a reconnect URI when the endpoint supplies one
+// of the desktop's supported forms. Never save credentials or a bind suffix.
+bool remote_source(View source, bool user_mount) {
+    if (source.starts_with("//")) return true;
+    if (source.starts_with('/')) return false;
+    auto colon = source.find(':');
+    return colon != View::npos && colon < source.find('/') &&
+           (part(source, colon).starts_with(":/") || user_mount);
+}
+Line reconnect_uri(View source) {
+    Line result;
+    if (source.find_first_of(" ?#\r\n\t\\") != View::npos) return {};
+    if (source.starts_with("//") && source.find('/', 2) != View::npos)
+        result.add("smb:").add(source);
+    else if (source.starts_with("https://"))
+        result.add("davs://").add(part(source, 8));
+    else if (valid_remote(source))
+        result.add(source);
+    else {
+        auto at = source.find('@');
+        auto colon = source.find(":/");
+        if (!at || at >= colon || colon == View::npos || at + 1 == colon ||
+            source.find('/') < colon || source.find(':') < at ||
+            source.find('@', at + 1) != View::npos)
+            return {};
+        result.add("sftp://")
+            .add(part(source, at + 1, colon - at - 1))
+            .add(part(source, colon + 1));
+    }
+    while (result.view().ends_with('/')) result.trim(result.used - 1);
+    return valid_remote(result) ? result : Line{};
+}
 } // namespace
-void Volumes::parse(View line) {
+void Volumes::parse(View line, View bridge_root) {
     auto word = [&]() { return field(line, ' '); };
     word();
     word();
@@ -53,21 +95,24 @@ void Volumes::parse(View line) {
     auto options = word();
     while (!line.empty() && word() != "-") {
     }
-    auto kind = word();
+    auto type_label = word(); // Opaque display text, never a dispatch key.
     auto source = unescape(word());
-    if (path.empty() || !path.view().starts_with('/') || kind.empty() || kind.size() > 80 ||
-        line.empty())
+    auto super_options = word();
+    if (!path.view().starts_with('/') || type_label.empty() || super_options.empty() ||
+        source.empty())
         return;
-    bool network = kind == "cifs" || kind == "smb3" || kind == "nfs" || kind == "nfs4" ||
-                   kind == "fuse.sshfs" || kind == "fuse.davfs" || kind == "davfs" ||
-                   kind == "fuse.gvfsd-fuse" || kind == "fuse.rclone";
-    bool portable =
-        kind == "fuse.jmtpfs" || kind == "fuse.simple-mtpfs" || kind == "fuse.mtpfs" ||
-        kind == "fuse.gphotofs" || kind == "fuse.go-mtpfs" || kind == "fuse.aft-mtp-mount" ||
-        (kind == "fuse" && (source.view() == "jmtpfs" || source.view() == "simple-mtpfs" ||
-                            source.view() == "go-mtpfs"));
-    if (path.view() != "/" && !network && !portable &&
-        !(source.view().starts_with("/dev/") && subtree == "/") &&
+    auto src = source.view();
+    bool block = src.starts_with("/dev/");
+    bool bridge = path.view() == bridge_root && subtree == "/";
+    bool user_mount = !block && dev.starts_with("0:") && owner_option(super_options, "user_id=") &&
+                      owner_option(super_options, "group_id=");
+    bool phone = src.starts_with("mtp:") || src.starts_with("gphoto2:");
+    bool network = bridge || flag(options, "_netdev") || flag(super_options, "_netdev") ||
+                   (!phone && remote_source(src, user_mount));
+    // A user-managed non-block mount may be detached mid-transfer. Use
+    // the portable transfer policy without guessing a device model or driver.
+    bool portable = !network && (phone || user_mount);
+    if (path.view() != "/" && !network && !portable && !(block && subtree == "/") &&
         !path.view().starts_with("/media/") && !path.view().starts_with("/run/media/") &&
         !path.view().starts_with("/mnt/") && !path.view().starts_with("/Volumes/"))
         return;
@@ -81,39 +126,23 @@ void Volumes::parse(View line) {
     auto &r = rows[index];
     r = {};
     r.root = path;
-    r.type.assign(kind);
+    r.type_label.assign(type_label);
     r.device.assign(dev);
-    if (source.view().starts_with("/dev/")) r.node.assign(base(source));
+    if (block) r.node.assign(base(src));
     r.remote = network;
+    r.bridge = bridge;
     r.portable = portable;
-    r.read_only = flag(options, "ro") || flag(word(), "ro");
+    r.read_only = flag(options, "ro") || flag(super_options, "ro");
     r.removable = portable || (!network && removable(dev));
     r.label.assign(path.view() == "/" ? View("Computer") : base(path));
-    if (subtree != "/" || !network || source.empty()) return;
-    auto src = source.view();
-    if (kind == "fuse.sshfs") {
-        auto at = src.find('@');
-        if (at != View::npos) src.remove_prefix(at + 1);
-    }
-    if (src.find_first_of("@ ?#\r\n\t\\") != View::npos) return;
-    if ((kind == "cifs" || kind == "smb3") && src.starts_with("//") &&
-        src.find('/', 2) != View::npos)
-        r.prefix.add("smb:").add(src);
-    else if (kind == "nfs" || kind == "nfs4" || kind == "fuse.sshfs") {
-        auto colon = src.find(":/");
-        if (colon == View::npos || !colon || part(src, 0, colon).find('/') != View::npos) return;
-        r.prefix.add(kind == "fuse.sshfs" ? "sftp://" : "nfs://")
-            .add(part(src, 0, colon))
-            .add(part(src, colon + 1));
-    } else if ((kind == "davfs" || kind == "fuse.davfs") && src.starts_with("https://"))
-        r.prefix.add("davs://").add(part(src, 8));
-    while (r.prefix.view().ends_with('/')) r.prefix.trim(r.prefix.used - 1);
+    if (subtree == "/" && network && !bridge) r.prefix = reconnect_uri(src);
 }
 bool Volumes::scan() {
     watch = os::open("/proc/self/mountinfo");
     clipped = false;
     count = 0;
     if (!watch) return false;
+    auto bridge_root = desktop_mount_root();
     Text<32768> line;
     char buffer[8192];
     long got;
@@ -124,7 +153,7 @@ bool Volumes::scan() {
             line.add(part(data, 0, n));
             if (n == View::npos) break;
             if (line.good)
-                parse(line);
+                parse(line, bridge_root);
             else
                 clipped = true;
             line.reset();
@@ -146,14 +175,14 @@ bool phone_name(View name) {
 } // namespace
 bool Volumes::has_bridge() const {
     for (unsigned i = 0; i < count; ++i)
-        if (rows[i].type.view() == "fuse.gvfsd-fuse") return true;
+        if (rows[i].bridge) return true;
     return false;
 }
 bool Volumes::portable_path(View path) const {
     auto volume = containing(path);
     if (!volume) return false;
     if (volume->portable) return true;
-    if (volume->type.view() != "fuse.gvfsd-fuse") return false;
+    if (!volume->bridge) return false;
     auto rest = part(path, volume->root.used + 1);
     return phone_name(field(rest, '/'));
 }
@@ -161,7 +190,7 @@ void Volumes::discover(Phones &out) const {
     out.count = 0;
     out.clipped = false;
     for (unsigned i = 0; i < count; ++i) {
-        if (rows[i].type.view() != "fuse.gvfsd-fuse") continue;
+        if (!rows[i].bridge) continue;
         Directory dir(directory(rows[i].root));
         View child;
         unsigned visited = 0;
@@ -199,8 +228,7 @@ bool Volumes::publish(const Phones &available) {
     for (unsigned i = 0; i < available.count; ++i) {
         const auto &path = available.root[i];
         auto host = containing(parent(path));
-        if (!host || host->type.view() != "fuse.gvfsd-fuse" || parent(path) != host->root.view() ||
-            !phone_name(base(path)))
+        if (!host || !host->bridge || parent(path) != host->root.view() || !phone_name(base(path)))
             continue;
         if (count == limit) {
             clipped = true;
@@ -215,7 +243,7 @@ bool Volumes::publish(const Phones &available) {
         r.device = host->device;
         auto raw = base(path);
         bool camera = raw.starts_with("gphoto2:");
-        r.type.assign(camera ? "gphoto2" : "mtp");
+        r.type_label.assign(camera ? "gphoto2" : "mtp");
         r.label.assign(camera ? "PTP " : "MTP ").add(part(raw, raw.find('=') + 1));
         ++count;
     }

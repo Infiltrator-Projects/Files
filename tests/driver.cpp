@@ -100,7 +100,7 @@ int interaction(int argc, char **argv) {
                mounts.local("smb://server/shares").empty(),
            "no credentials or traversal");
     mounts.parse("14 2 0:91 / /mnt/DAV rw - fuse.davfs https://vault/team rw");
-    mounts.parse("15 2 0:92 / /mnt/Phone rw - fuse.jmtpfs jmtpfs rw");
+    mounts.parse("15 2 0:92 / /mnt/Phone rw - fuse.jmtpfs jmtpfs rw,user_id=1000,group_id=1000");
     expect(mounts.uri("/mnt/Office files/a b#c").view() == "smb://server/share/a%20b%23c" &&
                mounts.uri("/media/test/file").view() == "sftp://host/work/file" &&
                mounts.local("davs://vault/team/two%20words").view() == "/mnt/DAV/two words" &&
@@ -108,6 +108,39 @@ int interaction(int argc, char **argv) {
                mounts.rows[3].removable && !mounts.rows[3].remote &&
                !valid_remote("smb://host/a/%2e%2e") && !valid_remote("sftp://host/a%2fb"),
            "credential-free URI round trips and mounted phone");
+    // Change just the driver label. Neither a new name nor a misleading
+    // old name may affect discovery, reconnection or transfer policy.
+    mounts.parse("8 2 0:90 / /mnt/Office\\040files rw - new.driver //server/share rw");
+    mounts.parse("9 2 0:97 / /media/test ro shared:22 - cifs someone@host:/work rw");
+    mounts.parse("14 2 0:91 / /mnt/DAV rw - other https://vault/team rw");
+    mounts.parse("15 2 0:92 / /mnt/Phone rw - unknown opaque rw,user_id=1000,group_id=1000");
+    expect(mounts.count == 4 && mounts.rows[0].type_label.view() == "new.driver" &&
+               mounts.uri("/mnt/Office files/file").view() == "smb://server/share/file" &&
+               mounts.uri("/media/test/file").view() == "sftp://host/work/file" &&
+               mounts.uri("/mnt/DAV/file").view() == "davs://vault/team/file" &&
+               mounts.portable_path("/mnt/Phone/DCIM") && !mounts.rows[3].remote,
+           "mount classification is independent of driver names");
+    mounts.parse("16 2 8:66 / /mnt/Disk rw - fuse.gvfsd-fuse /dev/unit ro");
+    mounts.parse("17 2 0:94 / /work rw - unfamiliar host:/data rw");
+    mounts.parse("18 2 0:95 / /other rw - whatever opaque rw,_netdev");
+    mounts.parse("19 2 0:96 / /camera rw - any gphoto2:host=usb rw");
+    mounts.parse("20 2 0:97 / /mnt/local rw - fuse.jmtpfs anonymous rw");
+    expect(mounts.count == 9 && !mounts.has_bridge() && !mounts.rows[4].remote &&
+               mounts.rows[4].node.view() == "unit" && mounts.rows[4].read_only &&
+               mounts.rows[5].remote && mounts.uri("/work/item").empty() && mounts.rows[6].remote &&
+               mounts.rows[6].prefix.empty() && mounts.rows[7].portable &&
+               !mounts.rows[8].removable,
+           "ambiguous export, network flag, camera and ordinary local mount");
+    mounts.parse("21 2 0:98 / /team rw - a sftp://host/team rw");
+    mounts.parse("22 2 0:99 / /secret rw - b https://user:pass@host/team rw");
+    mounts.parse("23 2 0:100 /sub /bind rw - c //host/private rw");
+    mounts.parse("24 2 0:101 / /bad rw - d user@alias@host:/data rw");
+    expect(mounts.count == 13 && mounts.uri("/team/name").view() == "sftp://host/team/name" &&
+               mounts.rows[10].remote && mounts.rows[10].prefix.empty() && mounts.rows[11].remote &&
+               mounts.rows[11].prefix.empty() && mounts.rows[12].remote &&
+               mounts.rows[12].prefix.empty(),
+           "never invent a reconnect URI from credentials or bind roots");
+    std::puts("Passed opaque mount type substitutions and endpoint-only reconnection");
     mounts.count = 2;
     auto cwd = os::cwd();
     {
@@ -127,8 +160,9 @@ int interaction(int argc, char **argv) {
             else
                 record.ch(c);
         }
-        record.add(" rw - fuse.gvfsd-fuse gvfsd-fuse rw");
-        mounts.parse(record);
+        record.add(" rw - unfamiliar unnamed rw");
+        mounts.parse(record, bridge);
+        expect(mounts.has_bridge(), "desktop bridge by runtime path");
         Phones found;
         mounts.discover(found);
         expect(found.count == 2 && !found.clipped && mounts.publish(found) && mounts.count == 5 &&
