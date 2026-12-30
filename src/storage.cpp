@@ -25,6 +25,12 @@ View describe(long status) {
         return "Choose a folder";
     case EINVAL:
         return "Invalid name or destination";
+    case EKEYEXPIRED:
+    case EKEYREVOKED:
+    case EKEYREJECTED:
+    case ENOKEY:
+        return "Authentication failed. Sign in through the desktop credential service.";
+    case ECONNREFUSED:
     case ENETUNREACH:
     case EHOSTUNREACH:
     case ENETDOWN:

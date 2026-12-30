@@ -208,6 +208,10 @@ void Browser::poll() {
         char events[8192];
         if (read(monitor.n, events, sizeof events) > 0) refresh_at = now() + 240;
     }
+    if (notifier) {
+        int status_code{};
+        if (sys(__NR_wait4, notifier, &status_code, 1, 0) != 0) notifier = 0;
+    }
     if (worker) {
         if (!running) __atomic_store_n(&channel->paused, 0, __ATOMIC_RELEASE);
         int exitcode = 0;
@@ -216,10 +220,33 @@ void Browser::poll() {
             worker = 0;
             if (exitcode || !__atomic_load_n(&channel->ready, __ATOMIC_ACQUIRE)) {
                 inspecting = false;
+                platform_action.reset();
                 notice("Worker stopped. Inspect both locations and the journal.");
                 refresh();
-            } else
+            } else if (!platform_action.empty()) {
+                platform_action.reset();
+                auto &r = channel->result;
+                if (r.error)
+                    show(Dialog::Info, "Desktop request stopped", platform_error(r.error));
+                else
+                    notice(r.target);
+                volumes.scan();
+                check_places();
+                refresh();
+            } else {
+                auto tick = now();
+                if (!notifier && should_notify(worker_started, tick, last_notification, inspecting,
+                                               waiting, channel->result.error)) {
+                    last_notification = tick;
+                    notifier = sys(__NR_fork);
+                    if (!notifier) {
+                        notify_completion(channel->result.error != 0);
+                        quit(0);
+                    }
+                    if (notifier < 0) notifier = 0;
+                }
                 result();
+            }
             redraw = true;
         } else if (infiltratr_interval_due(double(now()), double(last_paint), 180.0))
             redraw = true;
@@ -425,10 +452,21 @@ void Browser::capture_ready(Op op) {
     }
     start();
 }
+void Browser::request_service(View action, View target) {
+    if (worker || waiting) {
+        notice("Finish active operations first.");
+        return;
+    }
+    platform_action.assign(action);
+    platform_target.assign(target);
+    start();
+    if (!worker) platform_action.reset();
+}
 void Browser::start() {
     if (worker) return;
     dialog = Dialog::None;
-    if (!inspecting && (work.op == Op::Copy || work.op == Op::Move) && !work.bound) {
+    if (platform_action.empty() && !inspecting && (work.op == Op::Copy || work.op == Op::Move) &&
+        !work.bound) {
         if (os::stat(work.destination, work.directory) || !folder(work.directory)) {
             notice("Choose an available destination.");
             return;
@@ -440,6 +478,7 @@ void Browser::start() {
         return;
     }
     channel = ::new (shared.data) Channel{};
+    worker_started = now();
     worker = sys(__NR_fork);
     if (worker < 0) {
         worker = 0;
@@ -447,7 +486,10 @@ void Browser::start() {
         return;
     }
     if (!worker) {
-        if (inspecting && archive_preview)
+        if (!platform_action.empty())
+            channel->result.error =
+                platform_request(platform_action, platform_target, channel->result.target);
+        else if (inspecting && archive_preview)
             channel->result.error = archive_list(work.items[0], *channel, channel->details);
         else if (inspecting)
             channel->result.error = examine(work.items[0], *channel, checksum, channel->details);
@@ -578,6 +620,15 @@ void Browser::complete() {
     if (input.empty() && which != Dialog::Tags && which != Dialog::Filter &&
         which != Dialog::Search && which != Dialog::OpenWith) {
         notice("Enter a valid value.");
+        return;
+    }
+    if (which == Dialog::DeviceRequest) {
+        View spec = input;
+        auto op = field(spec, ' ');
+        if (!device_action(op) || !spec.starts_with("/dev/"))
+            notice("Enter an action and a /dev device.");
+        else
+            request_service(op, spec);
         return;
     }
     if (which == Dialog::Fields) {

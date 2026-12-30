@@ -7,6 +7,7 @@
 #include "volumes.hpp"
 #include "language.hpp"
 #include "images.hpp"
+#include "desktop.hpp"
 #include <new>
 namespace files {
 using namespace os;
@@ -32,6 +33,9 @@ int command(int argc, char **argv) {
               "  --providers | --provider-add 1:preview:ID:SUFFIX:png|bmp|jpeg\n"
               "  --provider-enable ID | --provider-disable ID | --provider-remove ID\n"
               "  --volumes                   List mounted storage\n"
+              "  --mount | --unmount | --eject | --power-off DEVICE\n"
+              "  --connect URI               Ask the desktop to connect without embedded "
+              "credentials\n"
               "  --devices                   Inspect removable media\n"
               "  --find PATH NAME            Search below PATH\n"
               "  --index-add PATH | --index-remove PATH | --index-refresh | --index-rebuild\n"
@@ -113,6 +117,15 @@ int command(int argc, char **argv) {
             }
             if (!write(1, row, result->width * 3)) return 1;
         }
+        return 0;
+    }
+    if (arg(1).starts_with("--") && (device_action(part(arg(1), 2)) || arg(1) == "--connect")) {
+        Path response;
+        if (argc != 3) return error("Supply one device or network location.");
+        if (auto rc = platform_request(part(arg(1), 2), arg(2), response))
+            return error(platform_error(rc));
+        print(printable_path(response));
+        print("\n");
         return 0;
     }
     if (arg(1) == "--devices" && argc == 2) {

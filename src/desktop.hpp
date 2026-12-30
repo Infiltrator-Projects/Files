@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "storage.hpp"
+namespace files {
+bool valid_remote(View uri);
+bool device_action(View verb);
+long platform_request(View verb, View target, Path &answer);
+View platform_error(long code);
+bool should_notify(U64 started, U64 tick, U64 previous, bool inspection, bool more, long result);
+void notify_completion(bool failed);
+} // namespace files

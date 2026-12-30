@@ -346,7 +346,9 @@ void Browser::paint() {
     s.bar(0, s.h - 2, s.w, P::Panel);
     auto &l = list();
     Line details;
-    if (worker) {
+    if (worker && !platform_action.empty()) {
+        details.add("Waiting for desktop authorisation    ").add(platform_action);
+    } else if (worker) {
         if (__atomic_load_n(&channel->scheduled, __ATOMIC_ACQUIRE))
             details.add("Waiting for storage   ");
         if (waiting) details.number(waiting).add(" waiting    ");

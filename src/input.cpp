@@ -338,6 +338,15 @@ void Browser::input_event(Event event) {
             else
                 return;
         }
+        if (dialog == Dialog::Devices && (k == 'm' || k == 'u' || k == 'e' || k == 'p')) {
+            prompt(Dialog::DeviceRequest,
+                   "Confirm the action and device    /    Enter requests OS authorisation",
+                   k == 'm'   ? "mount /dev/"
+                   : k == 'u' ? "unmount /dev/"
+                   : k == 'e' ? "eject /dev/"
+                              : "power-off /dev/");
+            return;
+        }
         if (dialog == Dialog::Preview && (k == Left || k == Right)) {
             list().move(int(list().cursor) + (k == Left ? -1 : 1), false);
             inspect_item(true);
@@ -777,7 +786,7 @@ void Browser::input_event(Event event) {
         return;
     }
     if (k == meta('j')) {
-        show(Dialog::Devices, "Removable media    /    Automatic refresh", {});
+        show(Dialog::Devices, "Media    /    M Mount   U Unmount   E Eject   P Power off", {});
         devices_due = 0;
         return;
     }

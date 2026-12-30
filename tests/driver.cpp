@@ -55,7 +55,8 @@ int interaction(int argc, char **argv) {
            "southern winter");
     expect(seasonal_offset("EST5EDT,M3.2.0,M11.1.0", 1719792000, delta) && delta == -14400,
            "northern summer");
-    expect(!seasonal_offset("EST5EDT,M0.2.0,M11.1.0", 1719792000, delta), "invalid zone transition");
+    expect(!seasonal_offset("EST5EDT,M0.2.0,M11.1.0", 1719792000, delta),
+           "invalid zone transition");
     Volumes mounts;
     mounts.parse("8 2 0:90 / /mnt/Office\\040files rw - cifs //server/share rw");
     mounts.parse("9 2 0:97 / /media/test ro shared:22 - fuse.sshfs someone@host:/work rw");
@@ -343,7 +344,8 @@ int interaction(int argc, char **argv) {
     app.input_event({ctrl('v')});
     expect(app.waiting == 2, "queue snapshots");
     app.input_event({ctrl('p') | shift});
-    expect(app.dialog == Dialog::Queue && match(app.body, "queue-two"), "queued transfer inspection");
+    expect(app.dialog == Dialog::Queue && match(app.body, "queue-two"),
+           "queued transfer inspection");
     app.input_event({DeleteKey});
     expect(app.waiting == 1, "remove last queued transfer");
     app.input_event({Esc});
@@ -379,6 +381,18 @@ int interaction(int argc, char **argv) {
 } // namespace
 int main(int argc, char **argv, char **env) {
     files::os::environment = env;
+    if (argc == 2 && files::View(argv[1]) == "--check-notification") {
+        using namespace files;
+        if (should_notify(1, 10000, 0, false, false, 0) ||
+            should_notify(1, 12000, 0, true, false, 0) ||
+            should_notify(1, 12000, 0, false, true, 0) ||
+            should_notify(1, 12000, 0, false, false, -ECANCELED) ||
+            should_notify(1, 12000, 10001, false, false, 0) ||
+            !should_notify(1, 10001, 0, false, false, 0))
+            return 1;
+        notify_completion(false);
+        return 0;
+    }
     if (argc == 3 && files::View(argv[1]) == "--qualify") return interaction(argc, argv);
     return run(argc, argv);
 }

@@ -2,6 +2,7 @@
 #pragma once
 #include "surface.hpp"
 #include "language.hpp"
+#include "desktop.hpp"
 #include "volumes.hpp"
 #include "presentation.hpp"
 #include "commands.hpp"
@@ -44,7 +45,8 @@ enum class Dialog {
     SaveSearch,
     OpenWith,
     Verify,
-    Finder
+    Finder,
+    DeviceRequest
 };
 struct Browser {
     Workspace state;
@@ -101,7 +103,11 @@ struct Browser {
     void open_location(View value);
     Shared shared;
     Channel *channel{};
-    long worker{};
+    long worker{}, notifier{};
+    U64 worker_started{}, last_notification{};
+    Name platform_action;
+    Path platform_target;
+    void request_service(View action, View target);
     os::Fd monitor;
     bool running = true, redraw = true, dirty = false, prompt_replace = false;
     unsigned edited_pin{};

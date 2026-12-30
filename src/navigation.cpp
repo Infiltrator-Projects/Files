@@ -58,9 +58,13 @@ void Browser::open_location(View value) {
     }
     if (value.find("://") != View::npos && !value.starts_with("file://")) {
         auto target = volumes.local(value);
-        if (target.empty())
-            notice("No mounted location for that URI.");
-        else
+        if (target.empty()) {
+            if (valid_remote(value))
+                request_service("connect", value);
+            else
+                notice(
+                    "Choose an SMB, SFTP or secure WebDAV location without embedded credentials.");
+        } else
             jump(target);
         return;
     }

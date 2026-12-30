@@ -1,0 +1,137 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Run only in a new private dbus-run-session. No hardware or live network."""
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+
+import dbus
+import dbus.service
+from dbus.mainloop.glib import DBusGMainLoop
+from gi.repository import GLib
+
+exe, driver = map(lambda x: Path(x).resolve(), sys.argv[1:3])
+DBusGMainLoop(set_as_default=True)
+loop = GLib.MainLoop()
+bus = dbus.SessionBus()
+names = [dbus.service.BusName("org.freedesktop."+s, bus=bus, do_not_queue=True)
+         for s in ("UDisks2", "portal.Desktop", "Notifications")]
+disk = "org.freedesktop.UDisks2"
+fs = disk+".Filesystem"
+calls = []
+base = "/org/freedesktop/UDisks2/"
+drive = base+"drives/fixture"
+
+
+class Busy(dbus.DBusException):
+    _dbus_error_name = disk+".Error.DeviceBusy"
+
+
+class SignIn(dbus.DBusException):
+    _dbus_error_name = "org.freedesktop.portal.Error.AuthenticationFailed"
+
+
+class Network(dbus.DBusException):
+    _dbus_error_name = "org.freedesktop.portal.Error.ConnectionFailed"
+
+
+class Block(dbus.service.Object):
+    @dbus.service.method("org.freedesktop.DBus.Properties", in_signature="ss", out_signature="v")
+    def Get(self, iface, name):
+        assert iface == disk+".Block"
+        if name == "Drive":
+            return dbus.ObjectPath(drive)
+        assert name == "DeviceNumber"
+        return dbus.UInt64(240 * 256 + 99)
+
+    @dbus.service.method(fs, in_signature="a{sv}", out_signature="s")
+    def Mount(self, options):
+        assert not options
+        calls.append("mount")
+        return "/media/isolated test"
+
+    @dbus.service.method(fs, in_signature="a{sv}", out_signature="")
+    def Unmount(self, options):
+        assert not options
+        if "unmount" in calls:
+            raise Busy("DeviceBusy")
+        calls.append("unmount")
+
+
+class Drive(dbus.service.Object):
+    @dbus.service.method(disk+".Drive", in_signature="a{sv}", out_signature="")
+    def Eject(self, options):
+        assert not options
+        calls.append("eject")
+
+    @dbus.service.method(disk+".Drive", in_signature="a{sv}", out_signature="")
+    def PowerOff(self, options):
+        assert not options
+        calls.append("power-off")
+
+
+class Portal(dbus.service.Object):
+    @dbus.service.method("org.freedesktop.portal.OpenURI", in_signature="ssa{sv}",
+                         out_signature="o", sender_keyword="sender")
+    def OpenURI(self, parent, uri, options, sender=None):
+        assert not parent and not options
+        if uri == "smb://denied/test":
+            raise SignIn("Login failed")
+        if uri == "sftp://down/test":
+            raise Network("Disconnected")
+        assert uri == "davs://test/share"
+        handle = "/org/freedesktop/portal/desktop/request/test/x"
+        def respond():
+            msg = dbus.lowlevel.SignalMessage(handle, "org.freedesktop.portal.Request", "Response")
+            msg.set_destination(sender)
+            msg.append(0, {}, signature="ua{sv}")
+            bus.send_message(msg)
+            return False
+        GLib.timeout_add(50, respond)
+        return dbus.ObjectPath(handle)
+
+
+class Notifications(dbus.service.Object):
+    @dbus.service.method("org.freedesktop.Notifications", in_signature="susssasa{sv}i",
+                         out_signature="u")
+    def Notify(self, app, replace, icon, title, body, actions, hints, duration):
+        assert app == "Files" and title == "File operation completed" and not body
+        assert not actions and not hints and duration == 6000
+        calls.append("notification")
+        return 123
+
+
+objects = [Block(bus, base+"block_devices/files_2dtest"), Drive(bus, drive),
+           Portal(bus, "/org/freedesktop/portal/desktop"),
+           Notifications(bus, "/org/freedesktop/Notifications")]
+thread = threading.Thread(target=loop.run, daemon=True)
+thread.start()
+with tempfile.TemporaryDirectory() as home:
+    env = dict(os.environ, HOME=home, XDG_STATE_HOME=home+"/state", PATH="/unavailable",
+               DBUS_SYSTEM_BUS_ADDRESS=os.environ["DBUS_SESSION_BUS_ADDRESS"])
+    def run(*args, code=0, program=exe):
+        p = subprocess.run([program, *args], capture_output=True, env=env, text=True, timeout=6)
+        assert p.returncode == code, (args, p.stderr, p.returncode)
+        return p.stderr if code else p.stdout
+
+    node = "/dev/files-test"
+    assert "isolated test" in run("--mount", node)
+    run("--unmount", node)
+    assert "Device busy" in run("--unmount", node, code=1)
+    run("--eject", node)
+    run("--power-off", node)
+    run("--mount", "/dev/../bad", code=1)
+    assert "Authentication failed" in run("--connect", "smb://denied/test", code=1)
+    assert "disconnected" in run("--connect", "sftp://down/test", code=1)
+    assert "handed" in run("--connect", "davs://test/share")
+    for bad in ("smb://name:example@host/path", "davs://example%40test/", "sftp://host/path?key=x",
+                "ftp://example/", "smb://example/%00", "sftp://host/file#test"):
+        assert "without credentials" in run("--connect", bad, code=1)
+    run("--check-notification", program=driver)
+    assert calls == ["mount", "unmount", "eject", "power-off", "notification"], calls
+    print("Passed private service mount, unmount, busy, eject, power off, provider handoff, "
+          "authentication vs connection failure and notification throttling")
+loop.quit()
+thread.join(timeout=2)
