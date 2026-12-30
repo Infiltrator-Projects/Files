@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "desktop.hpp"
+#include "language.hpp"
 #include "bus.hpp"
 #include "schedule.hpp"
 namespace files {
@@ -178,8 +179,8 @@ void notify_completion(bool failed) {
     args.str("Files");
     args.word(0);
     args.str("system-file-manager");
-    args.str(failed ? "File operation stopped" : "File operation completed");
-    args.str(failed ? "Open Files for details." : "");
+    args.str(tr(failed ? "File operation stopped" : "File operation completed"));
+    args.str(failed ? tr("Open Files for details.") : View{});
     args.word(0);
     args.dict();
     args.word(6000);

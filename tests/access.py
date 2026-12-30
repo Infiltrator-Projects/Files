@@ -24,6 +24,7 @@ def eventually(check):
 
 def terminal(directory, env):
     tree = subprocess.check_output([exe, "--accessibility-tree", directory], env=env, text=True)
+    assert "button  < Back, unavailable" in tree and "button  Details, selected" in tree, tree
     assert "button  Find" in tree and "status bar  2 items" in tree, tree
     assert "list item  alpha, focused, selected" in tree and "2 of 2" in tree
     master, slave = pty.openpty()
@@ -89,7 +90,30 @@ def desktop(directory, env):
         group = eventually(listing)
         alpha = eventually(lambda: named(children(group), "alpha"))
         assert role(alpha) == "list item" and int(call(alpha, "GetState")[0]) & (1 << 12)
+        # Use the system accessibility client as well as the independent
+        # protocol checks. No part of the test client is linked into Files.
+        import gi
+        gi.require_version("Atspi", "2.0")
+        from gi.repository import Atspi
+        Atspi.init()
+        desktop_root = Atspi.get_desktop(0)
+        def descendants(parent):
+            return [parent.get_child_at_index(i) for i in range(parent.get_child_count())]
+        client = eventually(lambda: next((item for item in descendants(desktop_root)
+                                          if item and item.get_name() == "Files"), None))
+        client_frame = client.get_child_at_index(0)
+        assert client_frame.get_role() == Atspi.Role.FRAME
+        client_list = next(item for item in descendants(client_frame)
+                           if item.get_role() == Atspi.Role.LIST)
+        first = client_list.get_child_at_index(0)
+        assert first.get_name() == "alpha" and first.get_role() == Atspi.Role.LIST_ITEM
+        assert first.get_state_set().contains(Atspi.StateType.FOCUSED)
+        assert "1 of 2" in first.get_description()
+        print("Passed independent libatspi directory traversal, row description and focus")
         assert role(named(children(frame), "Find")) == "button"
+        back = named(children(frame), "< Back")
+        assert int(call(back, "GetState")[0]) & (1 << 8) == 0
+        assert int(call(named(children(frame), "Details"), "GetState")[0]) & (1 << 23)
         assert any(role(n) == "status bar" for n in children(frame))
         win = subprocess.check_output(["xdotool", "search", "--onlyvisible", "--name", "^Files$"],
                                       text=True).splitlines()[0]

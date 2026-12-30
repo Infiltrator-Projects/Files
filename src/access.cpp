@@ -123,7 +123,7 @@ void Tree::read(Browser &app) {
             }
         }
     } else {
-        auto &dialog = add(Role::Dialog, 1, app.title);
+        auto &dialog = add(Role::Dialog, 1, printable_path(app.title));
         focus = count - 1;
         dialog.focused = true;
         bool edit = app.dialog <= Dialog::Soft || app.dialog == Dialog::CopyTo ||
@@ -132,7 +132,7 @@ void Tree::read(Browser &app) {
                      app.dialog != Dialog::OpenWith);
         if (edit) {
             bool hidden = app.dialog == Dialog::Password;
-            auto &entry = add(hidden ? Role::Password : Role::Entry, 2, app.title);
+            auto &entry = add(hidden ? Role::Password : Role::Entry, 2, printable_path(app.title));
             if (!hidden && app.dialog != Dialog::PathEntry)
                 entry.detail.add(part(printable_path(app.input).view(), 0, 490));
             entry.focused = true;
@@ -163,15 +163,29 @@ void Tree::read(Browser &app) {
             if (modal && !(choice || hit == Esc || hit == Enter)) continue;
             auto name = text_at(s, y, start, x);
             if (name.empty()) continue;
-            if (hit == ctrl('t')) name.assign("New tab");
-            if (hit == Esc) name.assign("Cancel");
-            if (hit == Enter) name.assign("Apply");
+            if (hit == ctrl('t')) name.assign(tr("New tab"));
+            if (hit == Esc) name.assign(tr("Cancel"));
+            if (hit == Enter) name.assign(tr("Apply"));
             bool tab = hit >= tab_hit && hit < tab_hit + 16;
             auto &n = add(choice ? Role::Menu
                           : tab  ? Role::Tab
                                  : Role::Button,
                           modal ? 2 : 1, name, hit);
             n.selected = cell.paint == Paint::Selected || cell.paint == Paint::Mark;
+            auto &history = app.pane().history;
+            if (hit == meta(Left)) n.disabled = history.pos == 0;
+            if (hit == meta(Right)) n.disabled = history.pos + 1 >= history.length;
+            if (hit == Back) n.disabled = app.path() == "/";
+            if (hit == ctrl('t')) n.disabled = app.state.count == Workspace::limit;
+            if (hit == F9) n.selected = app.tab().split;
+            if (hit == ctrl('1')) n.selected = app.pane().mode == ViewMode::Details;
+            if (hit == ctrl('2')) n.selected = app.pane().mode == ViewMode::Icons;
+            if (hit == ctrl('3')) n.selected = app.pane().mode == ViewMode::Compact;
+            if (hit == meta('p')) n.name.assign(tr("Close preview"));
+            if (tab)
+                n.detail.assign(
+                    part(printable_path(app.state.tabs[hit - tab_hit].pane().history.path()).view(),
+                         0, 495));
             if (choice && n.selected) {
                 nodes[focus].focused = false;
                 focus = count - 1;
