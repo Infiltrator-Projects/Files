@@ -103,7 +103,7 @@ jobs:
       - name: Provision a private desktop for accessibility and credential tests
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool dbus-x11 python3-dbus python3-gi at-spi2-core orca speech-dispatcher speech-dispatcher-espeak-ng pulseaudio pulseaudio-utils gnome-keyring libsecret-tools sway
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool dbus-x11 python3-dbus python3-gi at-spi2-core orca speech-dispatcher speech-dispatcher-espeak-ng pulseaudio pulseaudio-utils gnome-keyring libsecret-tools sway x11-utils
       - name: Transfer a tab between two native Wayland windows by pointer
         run: xvfb-run -a -s '-screen 0 1600x960x24' bash tests/wayland-drag.sh build/portable/files
       - name: Exercise the desktop broker with an isolated Secret Service
