@@ -45,7 +45,9 @@ View mime_type(View name) {
         {"xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
         {"zip", "application/zip"},
         {"tar", "application/x-tar"},
-        {"gz", "application/gzip"}};
+        {"gz tgz", "application/gzip"},
+        {"xz txz", "application/x-xz"},
+        {"bz2 tbz tbz2", "application/x-bzip2"}};
     for (auto m : types)
         while (!m.suffixes.empty())
             if (field(m.suffixes, ' ') == extension.view()) return m.type;
@@ -119,6 +121,12 @@ long identify(int fd, const Source &file, FilePolicy &policy, bool sample) {
         t = "application/zip";
     else if (raw.starts_with("\037\213"))
         t = "application/gzip";
+    else if (raw.starts_with("BZh"))
+        t = "application/x-bzip2";
+    else if (raw.starts_with(View("\xfd"
+                                  "7zXZ\0",
+                                  6)))
+        t = "application/x-xz";
     else if (n >= 512 && part(raw, 257, 5) == "ustar")
         t = "application/x-tar";
     else if (raw.find('\0') == View::npos && valid_utf8(raw))

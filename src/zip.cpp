@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "storage.hpp"
+#include "compressed.hpp"
 
 namespace files {
 using namespace os;
@@ -261,44 +262,112 @@ struct Existing {
     Text<65536> comment;
     U64 expanded{};
 };
+// GNU tar commonly prefixes members with the archive root. Only
+// leading current-directory components have this meaning.
+View tar_relative(View name) {
+    while (name.starts_with("./")) name.remove_prefix(2);
+    return name;
+}
+// PAX records count the whole line, including the decimal prefix, space
+// and newline. Only per-entry path and size can affect the extracted data.
+// Ownership, timestamps and mode never override our private staging policy.
+struct TarAttributes {
+    View path;
+    bool pending{}, has_size{};
+    U64 size{};
+    bool parse_records(View input, bool global) {
+        if (input.empty() || input.size() > 65536) return false;
+        while (!input.empty()) {
+            size_t space = input.find(' ');
+            U64 n{};
+            if (space == View::npos || !space || space > 5 || input[0] == '0' ||
+                !parse(part(input, 0, space), n) || n > input.size() || n < space + 4 ||
+                input[n - 1] != '\n')
+                return false;
+            auto value = part(input, space + 1, n - space - 2);
+            input.remove_prefix(n);
+            if (value.find('\0') != View::npos || value.find('=') == View::npos) return false;
+            auto key = field(value, '=');
+            if (key == "path") {
+                if (global || !path.empty() || value.empty() || value.size() >= 4096) return false;
+                path = value;
+            } else if (key == "size") {
+                if (global || has_size || !parse(value, size) || size > max_file) return false;
+                has_size = true;
+            } else if (key != "mtime" && key != "atime" && key != "ctime" && key != "uid" &&
+                       key != "gid" && key != "uname" && key != "gname" && key != "comment" &&
+                       key != "charset" && key != "LIBARCHIVE.creationtime")
+                return false;
+        }
+        return true;
+    }
+};
 long tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &channel,
          Selection &selection) {
     if (n < 1024 || n % 512) return -EBADMSG;
     size_t at = 0;
-    unsigned count = 0;
+    unsigned count = 0, extensions = 0;
+    TarAttributes attributes;
     U64 total = 0;
     while (n - at >= 512) {
         if (channel.cancelled()) return -ECANCELED;
         Byte *header = data + at;
         if (!header[0]) {
-            if (n - at < 1024) return -EBADMSG;
+            if (attributes.pending || n - at < 1024) return -EBADMSG;
             while (at < n)
                 if (data[at++]) return -EBADMSG;
             if (listing) totals(*listing, count, total);
             return 0;
         }
-        if (++count > max_entries) return -E2BIG;
         U64 expected{}, length{}, sum = 0;
         if (!octal(header + 148, 8, expected) || !octal(header + 124, 12, length) ||
             length > max_file)
             return -EBADMSG;
         for (size_t i = 0; i < 512; ++i) sum += i >= 148 && i < 156 ? 32 : header[i];
         if (sum != expected || __builtin_memcmp(header + 257, "ustar", 5)) return -EBADMSG;
-        bool folder = header[156] == '5';
-        if ((!folder && header[156] != '0' && header[156]) || (folder && length))
-            return -EOPNOTSUPP;
-        Path name;
-        if (!header[262] && header[345]) name.add(tar_field(header + 345, 155)).ch('/');
-        name.add(tar_field(header, 100));
-        if (folder && !name.view().ends_with('/')) name.ch('/');
-        if (!safe(name) || (!folder && name.view().ends_with('/'))) return -EBADMSG;
+        auto kind = header[156];
         at += 512;
+        if (kind == 'L' || kind == 'x' || kind == 'g') {
+            size_t padded = size_t((length + 511) & ~U64(511));
+            if (attributes.pending || !length || padded > n - at || ++extensions > max_entries)
+                return -EBADMSG;
+            View body(reinterpret_cast<char *>(data + at), length);
+            if (kind == 'L') {
+                if (length > 4096 || body.back() != '\0') return -EBADMSG;
+                body.remove_suffix(1);
+                if (body.empty() || body.find('\0') != View::npos) return -EBADMSG;
+                attributes.path = body;
+            } else if (!attributes.parse_records(body, kind == 'g'))
+                return -EBADMSG;
+            attributes.pending = kind != 'g';
+            at += padded;
+            continue;
+        }
+        if (++count > max_entries) return -E2BIG;
+        if (attributes.has_size) length = attributes.size;
+        bool folder = kind == '5';
+        if ((!folder && kind != '0' && kind) || (folder && length)) return -EOPNOTSUPP;
+        Path name;
+        if (!attributes.path.empty())
+            name.assign(attributes.path);
+        else {
+            if (!header[262] && header[345]) name.add(tar_field(header + 345, 155)).ch('/');
+            name.add(tar_field(header, 100));
+        }
+        attributes = {};
+        if (folder && !name.view().ends_with('/')) name.ch('/');
+        View relative = tar_relative(name);
+        if (folder && name.good && relative.empty() && name.view().starts_with("./")) {
+            --count;
+            continue;
+        }
+        if (!safe(relative) || (!folder && relative.ends_with('/'))) return -EBADMSG;
         size_t padded = size_t((length + 511) & ~U64(511));
         if (padded > n - at || (total += length) > max_archive) return -EBADMSG;
         if (listing)
-            member_line(*listing, name, length);
-        else if (selection.selected(name)) {
-            if (auto rc = selection.extract(root, name, data + at, length)) return rc;
+            member_line(*listing, relative, length);
+        else if (selection.selected(relative)) {
+            if (auto rc = selection.extract(root, relative, data + at, length)) return rc;
             channel.advance(length);
         }
         at += padded;
@@ -419,6 +488,20 @@ long unpack(int fd, int root, Text<32768> *listing, Channel &channel, Selection 
         return -EINVAL;
     Map m(size_t(file.st_size));
     if (!m.p || !pread(fd, m.p, m.size, 0)) return -EIO;
+    bool xz = !__builtin_memcmp(m.p,
+                                "\xfd"
+                                "7zXZ\0",
+                                6);
+    if (xz || !__builtin_memcmp(m.p, "BZh", 3)) {
+        if (existing) return -EOPNOTSUPP;
+        Map output(max_file);
+        if (!output.p) return -ENOMEM;
+        size_t length = 0;
+        auto decoder = xz ? unpack_xz : unpack_bzip;
+        if (!decoder(m.p, m.size, output.p, output.size, length, channel))
+            return channel.cancelled() ? -ECANCELED : -EBADMSG;
+        return tar(output.p, length, root, listing, channel, selection);
+    }
     if (m.p[0] == 31 && m.p[1] == 139)
         return existing ? -EOPNOTSUPP : gzip_tar(m.p, m.size, root, listing, channel, selection);
     if (m.size >= 1024 && (!m.p[0] || !__builtin_memcmp(m.p + 257, "ustar", 5)))

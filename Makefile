@@ -67,6 +67,7 @@ sanitise: common-check
 	$(CXX) $(IDENTITY) -std=c++20 -O0 -g -fno-omit-frame-pointer -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all -Icommon/include -Isrc tests/driver.cpp $(filter-out src/runtime.cpp,$(SOURCES)) -Wl,--gc-sections $(addprefix build/diagnostics/common-,$(addsuffix .o,$(COMMON_UNITS))) -o build/diagnostics/driver
 	bash tests/workspace.sh build/diagnostics/driver
 	bash tests/acceptance.sh build/diagnostics/driver
+	python3 tests/archives.py build/diagnostics/driver
 
 .PHONY: native-deb
 native-deb:

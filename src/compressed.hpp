@@ -1,0 +1,12 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "storage.hpp"
+
+namespace files {
+// Read only into caller-owned scratch space. The TAR reader sees data
+// only once the complete compressed stream has passed its integrity checks.
+bool unpack_bzip(const Byte *source, size_t bytes, Byte *out, size_t capacity, size_t &used,
+                 const Channel &channel);
+bool unpack_xz(const Byte *source, size_t bytes, Byte *out, size_t capacity, size_t &used,
+               const Channel &channel);
+} // namespace files

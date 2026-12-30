@@ -215,6 +215,8 @@ struct Buffers {
                         if (extents) {
                             if (!verify) progress.advance(U64(data) - at);
                             at = U64(data);
+                            // The hint is for newly verified data, never the sparse gap.
+                            submitted = at;
                             if (at == size) break;
                         }
                     }
