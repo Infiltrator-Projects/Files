@@ -5,6 +5,7 @@ Only the disposable image generated here can be mapped. Never accept a device.
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess as sp
 import sys
 import tempfile
@@ -22,7 +23,7 @@ def command(*args):
     return sp.check_output(args, text=True, timeout=45).strip()
 
 
-def scenario(read):
+def scenario(read, cold=False):
     name = "files-"+uuid.uuid4().hex
     with tempfile.TemporaryDirectory() as tmp:
         home = Path(tmp)
@@ -71,7 +72,34 @@ def scenario(read):
             command("mount", "-o", "nodev,nosuid,noexec", path, mount)
             mounted = True
             env = dict(HOME=str(output), XDG_STATE_HOME=str(output/"state"), PATH="/absent")
-            child = sp.Popen([exe, "--file", "copy" if read else "move", src, dest],
+            def checkpoint(tag):
+                # Stop the block mapping without freezing or syncing ext4.
+                # The independent image contains only writes which reached
+                # the virtual disk. Dirty filesystem cache is excluded.
+                nonlocal suspended
+                assert command("dmsetup", "info", "-c", "--noheadings", "-o", "uuid", name) == name
+                command("dmsetup", "suspend", "--nolockfs", name)
+                suspended = True
+                try:
+                    with open(loop, "rb", buffering=0) as original, (home/tag).open("xb") as snap:
+                        shutil.copyfileobj(original, snap, 1024*1024)
+                    assert (home/tag).stat().st_size == image.stat().st_size
+                finally:
+                    command("dmsetup", "resume", name)
+                    suspended = False
+
+            def run(*args, status=0):
+                result = sp.run([exe, *args], env=env, user=uid, group=gid, extra_groups=[],
+                                capture_output=True, timeout=30)
+                assert result.returncode == status, (args, result.stdout, result.stderr)
+                return result.stdout
+
+            if cold:
+                assert not read
+                env["XDG_STATE_HOME"] = str(mount/"state")
+                run("--provider-disable", "png")
+                assert b"off:png" in run("--providers")
+            child = sp.Popen([exe, "--file", "copy" if read or cold else "move", src, dest],
                              stdout=sp.PIPE, stderr=sp.PIPE, env=env, user=uid, group=gid,
                              extra_groups=[])
             deadline = time.monotonic()+15
@@ -86,6 +114,34 @@ def scenario(read):
             child.send_signal(signal.SIGSTOP)
             assert os.WIFSTOPPED(os.waitpid(child.pid, os.WUNTRACED)[1])
             assert not (dest/"source").exists()
+            if cold:
+                stage, = dest.glob(".files-*")
+                checkpoint("staging.img")
+                child.send_signal(signal.SIGCONT)
+                stdout, stderr = child.communicate(timeout=75)
+                assert child.returncode == 0, (stdout, stderr)
+                checkpoint("completed.img")
+                command("umount", mount)
+                mounted = False
+                for tag in ("staging.img", "completed.img"):
+                    command("mount", "-t", "ext4", "-o", "loop,nodev,nosuid,noexec", home/tag, mount)
+                    mounted = True
+                    assert b"off:png" in run("--providers")
+                    if tag == "staging.img":
+                        pending = run("--pending", status=2)
+                        assert b"check="+os.fsencode(stage) in pending, pending
+                        assert os.fsencode(src) in pending and os.fsencode(dest/"source") in pending
+                        assert not (dest/"source").exists()
+                        assert set(dest.glob(".files-*")) <= {stage}
+                    else:
+                        assert not run("--pending") and not list(dest.glob(".files-*"))
+                        assert len(list((dest/"source").iterdir())) == 768
+                        assert all((dest/"source"/str(i)).read_bytes()==block for i in range(768))
+                    command("umount", mount)
+                    mounted = False
+                print("Passed ext4 crash-image replay during staging and after success, "
+                      "including settings, journal, publication and all 768 files", flush=True)
+                return
             change(f"0 {sectors} error")
             child.send_signal(signal.SIGCONT)
             stdout, stderr = child.communicate(timeout=40)
@@ -119,3 +175,4 @@ def scenario(read):
 
 scenario(True)
 scenario(False)
+scenario(False, cold=True)

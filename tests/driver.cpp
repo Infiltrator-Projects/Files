@@ -238,7 +238,11 @@ int interaction(int argc, char **argv) {
     expect(os::stat(join(location, "x"), cancelled) == -ENOENT, "cancelled draft never published");
     press(F7);
     enter(app, "alpha");
-    expect(app.list().select("alpha"), "new folder selected");
+    expect(app.list().name(app.list().cursor) == "alpha", "new folder selected");
+    press(F2);
+    expect(app.inline_editor && app.input.view() == "alpha" && app.caret == 5 && !app.anchor,
+           "new folder immediately available for inline rename");
+    press(Esc);
     press(meta('5'));
     unsigned before = app.state.count;
     press(Enter);
@@ -310,6 +314,12 @@ int interaction(int argc, char **argv) {
     }
     press(ctrl('1'));
     expect(app.list().select("item10"), "rename after cancellation");
+    press(F2);
+    enter(app, "item2");
+    expect(app.dialog == Dialog::Info && app.list().name(app.list().cursor) == "item10" &&
+               match(app.body, "item10") && match(app.body, "item2") && match(app.body, "[17]"),
+           "failed inline rename names both items and keeps the original selected");
+    press(Esc);
     press(F2);
     press(ctrl('u'));
     enter(app, "newname");
@@ -544,6 +554,20 @@ int interaction(int argc, char **argv) {
         auto &work = app.work;
         ::new (&work) Request{};
         work.op = Op::Copy;
+        work.count = 1;
+        work.destination = join(cwd, "retry-target");
+        expect(work.items[0].capture(join(cwd, "measured-data")), "measurement source");
+        app.start();
+        settle(app);
+        auto &measured = *app.channel;
+        expect(!measured.result.error && measured.completed == 1 && measured.planned == 1 &&
+                   measured.known && measured.total_bytes == 4194304 && measured.bytes == 4194304 &&
+                   measured.block_size >= 16384 && measured.block_size <= 262144 &&
+                   !measured.flushing && progress_report(measured).view() == "4.0 MiB / 4.0 MiB",
+               "measured regular transfer includes verification once");
+        std::puts("Passed exact measured transfer, bounded buffer, byte and item progress");
+        ::new (&work) Request{};
+        work.op = Op::Copy;
         work.count = 2;
         work.destination = join(cwd, "retry-target");
         expect(work.items[0].capture(join(cwd, "retry-file")) &&
@@ -551,6 +575,9 @@ int interaction(int argc, char **argv) {
                "retry sources");
         app.start();
         settle(app);
+        expect(!app.channel->known && app.channel->bytes >= 5 &&
+                   match(progress_report(*app.channel), "so far"),
+               "unknown recursive transfer size");
         auto original_copy = join(work.destination, "retry-file");
         os::Info completed{}, unchanged{};
         expect(app.dialog == Dialog::Retry && app.channel->result.next == 1 &&
