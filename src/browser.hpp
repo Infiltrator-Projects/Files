@@ -18,6 +18,7 @@ enum class Dialog {
     Sparse,
     Rename,
     Mode,
+    Owner,
     Hard,
     Soft,
     Trash,

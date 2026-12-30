@@ -89,3 +89,45 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not run("--indexed", "demo")
     assert str(two) not in cache.read_text()
     print("Passed index reuse, changes, privacy, damaged cache and root removal")
+
+    f = one/"test"
+    pair = f"{os.getuid()}:{os.getgid()}"
+    run("--file", "ownership", f, pair)
+    for bad in ["0", "1:", "1:2:3", "-1:0", "4294967295:1"]:
+        run("--file", "ownership", f, bad, ok=False)
+    run("--file", "ownership", one/"alias", pair, ok=False)
+    if os.getuid() != 0:
+        run("--file", "ownership", f, "0:0", ok=False)
+        assert f.stat().st_uid == os.getuid()
+    else:
+        run("--file", "ownership", f, "1001:1001")
+        assert (f.stat().st_uid, f.stat().st_gid) == (1001, 1001)
+        run("--file", "ownership", f, pair)
+    print("Passed ownership policy, identity and invalid IDs")
+
+    import struct
+    pic = one/"sample.custom"
+    pic.write_bytes(struct.pack('<2sI4xI', b'BM', 62, 54) +
+                    struct.pack('<IiiHHII16x', 40, 2, 1, 1, 24, 0, 8) + bytes(8))
+    def thumb():
+        return subprocess.run([exe, "--thumbnail", pic], env=env, timeout=3,
+                              capture_output=True).stdout.startswith(b"P6\n")
+    assert not thumb()
+    for spec in ("2:preview:extra:custom:bmp", "1:delete:extra:custom:bmp",
+                 "1:preview:extra:custom:exec", "1:preview:x:png:bmp",
+                 "1:preview:png:custom:png", "1:preview:dir/path:custom:bmp"):
+        run("--provider-add", spec, ok=False)
+    spec = "1:preview:extra:custom:bmp"
+    run("--provider-add", spec)
+    assert thumb() and spec in run("--providers")
+    run("--provider-disable", "extra")
+    assert not thumb() and str(pic) in run("--list", one)
+    run("--provider-enable", "extra")
+    assert thumb()
+    run("--provider-remove", "extra")
+    assert not thumb()
+    (state/"providers-v1").write_text("Files providers 9\ninvalid\n")
+    run("--providers", ok=False)
+    assert str(pic) in run("--list", one)
+    assert not thumb()
+    print("Passed provider capabilities, ABI version, conflicts, disabling and browsing")

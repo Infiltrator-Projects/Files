@@ -18,11 +18,21 @@ enum class Op {
     Zip,
     Extract,
     Batch,
-    Template
+    Template,
+    Owner
 };
-inline constexpr View verbs[] = {
-    "folder", "new-file", "sparse",  "rename", "hard-link", "symlink", "permissions",  "copy",
-    "move",   "trash",    "restore", "delete", "zip",       "extract", "batch-rename", "template"};
+inline constexpr View verbs[] = {"folder",   "new-file",    "sparse", "rename",  "hard-link",
+                                 "symlink",  "permissions", "copy",   "move",    "trash",
+                                 "restore",  "delete",      "zip",    "extract", "batch-rename",
+                                 "template", "ownership"};
+inline bool owner_pair(View text, U64 &pair) {
+    U64 uid, gid;
+    if (!parse(field(text, ':'), uid) || !parse(text, gid) || uid >= 0xffffffffULL ||
+        gid >= 0xffffffffULL)
+        return false;
+    pair = (uid << 32) | gid;
+    return true;
+}
 inline bool creating(Op op) { return op == Op::Empty || op == Op::Folder || op == Op::Sparse; }
 enum class Conflict { Ask, Keep, Skip, Replace, Merge };
 constexpr unsigned batch_limit = 512;

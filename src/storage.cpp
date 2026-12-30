@@ -356,6 +356,10 @@ bool duplicate(Plan *list, unsigned n, View dest) {
 // journal or creating another sibling can change its length and mtime.
 // Bind identity, type, mode and ownership and publish with no replacement.
 bool matches_request(Op op, const Info &expected, const Info &actual) {
+    if (op == Op::Owner)
+        return stable(expected, actual) && expected.st_uid == actual.st_uid &&
+               expected.st_gid == actual.st_gid && expected.st_ctime == actual.st_ctime &&
+               expected.st_ctime_nsec == actual.st_ctime_nsec;
     if (!creating(op)) return stable(expected, actual);
     return folder(actual) && same(expected, actual) && expected.st_mode == actual.st_mode &&
            expected.st_uid == actual.st_uid && expected.st_gid == actual.st_gid;
@@ -404,6 +408,7 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
             if (!original_path(s.path, p.output)) return -EBADMSG;
             break;
         case Op::Delete:
+        case Op::Owner:
         case Op::Mode:
             p.output = s.path;
             break;
@@ -429,7 +434,7 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
         if (creating(r.op) && !matches_request(r.op, s.id, p.directory_id)) return -ESTALE;
         if ((r.op == Op::Copy || r.op == Op::Move) && r.bound && !same(r.directory, p.directory_id))
             return -ESTALE;
-        if (r.op == Op::Mode || r.op == Op::Delete) continue;
+        if (r.op == Op::Owner || r.op == Op::Mode || r.op == Op::Delete) continue;
         if (folder(s.id) && (r.op == Op::Copy || r.op == Op::Move || r.op == Op::Rename ||
                              r.op == Op::Trash || r.op == Op::Zip || r.op == Op::Restore)) {
             if (auto e = check_parent(dir.n, s.id)) return e;
@@ -592,6 +597,28 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
         return -ESTALE;
     if (progress.cancelled()) return -ECANCELED;
     long rc = 0;
+    if (r.op == Op::Owner) {
+        unsigned uid = unsigned(r.parameter >> 32), gid = unsigned(r.parameter);
+        if (uid == 0xffffffffu || gid == 0xffffffffu || r.count != 1 ||
+            (!regular(s.id) && !folder(s.id)) || (s.id.st_mode & 07000))
+            return -EINVAL;
+        // No implicit escalation. Bind the request to an open node, let the
+        // kernel enforce caller authority and verify both IDs before success.
+        if (sys(__NR_geteuid) != sys(__NR_getuid) || sys(__NR_getegid) != sys(__NR_getgid))
+            return -EPERM;
+        auto held = openat(in.n, old.c(), O_PATH);
+        if (!held || !inspect(held.n, current) || !matches_request(r.op, s.id, current))
+            return -ESTALE;
+        auto sync_file = openat(in.n, old.c());
+        if (sync_file && !same_dir(sync_file.n, s.id)) return -ESTALE;
+        if (current.st_uid != uid || current.st_gid != gid) {
+            rc = sys(__NR_fchownat, held.n, "", uid, gid, AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW);
+            if (rc) return rc;
+            if (sync_file ? !sync_file.sync() : !in.sync()) return -EIO;
+        }
+        if (info(in.n, old.c(), current) || !same(current, s.id)) return -ESTALE;
+        return current.st_uid == uid && current.st_gid == gid ? 0 : -EIO;
+    }
     if (r.op == Op::Mode) {
         auto h = openat(in.n, old.c(), O_PATH);
         if (r.parameter > 0777 || !(regular(s.id) || folder(s.id)) || (s.id.st_mode & 07000))

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "images.hpp"
+#include "providers.hpp"
 #include <linux/filter.h>
 #include <linux/seccomp.h>
 namespace files {
@@ -8,12 +9,8 @@ namespace {
 unsigned le(const Byte *p) {
     return p[0] | (U32(p[1]) << 8) | (U32(p[2]) << 16) | (U32(p[3]) << 24);
 }
-unsigned be(const Byte *p) {
-    return __builtin_bswap32(le(p));
-}
-unsigned distance(int x) {
-    return unsigned(x < 0 ? -x : x);
-}
+unsigned be(const Byte *p) { return __builtin_bswap32(le(p)); }
+unsigned distance(int x) { return unsigned(x < 0 ? -x : x); }
 Byte predictor(unsigned mode, int a, int b, int c) {
     if (mode == 0) return 0;
     if (mode == 1) return Byte(a);
@@ -154,15 +151,7 @@ bool same_version(const Info &a, const Info &b) {
     return stable(a, b) && a.st_ctime == b.st_ctime && a.st_ctime_nsec == b.st_ctime_nsec;
 }
 } // namespace
-bool image_name(View path) {
-    auto i = path.rfind('.');
-    if (i == path.npos || path.size() - i > 5) return false;
-    Text<6> ext;
-    for (auto c : part(path, i))
-        ext.ch(lower(c));
-    return ext.view() == ".png" || ext.view() == ".bmp" || ext.view() == ".jpg" ||
-           ext.view() == ".jpeg";
-}
+bool image_name(View path) { return preview_provider(path) != Decoder::None; }
 bool Raster::decode(const Byte *bytes, size_t length) {
     if (bytes && length >= 2 && bytes[0] == 255 && bytes[1] == 216)
         return jpeg_thumbnail(bytes, length, *this);
@@ -186,14 +175,16 @@ bool Raster::decode(const Byte *bytes, size_t length) {
 const Raster *Images::lookup(const Source &file) {
     if (!regular(file.id) || file.id.st_size < 54 || file.id.st_size > 16 * 1024 * 1024)
         return nullptr;
-    if (!image_name(file.path)) return nullptr;
+    auto provider = preview_provider(file.path);
+    if (provider == Decoder::None) return nullptr;
     if (!items) {
         if (!data.get(slots * sizeof(Item))) return nullptr;
         items = ::new (data.p) Item[slots];
     }
     unsigned oldest = 0;
     for (unsigned i = 0; i < slots; ++i) {
-        if (items[i].stamp && same_version(items[i].id, file.id)) {
+        if (items[i].stamp && items[i].codec == Byte(provider) &&
+            same_version(items[i].id, file.id)) {
             items[i].stamp = frame;
             return items[i].valid ? &items[i].picture : nullptr;
         }
@@ -205,6 +196,7 @@ const Raster *Images::lookup(const Source &file) {
     auto &entry = items[cursor];
     entry.stamp = frame;
     entry.id = file.id;
+    entry.codec = Byte(provider);
     entry.valid = false;
     started = now();
     pid = sys(__NR_fork);
@@ -217,6 +209,11 @@ const Raster *Images::lookup(const Source &file) {
         if (!f || !inspect(f.n, before) || !same_version(before, file.id) || !contents.p ||
             !pread(f.n, contents.p, contents.size, 0) || !inspect(f.n, after) ||
             !same_version(before, after) || !isolate())
+            quit(1);
+        auto bytes = contents.p;
+        if ((provider == Decoder::Bitmap && (bytes[0] != 'B' || bytes[1] != 'M')) ||
+            (provider == Decoder::Jpeg && (bytes[0] != 0xff || bytes[1] != 0xd8)) ||
+            (provider == Decoder::Png && (bytes[0] != 0x89 || bytes[1] != 'P')))
             quit(1);
         quit(out.decode(contents.p, contents.size) ? 0 : 1);
     }

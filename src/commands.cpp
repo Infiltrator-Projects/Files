@@ -3,6 +3,7 @@
 #include "inspection.hpp"
 #include "labels.hpp"
 #include "index.hpp"
+#include "providers.hpp"
 #include "volumes.hpp"
 #include "language.hpp"
 #include "images.hpp"
@@ -28,6 +29,8 @@ int command(int argc, char **argv) {
               "  --list [PATH] [--all]       Browse a folder\n"
               "  --archive-list ARCHIVE      Inspect ZIP, TAR or TAR.GZ\n"
               "  --thumbnail IMAGE           Write a PPM thumbnail to stdout\n"
+              "  --providers | --provider-add 1:preview:ID:SUFFIX:png|bmp|jpeg\n"
+              "  --provider-enable ID | --provider-disable ID | --provider-remove ID\n"
               "  --volumes                   List mounted storage\n"
               "  --devices                   Inspect removable media\n"
               "  --find PATH NAME            Search below PATH\n"
@@ -40,6 +43,7 @@ int command(int argc, char **argv) {
               "  --pending                   Show interrupted operations\n"
               "  --file ACTION [ARGS...]     Journal a file operation\n"
               "  folder|new-file PATH, sparse PATH BYTES, permissions PATH MODE\n"
+              "  ownership PATH UID:GID\n"
               "  rename|hard-link|symlink SOURCE TARGET, trash|restore PATH...\n"
               "  copy|move [--keep|--skip|--replace] SOURCE... DIRECTORY\n"
               "  copy --contents SOURCE... DIRECTORY   Private data copy without source metadata\n"
@@ -78,6 +82,12 @@ int command(int argc, char **argv) {
         if (argc != 3 || !file.capture(path(2, true))) return error("Choose a local archive.");
         if (auto rc = archive_list(file, channel, report)) return error(describe(rc));
         return print(report) ? 0 : 1;
+    }
+    if ((arg(1) == "--providers" && argc == 2) ||
+        (arg(1).starts_with("--provider-") && argc == 3)) {
+        Text<8192> out;
+        if (auto rc = providers(arg(1), arg(2), out)) return error(describe(rc));
+        return print(out) ? 0 : 1;
     }
     if (arg(1) == "--thumbnail") {
         Source file;
@@ -263,6 +273,11 @@ int command(int argc, char **argv) {
         }
     } else if (r.op == Op::Delete && arg(begin++) != "--permanent")
         return error("Permanent deletion requires --permanent.");
+    if (r.op == Op::Owner) {
+        if (argc != 5 || !owner_pair(arg(4), r.parameter))
+            return error("Supply a path and numeric UID:GID.");
+        --end;
+    }
     if (r.op == Op::Mode || r.op == Op::Sparse) {
         if (argc != 5 || !parse(arg(4), r.parameter, r.op == Op::Mode ? 8 : 10))
             return error("Invalid mode or length.");
@@ -277,7 +292,7 @@ int command(int argc, char **argv) {
         if (os::stat(item.path, item.id) || !folder(item.id)) return error("Unknown parent.");
     } else {
         if (r.op != Op::Batch && r.op != Op::Delete && r.op != Op::Trash && r.op != Op::Restore &&
-            r.op != Op::Mode) {
+            r.op != Op::Mode && r.op != Op::Owner) {
             if (end - begin < 2) return error("Supply a source and destination.");
             r.destination = path(--end, r.op == Op::Template || r.op == Op::Rename ||
                                             r.op == Op::HardLink || r.op == Op::SymLink);

@@ -5,6 +5,7 @@
 #include "inspection.hpp"
 #include "labels.hpp"
 #include "index.hpp"
+#include "providers.hpp"
 namespace files {
 using namespace os;
 namespace {
@@ -61,6 +62,7 @@ constexpr Choice actions_list[] = {
     {ctrl('s'), "New sparse file                 Ctrl+S"},
     {ctrl('k'), "Create symbolic link            Ctrl+K"},
     {ctrl('j'), "Create hard link                Ctrl+J"},
+    {meta('o'), "Change ownership                Alt+O"},
     {ctrl('m'), "Change permissions              Ctrl+M"},
     {ctrl('z'), "Create ZIP                      Ctrl+Z"},
     {ctrl('e'), "Extract archive                     Ctrl+E"},
@@ -870,7 +872,10 @@ void Browser::input_event(Event event) {
     if (k == F5 || k == ctrl('r') || k == ctrl('h') || k == ctrl('g') ||
         (k >= ctrl('4') && k <= ctrl('8'))) {
         save_view();
-        if (k == F5) presentation.load();
+        if (k == F5) {
+            presentation.load();
+            reload_providers();
+        }
         auto &o = state.options;
         if (k == ctrl('h')) o.hidden = !o.hidden;
         if (k == ctrl('g')) o.folders_first = !o.folders_first;
@@ -1058,6 +1063,9 @@ void Browser::input_event(Event event) {
         break;
     case ctrl('k'):
         capture(Op::SymLink);
+        break;
+    case meta('o'):
+        capture(Op::Owner);
         break;
     case ctrl('m'):
         capture(Op::Mode);

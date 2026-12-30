@@ -384,6 +384,13 @@ void Browser::capture_ready(Op op) {
     case Op::SymLink:
         prompt(Dialog::Soft, "New symbolic link");
         return;
+    case Op::Owner: {
+        Line ids;
+        ids.number(r.items[0].id.st_uid).ch(':').number(r.items[0].id.st_gid);
+        prompt(Dialog::Owner, "Change ownership    /    Numeric UID:GID    /    Enter applies",
+               ids);
+        return;
+    }
     case Op::Mode: {
         Line mode;
         mode.number(r.items[0].id.st_mode & 0777, 8, 3);
@@ -691,7 +698,12 @@ void Browser::complete() {
         list().mark_matching(input);
         return;
     }
-    if (which == Dialog::Mode) {
+    if (which == Dialog::Owner) {
+        if (!owner_pair(input, work.parameter)) {
+            notice("Enter numeric UID:GID.");
+            return;
+        }
+    } else if (which == Dialog::Mode) {
         if (!parse(input, work.parameter, 8) || work.parameter > 0777) {
             notice("Enter an octal mode such as 640.");
             return;

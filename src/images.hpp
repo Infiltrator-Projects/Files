@@ -17,6 +17,7 @@ struct Images {
         os::Info id{};
         U64 stamp{};
         bool valid{};
+        Byte codec{};
         Raster picture;
     };
     static constexpr unsigned slots = 64;
