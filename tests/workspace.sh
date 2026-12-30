@@ -6,6 +6,8 @@ root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 cd "$root"
 mkdir source retry-target retry-folder retry-folder/nested remove-target unsupported
+mkdir rollback
+printf 'previous' >rollback/retry-file
 printf 'first' >retry-file
 head -c 8388608 /dev/urandom >measured-data
 mkfifo retry-folder/nested/unhandled
@@ -34,3 +36,9 @@ echo 0 >devices/empty/size
 ln -s ../../usb0p1 'aliases/OUR\x20FILES'
 TERMINAL=/usr/bin/pwd "$driver" --qualify "$root/source" | tee terminal.log
 grep -Fxq "$root/source" terminal.log
+stage=("$root"/rollback/.files-*)
+test "${#stage[@]}" = 1
+test "$(cat "$stage/old")" = previous
+test "$(cat "$stage/new")" = first
+test "$(cat "$root/retry-file")" = first
+grep -Fq "retained=$stage/old retained=$stage/new " "$root/state/files/operations.log"

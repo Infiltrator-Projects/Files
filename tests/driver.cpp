@@ -179,6 +179,25 @@ int interaction(int argc, char **argv) {
                 expect(max(a, b) / min(a, b) >= 4.5, "contrast for every theme and role");
             }
         }
+    for (int width = 36; width <= 180; ++width) {
+        auto &surface = app.screen;
+        surface.resize(width, 20);
+        app.paint();
+        for (int y : {1, 3, 4, 5, surface.h - 2}) {
+            for (int x = 0; x < surface.w;) {
+                int id = surface.grid[y][x].hit;
+                int end = x + 1;
+                while (end < surface.w && surface.grid[y][end].hit == id) ++end;
+                if (id && end - x < 3) {
+                    std::fprintf(stderr, "Narrow target at width %d row %d x %d hit %d\n", width, y,
+                                 x, id);
+                    expect(false, "three cells per action");
+                }
+                x = end;
+            }
+        }
+    }
+    std::puts("Passed minimum control widths from 36 through 180 columns");
     for (int width : {36, 52, 72, 96, 132}) {
         app.screen.resize(width, 20);
         app.paint();
@@ -691,6 +710,48 @@ int interaction(int argc, char **argv) {
         expect(os::sys(__NR_wait4, child, &code, 0, 0) == child && !code,
                "retained directory after published rename");
         std::puts("Passed post-publication cleanup refusal and exact recovery path");
+        // In this child a private staging descriptor is acquired after both
+        // parents. Permit entry into the stage, then reject both publication
+        // and rollback from it. Refuse cleanup to retain both distinct files.
+        child = os::sys(__NR_fork);
+        expect(child >= 0, "rollback child");
+        if (!child) {
+            sock_filter filter[] = {BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0),
+                                    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_unlinkat, 5, 0),
+                                    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_renameat2, 0, 5),
+                                    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 32),
+                                    BPF_STMT(BPF_MISC | BPF_TAX, 0),
+                                    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 16),
+                                    BPF_JUMP(BPF_JMP | BPF_JGT | BPF_X, 0, 0, 1),
+                                    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+                                    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)};
+            sock_fprog program{9, filter};
+            if (os::sys(__NR_prctl, 38, 1, 0, 0, 0) ||
+                os::sys(__NR_prctl, 22, SECCOMP_MODE_FILTER, &program, 0, 0))
+                os::quit(2);
+            ::new (&work) Request{};
+            work.op = Op::Copy;
+            work.count = 1;
+            work.destination = join(cwd, "rollback");
+            work.conflict = Conflict::Replace;
+            if (!work.items[0].capture(join(cwd, "retry-file"))) os::quit(3);
+            Channel job{};
+            auto outcome = perform(work, job);
+            auto message = failure_report(work.op, outcome, 1);
+            if (outcome.error != -EACCES || outcome.published || base(outcome.retained) != "old" ||
+                base(outcome.additional) != "new" ||
+                parent(outcome.additional) != parent(outcome.retained))
+                os::quit(4);
+            if (!match(message, outcome.retained) || !match(message, outcome.additional) ||
+                os::stat(outcome.retained, unchanged) || unchanged.st_size != 8 ||
+                os::stat(outcome.additional, unchanged) || unchanged.st_size != 5)
+                os::quit(5);
+            os::quit(0);
+        }
+        expect(os::sys(__NR_wait4, child, &code, 0, 0) == child && !code,
+               "two retained rollback paths");
+        std::puts("Passed simultaneous publish, rollback and cleanup failures with both retained "
+                  "objects");
         ::new (&work) Request{};
     }
     // Close while the worker owns the transfer. The event loop must still

@@ -108,13 +108,13 @@ done
 test -d "$root/test/graphical/fromsecond"
 sleep 0.45
 # Both windows belong to this process, and the two active folders differ.
-# Drag sample.txt (row 8, 21px cells) across the gap to the second window.
+# Drag sample.txt (row 8, 24px cells) across the gap to the second window.
 xdotool windowsize "$wid" 580 510 windowmove "$wid" 0 0
 xdotool windowsize "$other" 580 510 windowmove "$other" 640 0
 xdotool windowfocus --sync "$wid"
 sleep 0.4
-xdotool mousemove --window "$wid" 368 177 mousedown 1
-xdotool mousemove --window "$wid" 445 177
+xdotool mousemove --window "$wid" 368 204 mousedown 1
+xdotool mousemove --window "$wid" 445 204
 xdotool mousemove --window "$other" 320 318 mouseup 1
 sleep 0.45
 test ! -e "$root/test/graphical/sample.txt"

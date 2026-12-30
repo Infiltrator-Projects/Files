@@ -168,6 +168,11 @@ bool Display::open(bool force, Surface &s, Exchange &clip, bool spoken) {
     auto metrics = infiltratr_design_metrics();
     if (infiltratr_design_metrics_is_valid(metrics))
         cell_h = int(metrics->section_spacing + metrics->compact_spacing / 2);
+    // Keep the physical target independent of text scaling. A three-cell
+    // control must remain at least 24 by 24 display pixels.
+    int line_height = cell_h;
+    cell_h = max(cell_h, 24);
+    cell_w = max(cell_w, 8);
     desktop_root = root_id;
     win = id | 1;
     gc = id | 2;
@@ -203,9 +208,9 @@ bool Display::open(bool force, Surface &s, Exchange &clip, bool spoken) {
         View properties;
         if (response[1] == 8 && count <= bytes)
             properties = View(reinterpret_cast<const char *>(buffer), count);
-        if (fonts.open(properties, cell_h)) {
-            cell_w = fonts.width;
-            cell_h = fonts.height;
+        if (fonts.open(properties, line_height)) {
+            cell_w = max(8, fonts.width);
+            cell_h = max(24, fonts.height);
             s.resize(pw / cell_w, ph / cell_h);
         }
     }
@@ -297,7 +302,10 @@ void Display::draw_text(const Surface &s, int x, int y, int end, Paint role, U32
             for (int row = 0; row < cell_h; ++row) {
                 auto dst = pixels + 24 + 4 * (row * width + (i - x) * cell_w);
                 for (int col = 0; col < cell_w; ++col) {
-                    unsigned colour = alpha ? shade(alpha[row * cell_w + col]) : background;
+                    int dx = col - (cell_w - fonts.width) / 2;
+                    int dy = row - (cell_h - fonts.height) / 2;
+                    bool ink = alpha && dx >= 0 && dy >= 0 && dx < fonts.width && dy < fonts.height;
+                    unsigned colour = ink ? shade(alpha[dy * fonts.width + dx]) : background;
                     store(dst + 4 * col, colour);
                 }
             }
@@ -336,15 +344,17 @@ bool Display::render(const Surface &s) {
                 draw_text(s, x, y, end, role, bg);
             else if (end > x) {
                 paint(s.ink(role), bg);
-                auto p = request(77, 16 + 2 * size_t(end - x), unsigned(end - x));
-                store(p + 4, win);
-                store(p + 8, gc);
-                store(p + 12, x * cell_w, 2);
-                store(p + 14, y * cell_h + 15, 2);
-                for (int j = x; j < end; j++) {
+                // The X server's fixed font may have a different advance.
+                for (int j = x; j < end; ++j) {
                     auto c = s.grid[y][j].ch;
-                    p[16 + (j - x) * 2] = Byte(c >> 8);
-                    p[17 + (j - x) * 2] = Byte(c);
+                    if (c == ' ') continue;
+                    auto p = request(77, 18, 1);
+                    store(p + 4, win);
+                    store(p + 8, gc);
+                    store(p + 12, j * cell_w, 2);
+                    store(p + 14, y * cell_h + cell_h / 2 + 5, 2);
+                    p[16] = Byte(c >> 8);
+                    p[17] = Byte(c);
                 }
             }
             x = stop;

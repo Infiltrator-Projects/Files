@@ -301,9 +301,10 @@ void Browser::tab_action(int k) {
 void Browser::crumbs(unsigned side, int left, int width) {
     auto path_text = tab().panes[side].history.path();
     auto role = side == tab().active ? Paint::Focus : Paint::Muted;
-    int x = left + 2;
+    int x = left;
     screen.bar(left, 4, width, role, ctrl('l'));
-    screen.draw(x++, 4, "/", role, crumb_hit + int(side) * crumb_side + 1);
+    screen.draw(x, 4, " / ", role, crumb_hit + int(side) * crumb_side + 1);
+    x += 3;
     if (path_text == "/") return;
     int edge = left + width - 4;
     size_t from = 1;
@@ -316,13 +317,18 @@ void Browser::crumbs(unsigned side, int left, int width) {
         screen.draw(x, 4, ".../", role, Back);
         x += 4;
     }
-    while (from < path_text.size() && x < edge) {
+    while (from < path_text.size() && x + 3 <= edge) {
         size_t to = min(path_text.find('/', from), path_text.size());
-        auto value = part(path_text, from, to - from);
-        screen.draw(x, 4, printable_path(value), role, crumb_hit + int(side) * crumb_side + int(to),
-                    edge - x);
-        x += int(value.size());
-        if (to < path_text.size() && x < edge) screen.draw(x++, 4, "/", role);
+        auto value = printable_path(part(path_text, from, to - from));
+        int cells = 0;
+        for (auto c : value.view())
+            if ((Byte(c) & 192) != 128) ++cells;
+        int field_width = min(edge - x, max(3, cells));
+        int hit = crumb_hit + int(side) * crumb_side + int(to);
+        screen.bar(x, 4, field_width, role, hit);
+        screen.draw(x, 4, value, role, hit, field_width);
+        x += field_width;
+        if (to < path_text.size() && x < edge) screen.draw(x++, 4, "/", role, hit);
         from = to + 1;
     }
     screen.draw(left + width - 3, 4, "...", role, ctrl('l'));
