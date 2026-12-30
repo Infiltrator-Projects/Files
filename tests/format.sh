@@ -137,8 +137,9 @@ printf '%s\n' "$choices"
 which_row=$(awk -F '\t' '$1=="ext2" && $2=="EXT2.so" && $3==2 {print NR-1}' <<<"$choices")
 [[ $which_row == 0 || $which_row == 1 ]]
 
-# The pinned provider preserves its boot area. A host-side write after
-# VOLUME.format, even one that improves auto-detection, must fail this test.
+# Compute the expected boot area with the selected module and a separate
+# in-memory host. Files must never add a write of its own after formatting.
+g++ -std=c++20 -O2 -Wall -Werror -Icommon/include tests/provider_reference.cpp -o "$root/reference"
 reused=$target
 cmp -n 4096 "$blank" /dev/zero
 [[ $(blkid -p -s TYPE -o value "$reused") == vfat ]]
@@ -146,6 +147,15 @@ for target in "$blank" "$reused"; do
     [[ -b $target && $(cat "$sys/../diskseq") == "$sequence" ]]
     [[ $(losetup -n -O BACK-FILE "$loop") == "$root/disk" ]]
     head -c 1024 "$target" >"$root/before"
+    "$root/reference" "$other" 2 TEST_EXT2 <"$root/before" >"$root/expected"
+    test "$(stat -c %s "$root/expected")" = 1024
+    if [[ $target == "$blank" ]]; then
+        cmp "$root/before" "$root/expected"
+    else
+        changed=0
+        cmp -s "$root/before" "$root/expected" || changed=$?
+        [[ $changed == 1 ]]
+    fi
     "$exe" --window "$HOME" &
     client=$!
     wid=$(timeout 10 xdotool search --sync --onlyvisible --name '^Files$' | head -1)
@@ -157,7 +167,7 @@ for target in "$blank" "$reused"; do
     done
     sleep 1
     stop_client
-    cmp -n 1024 "$root/before" "$target"
+    cmp -n 1024 "$root/expected" "$target"
     wipefs --no-act "$target"
     [[ $(blkid -p -n ext2 -s LABEL -o value "$target") == TEST_EXT2 ]]
     [[ $(blkid -p -n ext2 -s TYPE -o value "$target") == ext2 ]]
@@ -165,22 +175,12 @@ for target in "$blank" "$reused"; do
     mount -o ro,nodev,nosuid,noexec -t ext2 "$target" "$root/view"
     mountpoint -q "$root/view"
     umount "$root/view"
-    echo "Passed EXT2 selection, boot area preservation, label, read-only check and explicit kernel mount on $target"
+    echo "Passed EXT2 selection, provider-exact boot area, label, read-only check and explicit kernel mount on $target"
 
-    # Keep unfiltered detection separate from the provider's own checks.
-    # Only the independently reproduced EXT2 #7 collision is recognised.
-    status=0
-    detected=$(blkid -p -s TYPE -o value "$target") || status=$?
-    if [[ $status == 0 ]]; then
-        [[ $detected == ext2 && $(blkid -p -s LABEL -o value "$target") == TEST_EXT2 ]]
-        echo "Passed automatic EXT2 detection on $target"
-    else
-        [[ $target == "$reused" && -z $detected && ( $status == 2 || $status == 8 ) ]]
-        [[ $(blkid -p -n vfat -s TYPE -o value "$target") == vfat ]]
-        types=$(wipefs --no-act --noheadings --output TYPE "$target" | awk '{print $1}' | LC_ALL=C sort -u)
-        [[ $types == $'ext2\nvfat' ]]
-        echo "::warning::Automatic detection failed on reused media (blkid exit $status, ext2 and vfat signatures). See https://github.com/Infiltrator-Projects/Filesystem-EXT2/issues/7"
-    fi
+    # Require a unique unfiltered identification on both media histories.
+    [[ $(blkid -p -s TYPE -o value "$target") == ext2 ]]
+    [[ $(blkid -p -s LABEL -o value "$target") == TEST_EXT2 ]]
+    echo "Passed automatic EXT2 detection on $target"
 done
 
 # A provider that Files has never seen. Its filename, ID, chosen input and

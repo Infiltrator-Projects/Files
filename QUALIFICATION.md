@@ -10,7 +10,7 @@ The [filesystem boundary review](docs/FILESYSTEM-BOUNDARY.md) records the format
 
 | Area | Implementation and reproducible evidence |
 | --- | --- |
-| 1. Format Volume | [Device tests](tests/format.sh) exercise the [Common v2 host](src/format.cpp) on two disposable 2 GB loop partitions and a 4 MB fixture that checks every byte. They test an exclusive UDisks2 descriptor, stale identities, invalid choices, mounted targets, cancellation and confirmed formats. With both first-party FAT32 and EXT2 installed, the test selects EXT2 on both a blank partition and one previously formatted as FAT32. [Automatic detection on reused media](#format-volume-on-reused-media) remains unresolved. |
+| 1. Format Volume | [Device tests](tests/format.sh) exercise the [Common v2 host](src/format.cpp) on two disposable 2 GB loop partitions and a 4 MB fixture that checks every byte. They test an exclusive UDisks2 descriptor, stale identities, invalid choices, mounted targets, cancellation and confirmed formats. With both first-party FAT32 and EXT2 installed, the test selects EXT2 on both a blank partition and one previously formatted as FAT32. [Automatic detection on reused media](#format-volume-on-reused-media) is required with the corrected provider. |
 | 2. Bookmarks | Up to 128 entries with labels, identity checks, scrolling, reordering and a context menu. [Display tests](tests/display.sh) save a bookmark from a secondary window and check the primary workspace after that window closes. |
 | 3. Folder views | Up to 128 per-folder modes. When full, a new mode applies to the current pane without evicting earlier preferences. [Migration](src/legacy.cpp) reads the main bookmark, view and appearance files independently of session availability. |
 | 4. Archive member size | The 1 GB per-file boundary is exercised on real data and the metadata check rejects an entry one byte over it. |
@@ -28,11 +28,11 @@ The [filesystem boundary review](docs/FILESYSTEM-BOUNDARY.md) records the format
 
 ## Format Volume on reused media
 
-[Filesystem-EXT2 issue 7](https://github.com/Infiltrator-Projects/Filesystem-EXT2/issues/7) tracks a conflict between boot area preservation and automatic detection. The [pinned EXT2 formatter](https://github.com/Infiltrator-Projects/Filesystem-EXT2/blob/98c1a2cd8a5f4311be50537863726b340d50bf3b/cpp20/format.hpp#L124) preserves the first 1,024 bytes. On a former FAT32 volume, that area can still identify the old filesystem. A direct Common v2 reproduction without Files found both signatures. EXT2 probe, read-only mount, provider check and independent e2fsck passed, while unfiltered blkid returned no type or label. The blank control identified correctly.
+[Filesystem-EXT2 issue 7](https://github.com/Infiltrator-Projects/Filesystem-EXT2/issues/7) recorded a conflict between boot area preservation and automatic detection. The earlier 1.0.35 provider preserved the first 1,024 bytes even when they identified the previous filesystem. [EXT2 1.0.36](https://github.com/Infiltrator-Projects/Filesystem-EXT2/commit/a65b4e9e94b6ce26b28156442c3bf3d13610f78f) handles this in its own formatter. The workflow pins that release for integration testing. Files receives no new filesystem-specific instructions.
 
 The [original test](https://github.com/Infiltrator-Projects/Files/actions/runs/52800961553/job/163438035302) exposed the problem. The [later passing run](https://github.com/Infiltrator-Projects/Files/actions/runs/52801616381/job/163440260062) included a Files workaround that edited the first sector. It cannot establish independent provider compatibility. The workaround has been removed.
 
-The [regression test](tests/format.sh) compares the complete preserved area before and after both formats. It requires independent checks of the EXT2 type and label, filesystem consistency and an explicit read-only Linux mount. Unfiltered detection must succeed on the blank control. Only the documented pair of competing signatures on the reused partition can produce a warning. That warning records a failed automatic detection, which remains a release limitation.
+The [regression test](tests/format.sh) feeds the same initial 1,024 bytes to the selected module through a separate [in-memory Common v2 test host](tests/provider_reference.cpp). It compares that reference output with the entire first 1,024 bytes after desktop formatting. The control must stay unchanged and the reused image must match the provider’s correction. Unfiltered Linux detection must return the new type and label on both targets. The test also checks filesystem consistency and a read-only Linux mount. The independent sentinel provider checks every byte of a separate partition.
 
 ## Scope of the original specification
 
@@ -59,17 +59,17 @@ The shared checks cover directory and file creation, UTF-8 names, rename and col
 
 ## Twelve-trial comparison
 
-[Run 52802384413](https://github.com/Infiltrator-Projects/Files/actions/runs/52802384413/job/163442900510) measured the complete set of operations before the Wayland drop-event correction and the additional archive filters. Times include process startup. Each paired trial used the same files for both programs. The desktop figures use the separate X11 startup test.
+[Run 52833472343](https://github.com/Infiltrator-Projects/Files/actions/runs/52833472343/job/163548806021) compared [the current application sources](https://github.com/Infiltrator-Projects/Files/tree/63ccc3b9130f6551702539ef7b005a169d3f358c) with main 0.1.85. Both passed 86 shared cases and full 8 GB extraction. All 25 original tests passed on main. The provider test in this run still used EXT2 1.0.35. The next integration test pins 1.0.36. Times include process startup. Each paired trial used the same files for both programs. The desktop figures use the separate X11 startup test.
 
 | Measurement | Main | Rewrite | Faster rewrite trials |
 | --- | ---: | ---: | ---: |
-| Exact name | 17.38 ms | 10.59 ms | 12 of 12 |
-| Content | 40.69 ms | 28.73 ms | 12 of 12 |
-| Verified 16 MB copy | 18.13 ms | 15.31 ms | 11 of 12 |
-| Verified 64 MB copy | 53.23 ms | 40.45 ms | 12 of 12 |
-| Copy 48 files in four folders | 27.97 ms | 24.34 ms | 10 of 12 |
-| Desktop first map | 95.40 ms | 14.27 ms | |
-| Proportional memory after one second | 93.09 MB | 34.36 MB | |
+| Exact name | 13.72 ms | 8.13 ms | 12 of 12 |
+| Content | 29.23 ms | 16.97 ms | 12 of 12 |
+| Verified 16 MB copy | 17.78 ms | 13.73 ms | 12 of 12 |
+| Verified 64 MB copy | 56.66 ms | 36.94 ms | 12 of 12 |
+| Copy 48 files in four folders | 19.42 ms | 17.86 ms | 9 of 12 |
+| Desktop first map | 86.98 ms | 12.95 ms | |
+| Proportional memory after one second | 93.12 MB | 34.42 MB | |
 
 ## Historical timing baseline
 

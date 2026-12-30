@@ -150,7 +150,7 @@ jobs:
           make -C "$repo"
           ext=$(mktemp -d)
           git -C "$ext" init -q
-          git -C "$ext" fetch -q --depth=1 https://github.com/Infiltrator-Projects/Filesystem-EXT2.git 98c1a2cd8a5f4311be50537863726b340d50bf3b
+          git -C "$ext" fetch -q --depth=1 https://github.com/Infiltrator-Projects/Filesystem-EXT2.git a65b4e9e94b6ce26b28156442c3bf3d13610f78f
           git -C "$ext" checkout -q --detach FETCH_HEAD
           make -C "$ext"
           make -j3 build/portable/driver
