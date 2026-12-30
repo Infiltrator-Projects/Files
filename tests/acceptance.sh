@@ -80,6 +80,17 @@ test "$(wc -l <result)" = 5
 "$exe" --find pairs "before:1" >result
 test ! -s result
 check comparisons
+printf abc > checkme
+known=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad
+"$exe" --verify checkme "$known" |grep -Fxq "$known"
+reject "$exe" --verify checkme "${known%?}0"
+for n in 0 55 56 63 64 65535 65536 65537; do
+    head -c "$n" /dev/zero >checkme
+    test "$("$exe" --sha256 checkme)" = "$(sha256sum checkme|cut -d' ' -f1)"
+done
+"$exe" --tree-size pairs >sizes
+grep -Eq 'File bytes +18$' sizes
+check inspection
 act copy source output
 cmp source/sub/after output/source/sub/after
 test "$(readlink output/source/sub/cycle)" = ..

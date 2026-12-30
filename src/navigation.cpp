@@ -121,3 +121,39 @@ void Browser::crumbs(unsigned side, int left, int width) {
     screen.draw(left + width - 3, 4, "...", role, ctrl('l'));
 }
 } // namespace files
+namespace files {
+void Browser::open_file(bool choose) {
+    auto &l = list();
+    if (!l.size || !os::regular(l.item(l.cursor).id)) {
+        notice("Choose a regular file.");
+        return;
+    }
+    Source target{l.full(l.cursor), l.item(l.cursor).id};
+    apps.discover(target);
+    menu_pos = 0;
+    if (!choose && apps.has_default) {
+        choose_app(false);
+        return;
+    }
+    if (!choose || !apps.count) {
+        inspect_item(true);
+        if (choose) title.assign("No associated program   /   Preview");
+        return;
+    }
+    dialog = Dialog::OpenWith;
+    title.assign("Open with    /    Ctrl+Enter sets the default");
+    body.reset();
+    scroll = 0;
+    for (unsigned i = 0; i < apps.count; ++i)
+        body.add(part(apps.choices[i], 0, 38)).ch('\n');
+}
+void Browser::choose_app(bool make_default) {
+    dialog = Dialog::None;
+    if (auto rc = apps.launch(menu_pos, make_default)) {
+        show(Dialog::Info, "Could not open the file", describe(rc));
+        return;
+    }
+    state.remember(apps.file.path);
+    schedule();
+}
+} // namespace files

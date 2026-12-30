@@ -2,6 +2,7 @@
 #pragma once
 #include "surface.hpp"
 #include "commands.hpp"
+#include "launch.hpp"
 
 namespace files {
 enum class Dialog {
@@ -41,6 +42,13 @@ struct Browser {
     Surface screen;
     List lists[2];
     Request work, clipboard;
+    Applications apps;
+    bool secondary{};
+    void open_file(bool choose);
+    bool inspecting{};
+    Line checksum;
+    void inspect_deep(View expected = {});
+    void choose_app(bool make_default);
     Tab closed[4];
     unsigned closed_count{};
     void pin(View target, bool edit);

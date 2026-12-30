@@ -140,8 +140,10 @@ void Browser::draw_list(unsigned side, int left, int width) {
 void Browser::draw_dialog() {
     auto &s = screen;
     int w = min(104, s.w - 6), x = (s.w - w) / 2;
+    bool choices = dialog == Dialog::Menu || dialog == Dialog::OpenWith;
     bool edit = dialog >= Dialog::PathEntry && dialog <= Dialog::Soft;
-    edit |= dialog == Dialog::CopyTo || dialog == Dialog::MoveTo || dialog >= Dialog::Label;
+    edit |=
+        dialog == Dialog::CopyTo || dialog == Dialog::MoveTo || (dialog >= Dialog::Label && !choices);
     bool confirm = dialog == Dialog::Erase || dialog == Dialog::Trash;
     int h = edit ? 7
                  : min(s.h - 4, confirm                  ? 12
@@ -161,14 +163,14 @@ void Browser::draw_dialog() {
         s.draw(x + 3 + int(value.size()), y + 3, "_", P::Focus);
     } else {
         auto content = body.view();
-        if (dialog == Dialog::Menu) scroll = max(0, int(menu_pos) - (h - 5));
+        if (choices) scroll = max(0, int(menu_pos) - (h - 5));
         int row = 0;
         while (!content.empty()) {
             View v = field(content, '\n');
             do {
                 if (row >= scroll && row < scroll + h - 4) {
                     int col = y + 2 + row - scroll;
-                    int hit = dialog == Dialog::Menu ? menu_hit + row : 0;
+                    int hit = choices ? menu_hit + row : 0;
                     auto style = hit && int(menu_pos) == row ? P::Selected : P::Panel;
                     s.bar(x + 1, col, w - 2, style, hit);
                     s.draw(x + 3, col, v, style, hit, w - 6);
@@ -183,7 +185,7 @@ void Browser::draw_dialog() {
         }
     }
     s.draw(x + 2, y + h - 1, "Esc  Close", P::Hint, Esc);
-    if (edit || confirm || dialog == Dialog::Menu)
+    if (edit || confirm || choices)
         s.draw(x + w - 21, y + h - 1, confirm ? " Enter  Confirm " : " Enter  Apply ",
                confirm ? P::Warning : P::Bar, Enter);
 }
@@ -268,7 +270,7 @@ void Browser::paint() {
     auto &l = list();
     Line details;
     if (worker) {
-        details.add(verbs[unsigned(work.op)])
+        details.add(inspecting ? View("Inspecting") : verbs[unsigned(work.op)])
             .add("    ")
             .number(__atomic_load_n(&channel->completed, __ATOMIC_ACQUIRE))
             .ch('/')

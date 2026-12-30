@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "browser.hpp"
+#include "inspection.hpp"
 #include <linux/inotify.h>
 namespace files {
 using namespace os;
@@ -18,7 +19,7 @@ void Browser::init(int argc, char **argv, int start_index, bool snapshot) {
     special[5].assign("/Volumes");
     places[6] = "Trash";
     special[6] = trash_folder();
-    if (!snapshot) (void)state.restore();
+    if (!snapshot && !secondary) (void)state.restore();
     if (start_index < argc) {
         state.count = 0;
         Path root = cwd();
@@ -163,6 +164,7 @@ void Browser::poll() {
         if (pid > 0 || pid == -ECHILD) {
             worker = 0;
             if (exitcode || !__atomic_load_n(&channel->ready, __ATOMIC_ACQUIRE)) {
+                inspecting = false;
                 notice("Worker stopped. Inspect both locations and the journal.");
                 refresh();
             } else
@@ -176,7 +178,7 @@ void Browser::poll() {
         save_view();
         refresh();
     }
-    if (dirty && now() >= save_at && !worker && dialog == Dialog::None) {
+    if (dirty && !secondary && now() >= save_at && !worker && dialog == Dialog::None) {
         save_view();
         dirty = false;
         if (!state.store()) notice("Session could not be saved.");
@@ -198,6 +200,10 @@ void Browser::activate() {
     }
     if (folder(l.item(l.cursor).id))
         go(selected);
+    else if (regular(l.item(l.cursor).id) && !(l.item(l.cursor).id.st_mode & 0111) &&
+             !selected.view().ends_with(".desktop") &&
+             mime_type(selected) != "application/octet-stream")
+        open_file(false);
     else
         inspect_item(true);
 }
@@ -331,15 +337,45 @@ void Browser::start() {
         return;
     }
     if (!worker) {
-        channel->result = perform(work, *channel);
+        if (inspecting)
+            channel->result.error = examine(work.items[0], *channel, checksum, channel->details);
+        else
+            channel->result = perform(work, *channel);
         __atomic_store_n(&channel->ready, 1, __ATOMIC_RELEASE);
         quit(0);
     }
     status.reset();
     redraw = true;
 }
+void Browser::inspect_deep(View expected) {
+    auto &l = list();
+    if (worker || !l.size || l.loading) {
+        notice("Choose an available file or folder.");
+        return;
+    }
+    work.items[0] = {l.full(l.cursor), l.item(l.cursor).id};
+    work.count = 1;
+    work.op = Op::Copy;
+    checksum.assign(expected);
+    inspecting = true;
+    start();
+    if (!worker) inspecting = false;
+}
 void Browser::result() {
     auto &r = channel->result;
+    if (inspecting) {
+        inspecting = false;
+        if (r.error)
+            show(Dialog::Info, "Inspection stopped",
+                 r.error == -EBADMSG ? View("SHA-256 does not match.") : describe(r.error));
+        else
+            show(Dialog::Info,
+                 folder(work.items[0].id) ? "Folder totals"
+                 : checksum.empty()       ? "File SHA-256"
+                                          : "File SHA-256 verified",
+                 channel->details);
+        return;
+    }
     if (r.error == -EEXIST && channel->observed.conflicts && !r.completed && !r.uncertain &&
         work.conflict == Conflict::Ask && (work.op == Op::Copy || work.op == Op::Move)) {
         work.confirmed = channel->observed;
@@ -373,8 +409,20 @@ void Browser::result() {
 void Browser::complete() {
     auto which = dialog;
     dialog = Dialog::None;
-    if (input.empty() && which != Dialog::Filter && which != Dialog::Search) {
+    if (input.empty() && which != Dialog::Filter && which != Dialog::Search &&
+        which != Dialog::OpenWith) {
         notice("Enter a valid value.");
+        return;
+    }
+    if (which == Dialog::Verify) {
+        if (input.used != 64)
+            notice("Expected 64 hexadecimal characters.");
+        else
+            inspect_deep(input);
+        return;
+    }
+    if (which == Dialog::OpenWith) {
+        choose_app(false);
         return;
     }
     if (which == Dialog::PathEntry || which == Dialog::CopyTo || which == Dialog::MoveTo) {
@@ -445,7 +493,8 @@ int desktop(int argc, char **argv) {
         app.~Browser();
         return 1;
     }
-    app.init(argc, argv, (tty || snapshot) ? 2 : 1, snapshot);
+    app.secondary = argc > 1 && View(argv[1]) == "--window";
+    app.init(argc, argv, (tty || snapshot || app.secondary) ? 2 : 1, snapshot);
     if (snapshot) {
         while (app.list().loading) {
             app.poll();
@@ -473,7 +522,7 @@ int desktop(int argc, char **argv) {
         if (e.key) app.input_event(e);
     }
     app.save_view();
-    (void)app.state.store();
+    if (!app.secondary) (void)app.state.store();
     app.~Browser();
     return 0;
 }

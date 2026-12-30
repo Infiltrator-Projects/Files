@@ -59,6 +59,7 @@ struct Channel {
     alignas(8) U64 bytes;
     alignas(4) unsigned completed, stop, ready, paused, flushing;
     Outcome result;
+    Text<32768> details;
     void advance(U64 n) { __atomic_fetch_add(&bytes, n, __ATOMIC_RELAXED); }
     bool cancelled() const {
         while (__atomic_load_n(&paused, __ATOMIC_ACQUIRE) &&

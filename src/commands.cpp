@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "commands.hpp"
+#include "inspection.hpp"
 #include <new>
 namespace files {
 using namespace os;
@@ -22,12 +23,27 @@ int command(int argc, char **argv) {
               "  --list [PATH] [--all]       Browse a folder\n"
               "  --find PATH NAME            Search below PATH\n"
               "  --compare LEFT RIGHT        Check exact file contents\n"
+              "  --sha256 PATH | --verify PATH DIGEST | --tree-size FOLDER\n"
               "  --pending                   Show interrupted operations\n"
               "  --file ACTION [ARGS...]     Journal a file operation\n"
               "  folder|new-file PATH, sparse PATH BYTES, permissions PATH MODE\n"
               "  rename|hard-link|symlink SOURCE TARGET, trash|restore PATH...\n"
               "  copy|move [--keep|--skip|--replace] SOURCE... DIRECTORY\n"
               "  zip|extract SOURCE DIRECTORY, delete --permanent PATH...\n");
+        return 0;
+    }
+    if (arg(1) == "--sha256" || arg(1) == "--tree-size" || arg(1) == "--verify") {
+        Source s;
+        bool verify = arg(1) == "--verify", tree = arg(1) == "--tree-size";
+        if (argc != (verify ? 4 : 3) || (verify && arg(3).size() != 64) ||
+            !s.capture(path(2, true)) || !(tree ? folder(s.id) : regular(s.id)))
+            return error("Invalid inspection target or checksum.");
+        Report report;
+        Channel job{};
+        if (auto rc = examine(s, job, arg(3), report))
+            return error(rc == -EBADMSG ? View("Checksum mismatch") : describe(rc));
+        print(report);
+        print("\n");
         return 0;
     }
     if (arg(1) == "--compare") {

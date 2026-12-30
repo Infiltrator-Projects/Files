@@ -40,6 +40,16 @@ int interaction(int argc, char **argv) {
     settle(app);
     auto cwd = os::cwd();
     auto location = join(cwd, "source");
+    Applications apps;
+    Source preview;
+    expect(preview.capture(join(cwd, "inspect.txt")), "inspection fixture");
+    apps.discover(preview);
+    expect(apps.has_default && apps.count && apps.choices[0].view() == "fixture.desktop",
+           "desktop defaults");
+    expect(apps.launch(0, true) == 0, "launch without shell");
+    auto modified = os::open(preview.path, O_WRONLY | O_TRUNC);
+    expect(modified && apps.launch(0, false) == -ESTALE, "changed source refused");
+    modified.reset();
     expect(app.path() == location.view(), "initial path");
     auto press = [&](int k) {
         app.input_event({k});

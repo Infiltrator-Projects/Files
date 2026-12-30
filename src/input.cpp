@@ -2,6 +2,7 @@
 #include "browser.hpp"
 
 #include "privacy.hpp"
+#include "inspection.hpp"
 namespace files {
 using namespace os;
 namespace {
@@ -10,6 +11,11 @@ struct Choice {
     View text;
 };
 constexpr Choice actions_list[] = {
+    {ctrl('o'), "Open with                       Ctrl+O"},
+    {meta('w'), "New window here                 Alt+W"},
+    {ctrl('w') | shift, "Open folder in new window       Ctrl+Shift+W"},
+    {meta('h'), "Hash or calculate folder size   Alt+H"},
+    {meta('v'), "Verify SHA-256                  Alt+V"},
     {F11, "Compare two files               F11"},
     {ctrl('t') | shift, "Reopen tab                      Ctrl+Shift+T"},
     {ctrl('d') | shift, "Duplicate tab                   Ctrl+Shift+D"},
@@ -88,6 +94,10 @@ void Browser::inspect_item(bool preview) {
         notice("Item changed. Refresh the folder.");
         return;
     }
+    if (preview && regular(id)) {
+        state.remember(target);
+        schedule();
+    }
     dialog = Dialog::Preview;
     title.assign(base(target));
     body.reset();
@@ -117,7 +127,12 @@ void Browser::inspect_item(bool preview) {
             .number(id.st_dev)
             .add("\nInode          ")
             .number(id.st_ino);
+        auto &row = l.item(l.cursor);
+        body.add("\nCreated        ")
+            .add(row.birth_known ? timestamp(row.birth).view() : View("Unknown"));
+        describe_attributes(target, id, body);
         if (link(id)) {
+            if (row.broken) body.add("\nBroken link");
             char buf[4096];
             auto n = sys(__NR_readlinkat, AT_FDCWD, target.c(), buf, sizeof buf);
             if (n > 0) body.add("\nLink target    ").add(View(buf, size_t(n)));
@@ -175,6 +190,23 @@ void Browser::input_event(Event event) {
     int hit = 0;
     if (key == Click && event.y >= 0 && event.x >= 0 && event.x < screen.w && event.y < screen.h)
         hit = screen.grid[event.y][event.x].hit;
+    if (dialog == Dialog::OpenWith) {
+        if (k == Esc) {
+            dialog = Dialog::None;
+            return;
+        }
+        if (k == Down || k == WheelDown) menu_pos = min(menu_pos + 1, apps.count - 1);
+        if (k == Up || k == WheelUp) {
+            if (menu_pos) --menu_pos;
+        }
+        if (key == Click && hit >= menu_hit && hit < menu_hit + int(apps.count)) {
+            menu_pos = unsigned(hit - menu_hit);
+            k = Enter;
+        }
+        if (key == Click && hit == Esc) dialog = Dialog::None;
+        if (k == Enter || k == ctrl(Enter) || hit == Enter) choose_app(k == ctrl(Enter));
+        return;
+    }
     if (dialog != Dialog::None) {
         if (k == Esc) {
             dialog = Dialog::None;
@@ -208,6 +240,11 @@ void Browser::input_event(Event event) {
                 k = Enter;
             else
                 return;
+        }
+        if (dialog == Dialog::Preview && (k == Left || k == Right)) {
+            list().move(int(list().cursor) + (k == Left ? -1 : 1), false);
+            inspect_item(true);
+            return;
         }
         if (dialog == Dialog::Help || dialog == Dialog::Info || dialog == Dialog::Preview) {
             if (k == Down || k == WheelDown || k == PgDown)
@@ -358,6 +395,23 @@ void Browser::input_event(Event event) {
     if (k == (ctrl('t') | shift) || k == (ctrl('d') | shift) || k == (ctrl(PgUp) | shift) ||
         k == (ctrl(PgDown) | shift)) {
         tab_action(k);
+        return;
+    }
+    if (k == ctrl('o')) {
+        open_file(true);
+        return;
+    }
+    if (k == meta('w') || k == (ctrl('w') | shift)) {
+        Path target(path());
+        if (k != meta('w')) {
+            if (!l.size || !folder(l.item(l.cursor).id)) {
+                notice("Select a folder.");
+                return;
+            }
+            target = l.full(l.cursor);
+        }
+        auto rc = new_window(target);
+        if (rc) notice(describe(rc));
         return;
     }
     if (k == ctrl('t')) {
@@ -631,6 +685,14 @@ void Browser::input_event(Event event) {
     }
     if (worker) {
         notice("Wait for the active operation, or press Esc to cancel.");
+        return;
+    }
+    if (k == meta('h')) {
+        inspect_deep();
+        return;
+    }
+    if (k == meta('v')) {
+        prompt(Dialog::Verify, "SHA-256 to verify");
         return;
     }
     if (k == ctrl('v')) {

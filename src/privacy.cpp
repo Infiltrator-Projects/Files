@@ -88,7 +88,7 @@ bool Privacy::permits_directory(int fd, View path) const {
 }
 bool Privacy::permits_recent(View path) const {
     if (!count) return permits(path);
-    auto fd = directory(path);
+    auto fd = os::open(path, O_PATH);
     return fd && permits_directory(fd.n, path);
 }
 bool Privacy::toggle(View path) const {
