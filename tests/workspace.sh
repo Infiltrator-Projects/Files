@@ -7,7 +7,7 @@ trap 'rm -rf -- "$root"' EXIT
 cd "$root"
 mkdir source retry-target retry-folder retry-folder/nested remove-target unsupported
 printf 'first' >retry-file
-head -c 4194304 /dev/urandom >measured-data
+head -c 8388608 /dev/urandom >measured-data
 mkfifo retry-folder/nested/unhandled
 touch remove-target/leaf{1..4096}
 printf 'original' >unsupported/file

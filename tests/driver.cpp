@@ -561,9 +561,10 @@ int interaction(int argc, char **argv) {
         settle(app);
         auto &measured = *app.channel;
         expect(!measured.result.error && measured.completed == 1 && measured.planned == 1 &&
-                   measured.known && measured.total_bytes == 4194304 && measured.bytes == 4194304 &&
+                   measured.known && measured.total_bytes == 8388608 && measured.bytes == 8388608 &&
                    measured.block_size >= 16384 && measured.block_size <= 262144 &&
-                   !measured.flushing && progress_report(measured).view() == "4.0 MiB / 4.0 MiB",
+                   measured.read_ahead <= 2 && measured.sampled_modes == 7 && !measured.flushing &&
+                   progress_report(measured).view() == "8.0 MiB / 8.0 MiB",
                "measured regular transfer includes verification once");
         std::puts("Passed exact measured transfer, bounded buffer, byte and item progress");
         ::new (&work) Request{};
@@ -651,6 +652,45 @@ int interaction(int argc, char **argv) {
                "no-clobber unsupported is a clean refusal");
         std::puts(
             "Passed unavailable atomic rename, preserved source and no hidden staging remnants");
+        // The destination can be published just before stage cleanup fails.
+        // Deny only the test child's directory removals. Never retry a
+        // published move or report success with an unrecorded private stage.
+        child = os::sys(__NR_fork);
+        expect(child >= 0, "cleanup child");
+        if (!child) {
+            sock_filter filter[] = {BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0),
+                                    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_unlinkat, 0, 3),
+                                    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 32),
+                                    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, AT_REMOVEDIR, 0, 1),
+                                    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EACCES),
+                                    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)};
+            sock_fprog program{6, filter};
+            if (os::sys(__NR_prctl, 38, 1, 0, 0, 0) ||
+                os::sys(__NR_prctl, 22, SECCOMP_MODE_FILTER, &program, 0, 0))
+                os::quit(2);
+            ::new (&work) Request{};
+            work.op = Op::Rename;
+            work.count = 1;
+            auto folder = join(cwd, "unsupported");
+            if (!work.items[0].capture(join(folder, "file"))) os::quit(3);
+            work.destination = join(folder, "published");
+            Channel job{};
+            auto outcome = perform(work, job);
+            if (outcome.error != -EACCES || !outcome.published || !outcome.uncertain ||
+                outcome.retained.empty() || parent(outcome.retained) != folder.view() ||
+                !base(outcome.retained).starts_with(".files-") ||
+                os::stat(outcome.retained, unchanged) || !os::folder(unchanged))
+                os::quit(4);
+            if (os::stat(work.destination, unchanged) || !os::same(unchanged, work.items[0].id) ||
+                os::stat(work.items[0].path, unchanged) != -ENOENT)
+                os::quit(5);
+            auto message = failure_report(work.op, outcome, 1);
+            if (!match(message, outcome.retained) || !match(message, "published")) os::quit(6);
+            os::quit(0);
+        }
+        expect(os::sys(__NR_wait4, child, &code, 0, 0) == child && !code,
+               "retained directory after published rename");
+        std::puts("Passed post-publication cleanup refusal and exact recovery path");
         ::new (&work) Request{};
     }
     // Close while the worker owns the transfer. The event loop must still

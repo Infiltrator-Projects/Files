@@ -103,6 +103,8 @@ long discard(int dir, const char *name, U64 volume, unsigned depth = 0, Channel 
 // original private workspace. Never recursively clean through its public name.
 struct Stage {
     int parent_fd = -1;
+    Outcome *outcome{};
+    Path location;
     Name name;
     Fd fd;
     Info id{};
@@ -111,6 +113,8 @@ struct Stage {
         auto path = join(parent_path, stage);
         if (path.empty() || join(path, "source").empty()) return -ENAMETOOLONG;
         name = stage;
+        outcome = &result;
+        location = path;
         parent_fd = root;
         auto rc = sys(__NR_mkdirat, root, name.c(), 0700);
         if (rc) return rc;
@@ -125,8 +129,26 @@ struct Stage {
     ~Stage() {
         if (!fd) return;
         Info s{};
-        if (!info(parent_fd, name.c(), s) && same(s, id))
-            sys(__NR_unlinkat, parent_fd, name.c(), AT_REMOVEDIR);
+        auto rc = info(parent_fd, name.c(), s);
+        if (!rc && !same(s, id)) rc = -ESTALE;
+        if (!rc) {
+            rc = sys(__NR_unlinkat, parent_fd, name.c(), AT_REMOVEDIR);
+            if (rc) {
+                // A retained child already identifies this workspace. Report an
+                // otherwise empty workspace too if removing the directory failed.
+                for (auto path : {outcome->retained.view(), outcome->additional.view()})
+                    if (!path.empty() && beneath(path, location)) return;
+                outcome->retain(location);
+            } else {
+                do {
+                    rc = sys(__NR_fsync, parent_fd);
+                } while (rc == -EINTR);
+            }
+        }
+        if (rc) {
+            outcome->uncertain = true;
+            outcome->cleanup_error = rc;
+        }
     }
 };
 struct Buffers {
@@ -157,6 +179,8 @@ struct Buffers {
         bool extents = true;
         U64 until = 0;
         unsigned window = minimum, preferred = minimum, samples = 0;
+        unsigned ahead = 0, preferred_ahead = 0;
+        bool can_prefetch = true;
         U64 elapsed = 0, best = 0;
         auto ticks = []() {
             Time t{};
@@ -196,6 +220,14 @@ struct Buffers {
             auto n = min<U64>(window, (extents ? until : size) - at);
             const auto begin = ticks();
             if (!n) return -EIO;
+            // Compare serial reads with one and two blocks of overlapped
+            // source I/O. Never request speculative bytes past a known extent.
+            auto left = (extents ? until : size) - at - n;
+            if (ahead && left && can_prefetch &&
+                sys(__NR_readahead, from, at + n, min<U64>(left, ahead * window)) < 0) {
+                can_prefetch = false;
+                ahead = preferred_ahead = 0;
+            }
             if (auto error = infiltratr_pread_full(from, a, n, at)) return -error;
             if (!verify && !cloned) {
                 bool zeros = !extents;
@@ -219,20 +251,27 @@ struct Buffers {
             if (n == window) {
                 elapsed += max<U64>(1, ticks() - begin);
                 ++samples;
-                if (samples <= 20 && samples % 4 == 0) {
+                // Sample the five bounded block sizes first. Use the best
+                // measured size to compare overlap, then keep the best pair.
+                if (samples <= 28 && samples % 4 == 0) {
                     auto rate = (U64(window) * 4000000000ULL) / max<U64>(elapsed, 1);
                     if (rate > best) {
                         best = rate;
                         preferred = window;
+                        preferred_ahead = ahead;
                     }
+                    __atomic_fetch_or(&progress.sampled_modes, 1u << ahead, __ATOMIC_RELAXED);
                     elapsed = 0;
-                    window = window == maximum ? preferred : window * 2;
+                    window = samples < 20 ? window * 2 : preferred;
+                    if (can_prefetch && samples >= 20)
+                        ahead = samples == 20 ? 1 : samples == 24 ? 2 : preferred_ahead;
                 }
                 if (samples == 256) {
-                    samples = 0;
+                    samples = ahead = preferred_ahead = 0;
                     best = elapsed = 0;
                     window = minimum;
                 }
+                __atomic_store_n(&progress.read_ahead, ahead, __ATOMIC_RELAXED);
                 __atomic_store_n(&progress.block_size, window, __ATOMIC_RELAXED);
             }
             if (!verify) progress.advance(n);
@@ -1103,6 +1142,7 @@ Outcome perform(const Request &input, Channel &progress, View password) {
         buffer.reset_links();
         result.error = perform_one(request.items[index], p, request, progress, result, buffer,
                                    password, intent.stage_name());
+        if (!result.error && result.cleanup_error) result.error = result.cleanup_error;
         result.metadata_failure = buffer.metadata_failure;
         if (!result.error) ++result.completed;
         __atomic_store_n(&progress.completed, progress.offset + result.completed + result.skipped,

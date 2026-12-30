@@ -83,11 +83,12 @@ struct Outcome {
             additional = p;
     }
     bool uncertain{}, metadata_failure{};
+    long cleanup_error{};
 };
 struct Channel {
     Destinations observed;
     alignas(8) U64 bytes, total_bytes, removed;
-    unsigned known, block_size, offset, overall;
+    unsigned known, block_size, read_ahead, sampled_modes, offset, overall;
     alignas(4) unsigned completed, stop, ready, paused, flushing, planned, scheduled;
     Outcome result;
     Text<32768> details;
