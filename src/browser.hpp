@@ -43,6 +43,8 @@ struct Browser {
     List lists[2];
     Request work, clipboard;
     Applications apps;
+    Source undo_trash;
+    void clear_trash();
     bool secondary{};
     void open_file(bool choose);
     bool inspecting{};

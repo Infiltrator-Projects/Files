@@ -91,6 +91,29 @@ done
 "$exe" --tree-size pairs >sizes
 grep -Eq 'File bytes +18$' sizes
 check inspection
+"$exe" --tag 'Report,local' pairs/one pairs/two
+"$exe" --find pairs tag:report >tagged
+test "$(wc -l <tagged)" = 2
+"$exe" --find pairs case:tag:report >cases
+test ! -s cases
+"$exe" --tags-export >labels.tsv
+grep -q '"Report"' labels.tsv
+"$exe" --save-search documents pairs tag:Report
+"$exe" --search documents >saved
+cmp saved tagged
+"$exe" --tag '' pairs/one
+"$exe" --search documents >saved
+test "$(wc -l <saved)" = 1
+"$exe" --tags-import labels.tsv
+"$exe" --search documents >saved
+cmp saved tagged
+printf 'bad' >invalid.tsv
+reject "$exe" --tags-import invalid.tsv
+"$exe" --tags-export >exported
+cmp exported labels.tsv
+"$exe" --drop-search documents
+reject "$exe" --search documents
+check labels
 act copy source output
 cmp source/sub/after output/source/sub/after
 test "$(readlink output/source/sub/cycle)" = ..
@@ -144,6 +167,31 @@ grep -F 'a%20b%23%25.txt' data/Trash/info/*.trashinfo >/dev/null
 grep -Eq '^DeletionDate=[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$' data/Trash/info/*.trashinfo
 act restore data/Trash/files/*
 grep -qx original "output/a b#%.txt"
+printf from-template >spare-template
+act template spare-template output/from-template
+cmp spare-template output/from-template
+reject act template spare-template output/from-template
+mkdir renames
+printf first >renames/one.txt
+printf second >renames/two.txt
+"$exe" --file batch-rename --preview 'Example-{nnn}-{upper}{ext}' renames/{one,two}.txt >preview
+grep -q 'Example-002-TWO.txt' preview
+test -f renames/two.txt
+reject act batch-rename 'same.txt' renames/{one,two}.txt
+test -f renames/one.txt
+act batch-rename 'Example-{nnn}-{upper}{ext}' renames/{one,two}.txt
+grep -qx second renames/Example-002-TWO.txt
+check naming
+act trash output/from-template
+printf occupant >output/from-template
+reject act restore data/Trash/files/*
+act restore --keep data/Trash/files/*
+grep -qx occupant output/from-template
+grep -qx from-template 'output/from-template (copy)'
+act trash output/from-template
+reject act empty-trash
+act empty-trash --permanent
+test -z "$(find data/Trash -type f -print -quit)"
 check trash
 reject act zip source .
 test ! -e source.zip

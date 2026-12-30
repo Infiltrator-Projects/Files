@@ -157,3 +157,20 @@ void Browser::choose_app(bool make_default) {
     schedule();
 }
 } // namespace files
+namespace files {
+void Browser::clear_trash() {
+    if (auto rc = trash_contents(work)) {
+        notice(describe(rc));
+        return;
+    }
+    if (!work.count) {
+        notice("Trash is empty.");
+        return;
+    }
+    Text<32768> details("Permanently remove ");
+    details.number(work.count).add(" entries and all their contents? This cannot be undone.\n\n");
+    for (unsigned i = 0; i < work.count && details.used < 30000; ++i)
+        details.add(base(work.items[i].path)).ch('\n');
+    show(Dialog::Erase, "Empty Trash permanently?", details);
+}
+} // namespace files

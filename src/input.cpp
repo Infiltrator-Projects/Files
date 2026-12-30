@@ -3,6 +3,7 @@
 
 #include "privacy.hpp"
 #include "inspection.hpp"
+#include "labels.hpp"
 namespace files {
 using namespace os;
 namespace {
@@ -16,6 +17,13 @@ constexpr Choice actions_list[] = {
     {ctrl('w') | shift, "Open folder in new window       Ctrl+Shift+W"},
     {meta('h'), "Hash or calculate folder size   Alt+H"},
     {meta('v'), "Verify SHA-256                  Alt+V"},
+    {meta('n'), "Create from template            Alt+N"},
+    {meta('m'), "Batch rename                    Alt+M"},
+    {meta(DeleteKey), "Empty Trash                     Alt+Delete"},
+    {ctrl('u') | shift, "Undo last single Trash          Ctrl+Shift+U"},
+    {meta('t'), "Edit selected tags              Alt+T"},
+    {meta('q'), "Save this search                Alt+Q"},
+    {meta('g'), "Saved searches                  Alt+G"},
     {F11, "Compare two files               F11"},
     {ctrl('t') | shift, "Reopen tab                      Ctrl+Shift+T"},
     {ctrl('d') | shift, "Duplicate tab                   Ctrl+Shift+D"},
@@ -131,6 +139,9 @@ void Browser::inspect_item(bool preview) {
         body.add("\nCreated        ")
             .add(row.birth_known ? timestamp(row.birth).view() : View("Unknown"));
         describe_attributes(target, id, body);
+        Labels labels;
+        if (!labels.load() && !labels.lookup(target).empty())
+            body.add("\nTags           ").add(labels.lookup(target));
         if (link(id)) {
             if (row.broken) body.add("\nBroken link");
             char buf[4096];
@@ -255,12 +266,21 @@ void Browser::input_event(Event event) {
                 dialog = Dialog::None;
             return;
         }
+        if (dialog == Dialog::BatchConfirm) {
+            if (k == Enter)
+                start();
+            else if (k == Down || k == PgDown)
+                scroll += k == Down ? 1 : 10;
+            else if (k == Up || k == PgUp)
+                scroll = max(0, scroll - (k == Up ? 1 : 10));
+            return;
+        }
         if (dialog == Dialog::Trash || dialog == Dialog::Erase) {
             if (k == Enter || k == 'y') start();
             return;
         }
         if (dialog == Dialog::Conflict) {
-            if (k == 'r') {
+            if (k == 'r' && work.op != Op::Restore) {
                 work.conflict = Conflict::Replace;
                 Text<32768> details("Replacing a folder removes its contents. Conflicts in ");
                 details.add(work.destination).add("\n");
@@ -695,6 +715,73 @@ void Browser::input_event(Event event) {
         prompt(Dialog::Verify, "SHA-256 to verify");
         return;
     }
+    if (k == meta('n')) {
+        prompt(Dialog::Template, "Template filename in ~/Templates");
+        return;
+    }
+    if (k == meta('m')) {
+        capture(Op::Batch);
+        return;
+    }
+    if (k == meta(DeleteKey)) {
+        clear_trash();
+        return;
+    }
+    if (k == (ctrl('u') | shift)) {
+        if (undo_trash.path.empty()) {
+            notice("No recent single Trash operation.");
+            return;
+        }
+        work.items[0] = undo_trash;
+        work.count = 1;
+        work.op = Op::Restore;
+        work.conflict = Conflict::Ask;
+        work.confirmed.conflicts = 0;
+        start();
+        return;
+    }
+    if (k == meta('t')) {
+        if (!l.size || l.loading || l.marked() > batch_limit) {
+            notice("Select up to 512 items.");
+            return;
+        }
+        unsigned count = l.marked();
+        work.count = 0;
+        for (unsigned i = 0; i < l.size; ++i)
+            if (count ? l.item(i).marked : i == l.cursor)
+                work.items[work.count++] = {l.full(i), l.item(i).id};
+        Labels labels;
+        if (auto rc = labels.load()) {
+            notice(describe(rc));
+            return;
+        }
+        prompt(Dialog::Tags, "Replace tags   /   comma separated   /   clear to remove",
+               work.count == 1 ? labels.lookup(work.items[0].path) : View{});
+        return;
+    }
+    if (k == meta('q')) {
+        if (p.filter.empty())
+            notice("Run a search or apply a filter first.");
+        else
+            prompt(Dialog::SaveSearch, "Save or update this search by name");
+        return;
+    }
+    if (k == meta('g')) {
+        Searches saved;
+        if (auto rc = saved.load()) {
+            notice(describe(rc));
+            return;
+        }
+        if (!saved.count) {
+            notice("No saved searches.");
+            return;
+        }
+        Line list_title("Search    /    ");
+        for (unsigned i = 0; i < saved.count && list_title.used < 400; ++i)
+            list_title.add(saved.rows[i].name).add("    ");
+        prompt(Dialog::Finder, list_title, saved.rows[0].name);
+        return;
+    }
     if (k == ctrl('v')) {
         if (!clipboard.count) {
             notice("Copy or cut some items first.");
@@ -729,7 +816,7 @@ void Browser::input_event(Event event) {
         capture(Op::Sparse);
         break;
     case F2:
-        capture(Op::Rename);
+        capture(l.marked() > 1 ? Op::Batch : Op::Rename);
         break;
     case ctrl('j'):
         capture(Op::HardLink);

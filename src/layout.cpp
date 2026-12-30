@@ -142,8 +142,8 @@ void Browser::draw_dialog() {
     int w = min(104, s.w - 6), x = (s.w - w) / 2;
     bool choices = dialog == Dialog::Menu || dialog == Dialog::OpenWith;
     bool edit = dialog >= Dialog::PathEntry && dialog <= Dialog::Soft;
-    edit |=
-        dialog == Dialog::CopyTo || dialog == Dialog::MoveTo || (dialog >= Dialog::Label && !choices);
+    edit |= dialog == Dialog::CopyTo || dialog == Dialog::MoveTo ||
+            (dialog >= Dialog::Label && !choices && dialog != Dialog::BatchConfirm);
     bool confirm = dialog == Dialog::Erase || dialog == Dialog::Trash;
     int h = edit ? 7
                  : min(s.h - 4, confirm                  ? 12
@@ -185,7 +185,7 @@ void Browser::draw_dialog() {
         }
     }
     s.draw(x + 2, y + h - 1, "Esc  Close", P::Hint, Esc);
-    if (edit || confirm || choices)
+    if (edit || confirm || choices || dialog == Dialog::BatchConfirm)
         s.draw(x + w - 21, y + h - 1, confirm ? " Enter  Confirm " : " Enter  Apply ",
                confirm ? P::Warning : P::Bar, Enter);
 }

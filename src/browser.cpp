@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "browser.hpp"
 #include "inspection.hpp"
+#include "labels.hpp"
 #include <linux/inotify.h>
 namespace files {
 using namespace os;
@@ -264,8 +265,8 @@ void Browser::capture(Op op, bool stash) {
         notice(m);
         return;
     }
-    if (r.count != 1 && op != Op::Copy && op != Op::Move && op != Op::Trash && op != Op::Delete &&
-        op != Op::Restore) {
+    if (r.count != 1 && op != Op::Batch && op != Op::Copy && op != Op::Move && op != Op::Trash &&
+        op != Op::Delete && op != Op::Restore) {
         notice("Select a single item.");
         return;
     }
@@ -278,6 +279,10 @@ void Browser::capture(Op op, bool stash) {
         return;
     case Op::Sparse:
         prompt(Dialog::Sparse, "Sparse file    /    Size in bytes, a space, then the name");
+        return;
+    case Op::Batch:
+        prompt(Dialog::Batch, "Rename pattern    /    {stem} {ext} {nnn} {date} {upper}",
+               "{stem}-{nnn}{ext}");
         return;
     case Op::Rename:
         prompt(Dialog::Rename, "Rename", base(r.items[0].path));
@@ -376,12 +381,36 @@ void Browser::result() {
                  channel->details);
         return;
     }
+    if (!r.error && work.op == Op::Trash && r.completed == 1) undo_trash.capture(r.target);
+    if (r.error == -EEXIST && work.op == Op::Restore && work.conflict == Conflict::Ask &&
+        !r.completed && channel->observed.conflicts) {
+        work.confirmed = channel->observed;
+        show(Dialog::Conflict, "Original location occupied",
+             "K   Restore with a unique name\nS   Skip occupied locations\nEsc cancels");
+        return;
+    }
     if (r.error == -EEXIST && channel->observed.conflicts && !r.completed && !r.uncertain &&
         work.conflict == Conflict::Ask && (work.op == Op::Copy || work.op == Op::Move)) {
         work.confirmed = channel->observed;
-        show(Dialog::Conflict, "Destination conflict",
-             "K   Keep both\nS   Skip conflicts\nR   Replace existing items\n\nEsc cancels the "
-             "batch.");
+        Text<32768> comparison("K  Keep both     S  Skip     R  Replace     Esc  Cancel\n\n");
+        comparison.add("Source and destination    ").add(work.destination).add("\n");
+        for (unsigned i = 0; i < work.count && comparison.used < 31500; ++i) {
+            if (!work.confirmed.present[i]) continue;
+            const auto &src = work.items[i];
+            const auto &dst = work.confirmed.entries[i];
+            comparison.add("\n")
+                .add(base(src.path))
+                .add("\n  From   ")
+                .add(summary(src.id.st_size))
+                .add("   ")
+                .add(timestamp(src.id.st_mtime));
+            comparison.add("\n  To     ")
+                .add(summary(dst.st_size))
+                .add("   ")
+                .add(timestamp(dst.st_mtime))
+                .ch('\n');
+        }
+        show(Dialog::Conflict, "Destination conflict", comparison);
         return;
     }
     save_view();
@@ -409,9 +438,71 @@ void Browser::result() {
 void Browser::complete() {
     auto which = dialog;
     dialog = Dialog::None;
-    if (input.empty() && which != Dialog::Filter && which != Dialog::Search &&
-        which != Dialog::OpenWith) {
+    if (input.empty() && which != Dialog::Tags && which != Dialog::Filter &&
+        which != Dialog::Search && which != Dialog::OpenWith) {
         notice("Enter a valid value.");
+        return;
+    }
+    if (which == Dialog::Tags) {
+        Labels labels;
+        if (auto rc = labels.edit(work, input))
+            notice(describe(rc));
+        else {
+            notice("Tags updated.");
+            refresh();
+        }
+        return;
+    }
+    if (which == Dialog::SaveSearch) {
+        Searches saved;
+        if (auto rc = saved.update(input, path(), pane().filter, pane().recursive,
+                                   state.options.hidden, false))
+            notice(describe(rc));
+        else
+            notice("Saved search updated.");
+        return;
+    }
+    if (which == Dialog::Finder) {
+        Searches saved;
+        if (auto rc = saved.load()) {
+            notice(describe(rc));
+            return;
+        }
+        for (unsigned i = 0; i < saved.count; ++i) {
+            const auto &preset = saved.rows[i];
+            if (preset.name.view() != input.view()) continue;
+            go(preset.directory);
+            if (path() != preset.directory.view()) return;
+            pane().filter = preset.expression;
+            pane().recursive = preset.recursive;
+            state.options.hidden = preset.hidden;
+            refresh();
+            return;
+        }
+        notice("Unknown saved search.");
+        return;
+    }
+    if (which == Dialog::Batch) {
+        work.destination = input;
+        Text<32768> preview;
+        if (auto rc = preview_rename(work, preview)) {
+            show(Dialog::Info, "No items renamed", describe(rc));
+            return;
+        }
+        show(Dialog::BatchConfirm, "Review all proposed names    /    Enter applies", preview);
+        return;
+    }
+    if (which == Dialog::Template) {
+        auto from = join(join(home(), "Templates"), input);
+        if (!leaf(input) || !work.items[0].capture(from) || !regular(work.items[0].id)) {
+            notice("Select a regular template in ~/Templates.");
+            return;
+        }
+        work.op = Op::Template;
+        work.count = 1;
+        work.conflict = Conflict::Ask;
+        work.confirmed.conflicts = 0;
+        prompt(Dialog::Rename, "Create from template    /    New filename", input);
         return;
     }
     if (which == Dialog::Verify) {

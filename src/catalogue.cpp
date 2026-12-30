@@ -2,10 +2,11 @@
 #include "catalogue.hpp"
 #include "commands.hpp"
 #include "privacy.hpp"
+#include "labels.hpp"
 #include <linux/stat.h>
 namespace files {
 using namespace os;
-bool glob(View text, View pattern) {
+bool glob(View text, View pattern, bool sensitive) {
     size_t i = 0, j = 0, star = View::npos, resume = 0;
     while (i < text.size()) {
         if (j < pattern.size() && pattern[j] == '*') {
@@ -13,7 +14,9 @@ bool glob(View text, View pattern) {
             resume = i;
             continue;
         }
-        if (j < pattern.size() && (pattern[j] == '?' || lower(text[i]) == lower(pattern[j]))) {
+        if (j < pattern.size() &&
+            (pattern[j] == '?' ||
+             (sensitive ? text[i] == pattern[j] : lower(text[i]) == lower(pattern[j])))) {
             ++i;
             if (pattern[j++] == '?')
                 while (i < text.size() && (Byte(text[i]) & 192) == 128)
@@ -32,6 +35,8 @@ namespace {
 struct Query {
     View needle;
     const Privacy *privacy{};
+    bool sensitive = false;
+    Labels labels;
     View scope;
     bool recursive = false;
     enum Mode {
@@ -43,6 +48,7 @@ struct Query {
         Regular,
         Larger,
         Smaller,
+        Tag,
         Duplicates,
         Owner,
         Since,
@@ -50,7 +56,15 @@ struct Query {
     } mode{};
     U64 bound{};
     explicit Query(View q, bool deep) : needle(q), recursive(deep) {
-        if (q.starts_with("dup:")) {
+        if (q.starts_with("case:")) {
+            sensitive = true;
+            q.remove_prefix(5);
+            needle = q;
+        }
+        if (q.starts_with("tag:")) {
+            mode = Tag;
+            needle.remove_prefix(4);
+        } else if (q.starts_with("dup:")) {
             mode = Duplicates;
             needle.remove_prefix(4);
         } else if (q.starts_with("uid:") && parse(part(q, 4), bound))
@@ -78,12 +92,14 @@ struct Query {
     }
     bool accepts(int dir, View name, const Info &s, unsigned &skipped) const {
         switch (mode) {
+        case Tag:
+            return true;
         case Exact:
-            return needle.size() == name.size() && match(name, needle);
+            return needle.size() == name.size() && match(name, needle, sensitive);
         case Pattern:
-            return glob(name, needle);
+            return glob(name, needle, sensitive);
         case Directory:
-            return folder(s) && match(name, needle);
+            return folder(s) && match(name, needle, sensitive);
         case Owner:
             return s.st_uid == bound;
         case Since:
@@ -92,7 +108,7 @@ struct Query {
             return U64(s.st_mtime) < bound;
         case Duplicates:
         case Regular:
-            return regular(s) && match(name, needle);
+            return regular(s) && match(name, needle, sensitive);
         case Larger:
             return regular(s) && U64(s.st_size) > bound;
         case Smaller:
@@ -118,10 +134,10 @@ struct Query {
                 ++skipped;
                 return false;
             }
-            return match(body, needle);
+            return match(body, needle, sensitive);
         }
         default:
-            return match(name, needle);
+            return match(name, needle, sensitive);
         }
     }
 };
@@ -147,7 +163,8 @@ bool descend(Catalogue &c, Directory &d, const Query &q, const Options &options,
             ++c.skipped;
             continue;
         }
-        if (q.privacy && q.privacy->count) {
+        bool tag_ok = true;
+        if (q.privacy && (q.privacy->count || q.mode == Query::Tag)) {
             Path absolute(q.scope);
             if (q.scope != "/") absolute.ch('/');
             absolute.add(relative);
@@ -156,8 +173,9 @@ bool descend(Catalogue &c, Directory &d, const Query &q, const Options &options,
                 continue;
             }
             if (!q.privacy->permits(absolute)) continue;
+            if (q.mode == Query::Tag) tag_ok = q.labels.has(absolute, q.needle, q.sensitive);
         }
-        if (q.accepts(d.fd.n, raw, s, c.skipped)) {
+        if (tag_ok && q.accepts(d.fd.n, raw, s, c.skipped)) {
             if (c.space - c.used <= relative.used ||
                 (q.mode == Query::Duplicates ? c.count == 4096 : q.recursive && c.count == 500)) {
                 c.error = -E2BIG;
@@ -221,7 +239,9 @@ void Catalogue::scan(View root, View query, const Options &options, bool recursi
             Privacy policy;
             q.privacy = &policy;
             q.scope = root;
-            if (!policy.valid)
+            if (q.mode == Query::Tag && q.labels.load())
+                error = -EBADMSG;
+            else if (!policy.valid)
                 error = -EUCLEAN;
             else if (!policy.permits_directory(d.fd.n, root))
                 error = -EACCES;
@@ -230,7 +250,7 @@ void Catalogue::scan(View root, View query, const Options &options, bool recursi
         } else
             descend(*this, d, q, options, {}, s.st_dev, 0);
     }
-    if (query.starts_with("dup:")) duplicates(d.fd.n);
+    if (query.starts_with("dup:") || query.starts_with("case:dup:")) duplicates(d.fd.n);
     __atomic_store_n(&ready, 1, __ATOMIC_RELEASE);
 }
 void Catalogue::sort(unsigned *indices, unsigned n, const Options &opts) const {

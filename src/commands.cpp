@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "commands.hpp"
 #include "inspection.hpp"
+#include "labels.hpp"
 #include <new>
 namespace files {
 using namespace os;
@@ -24,11 +25,15 @@ int command(int argc, char **argv) {
               "  --find PATH NAME            Search below PATH\n"
               "  --compare LEFT RIGHT        Check exact file contents\n"
               "  --sha256 PATH | --verify PATH DIGEST | --tree-size FOLDER\n"
+              "  --tag LABELS PATH... | --tags-export | --tags-import TSV\n"
+              "  --save-search NAME ROOT QUERY | --search NAME | --drop-search NAME\n"
               "  --pending                   Show interrupted operations\n"
               "  --file ACTION [ARGS...]     Journal a file operation\n"
               "  folder|new-file PATH, sparse PATH BYTES, permissions PATH MODE\n"
               "  rename|hard-link|symlink SOURCE TARGET, trash|restore PATH...\n"
               "  copy|move [--keep|--skip|--replace] SOURCE... DIRECTORY\n"
+              "  batch-rename [--preview] PATTERN PATH..., template SOURCE TARGET\n"
+              "  empty-trash --permanent, restore [--keep|--skip] ITEM...\n"
               "  zip|extract SOURCE DIRECTORY, delete --permanent PATH...\n");
         return 0;
     }
@@ -45,6 +50,41 @@ int command(int argc, char **argv) {
         print(report);
         print("\n");
         return 0;
+    }
+    if (arg(1) == "--tags-export" || arg(1) == "--tags-import" || arg(1) == "--tag") {
+        Labels labels;
+        long rc = 0;
+        if (arg(1) == "--tags-export" && argc == 2) {
+            rc = labels.load();
+            if (!rc) rc = labels.persist(true);
+        } else if (arg(1) == "--tags-import" && argc == 3)
+            rc = labels.import(path(2, true));
+        else if (arg(1) == "--tag" && argc >= 4 && argc <= int(batch_limit) + 3) {
+            Map m(sizeof(Request));
+            if (!m.p) return error("Insufficient memory.");
+            auto &r = *::new (m.p) Request{};
+            for (int i = 3; i < argc; ++i)
+                if (!r.items[r.count++].capture(path(i, true))) return error("Unavailable file.");
+            rc = labels.edit(r, arg(2));
+        } else
+            return error("Invalid tag arguments.");
+        return rc ? error(describe(rc)) : 0;
+    }
+    if (arg(1) == "--search" || arg(1) == "--drop-search" || arg(1) == "--save-search") {
+        Searches presets;
+        if (arg(1) == "--search" && argc == 3) {
+            if (auto rc = presets.load()) return error(describe(rc));
+            for (unsigned i = 0; i < presets.count; ++i) {
+                auto &p = presets.rows[i];
+                if (p.name.view() == arg(2))
+                    return listing(p.directory, p.expression, p.recursive, p.hidden);
+            }
+            return error("Unknown saved search.");
+        }
+        bool drop = arg(1) == "--drop-search";
+        if (argc != (drop ? 3 : 5) || arg(1) == "--search") return error("Invalid search arguments.");
+        auto rc = presets.update(arg(2), path(3), arg(4), true, false, drop);
+        return rc ? error(describe(rc)) : 0;
     }
     if (arg(1) == "--compare") {
         Source x, y;
@@ -83,6 +123,15 @@ int command(int argc, char **argv) {
     Map memory(sizeof(Request));
     if (!memory.p) return error("Not enough memory.");
     auto &r = *::new (memory.p) Request{};
+    if (arg(2) == "empty-trash") {
+        if (argc != 4 || arg(3) != "--permanent")
+            return error("Emptying Trash requires --permanent.");
+        if (auto rc = trash_contents(r)) return error(describe(rc));
+        if (!r.count) return 0;
+        Channel job{};
+        auto result = perform(r, job);
+        return result.error ? error(describe(result.error)) : 0;
+    }
     unsigned index = 0;
     for (auto name : verbs) {
         if (name == arg(2)) break;
@@ -91,14 +140,23 @@ int command(int argc, char **argv) {
     if (index >= sizeof verbs / sizeof *verbs) return error("Unknown action.");
     r.op = Op(index);
     int begin = 3, end = argc;
-    if (r.op == Op::Copy || r.op == Op::Move) {
+    bool preview = false;
+    if (r.op == Op::Batch) {
+        if (arg(begin) == "--preview") {
+            preview = true;
+            ++begin;
+        }
+        r.destination.assign(arg(begin++));
+        if (r.destination.empty()) return error("Supply a batch rename pattern.");
+    }
+    if (r.op == Op::Copy || r.op == Op::Move || r.op == Op::Restore) {
         if (arg(begin) == "--keep") {
             r.conflict = Conflict::Keep;
             ++begin;
         } else if (arg(begin) == "--skip") {
             r.conflict = Conflict::Skip;
             ++begin;
-        } else if (arg(begin) == "--replace") {
+        } else if (r.op != Op::Restore && arg(begin) == "--replace") {
             r.conflict = Conflict::Replace;
             ++begin;
         }
@@ -117,10 +175,11 @@ int command(int argc, char **argv) {
         item.path.assign(parent(r.destination));
         if (os::stat(item.path, item.id) || !folder(item.id)) return error("Unknown parent.");
     } else {
-        if (r.op != Op::Delete && r.op != Op::Trash && r.op != Op::Restore && r.op != Op::Mode) {
+        if (r.op != Op::Batch && r.op != Op::Delete && r.op != Op::Trash && r.op != Op::Restore &&
+            r.op != Op::Mode) {
             if (end - begin < 2) return error("Supply a source and destination.");
-            r.destination =
-                path(--end, r.op == Op::Rename || r.op == Op::HardLink || r.op == Op::SymLink);
+            r.destination = path(--end, r.op == Op::Template || r.op == Op::Rename ||
+                                            r.op == Op::HardLink || r.op == Op::SymLink);
             if (r.destination.empty()) return error("Invalid destination.");
             if (r.op != Op::Copy && r.op != Op::Move && end - begin != 1)
                 return error("Choose one source.");
@@ -130,6 +189,11 @@ int command(int argc, char **argv) {
             if (!r.items[r.count++].capture(path(i, true)))
                 return error("Cannot inspect the selected item.");
         }
+    }
+    if (preview) {
+        Text<32768> listing;
+        if (auto rc = preview_rename(r, listing)) return error(describe(rc));
+        return print(listing) ? 0 : 1;
     }
     Channel progress{};
     auto result = perform(r, progress);

@@ -127,5 +127,5 @@ struct Workspace {
     bool store() const;
     bool restore();
 };
-bool glob(View name, View pattern);
+bool glob(View name, View pattern, bool sensitive = false);
 } // namespace files

@@ -16,11 +16,13 @@ enum class Op {
     Restore,
     Delete,
     Zip,
-    Extract
+    Extract,
+    Batch,
+    Template
 };
-inline constexpr View verbs[] = {"folder",  "new-file",    "sparse", "rename", "hard-link",
-                                 "symlink", "permissions", "copy",   "move",   "trash",
-                                 "restore", "delete",      "zip",    "extract"};
+inline constexpr View verbs[] = {
+    "folder", "new-file", "sparse",  "rename", "hard-link", "symlink", "permissions",  "copy",
+    "move",   "trash",    "restore", "delete", "zip",       "extract", "batch-rename", "template"};
 enum class Conflict { Ask, Keep, Skip, Replace };
 constexpr unsigned batch_limit = 512;
 struct Source {
@@ -70,6 +72,9 @@ struct Channel {
         return __atomic_load_n(&stop, __ATOMIC_ACQUIRE);
     }
 };
+Name rename_as(View format, const Source &item, unsigned ordinal);
+long trash_contents(Request &request);
+long preview_rename(const Request &request, Text<32768> &out);
 Outcome perform(const Request &request, Channel &progress);
 View describe(long status);
 struct Pending {

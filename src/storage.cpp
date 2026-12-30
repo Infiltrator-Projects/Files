@@ -350,6 +350,7 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
             p.output = join(r.destination, name);
             break;
         case Op::Trash: {
+            if (beneath(s.path, parent(trash_folder()))) return -EINVAL;
             auto dir = trash_folder();
             if (!private_dir(dir) || !private_dir(join(parent(dir), "info"))) return -EACCES;
             Name n;
@@ -357,6 +358,17 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
             p.output = join(dir, n);
             break;
         }
+        case Op::Batch: {
+            auto target = rename_as(r.destination, s, i + 1);
+            if (!leaf(target)) return -EINVAL;
+            p.output = join(parent(s.path), target);
+            if (s.path.view() == p.output.view()) p.skip = true;
+            break;
+        }
+        case Op::Template:
+            if (!regular(s.id)) return -EINVAL;
+            p.output = r.destination;
+            break;
         case Op::Restore:
             if (!original_path(s.path, p.output)) return -EBADMSG;
             break;
@@ -379,6 +391,7 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
             p.output = r.destination;
             break;
         }
+        if (p.skip) continue;
         if (p.output.empty() || p.output.data[0] != '/' || !leaf(base(p.output))) return -EINVAL;
         auto dir = directory(parent(p.output));
         if (!dir || !inspect(dir.n, p.directory_id)) return -ENOTDIR;
@@ -399,9 +412,10 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
         bool repeated = duplicate(plans, i, p.output);
         if (!rc || repeated) {
             if (r.conflict == Conflict::Ask) {
-                if (r.op != Op::Copy && r.op != Op::Move) return -EEXIST;
+                if (r.op != Op::Copy && r.op != Op::Move && r.op != Op::Restore) return -EEXIST;
                 auto &seen = progress.observed;
-                if (seen.conflicts && !same(seen.directory, p.directory_id)) return -ESTALE;
+                if (r.op != Op::Restore && seen.conflicts && !same(seen.directory, p.directory_id))
+                    return -ESTALE;
                 seen.directory = p.directory_id;
                 seen.present[i] = !rc;
                 seen.entries[i] = p.previous;
@@ -523,6 +537,7 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
     if ((rc = q.begin(out.n))) return rc;
     bool relocating =
         r.op == Op::Move || r.op == Op::Rename || r.op == Op::Trash || r.op == Op::Restore;
+    relocating |= r.op == Op::Batch;
     bool direct = relocating && s.id.st_dev == p.directory_id.st_dev;
     auto prepare = [&]() -> long {
         if (direct) return 0;
@@ -655,6 +670,23 @@ bool original_path(View item, Path &out) {
     if (!path.starts_with("Path=") || !decode(out, part(path, 5)) || !out.view().starts_with('/'))
         return false;
     return out.view() == resolve("/", out).view() && !beneath(out, parent(trash_folder()));
+}
+long preview_rename(const Request &request, Text<32768> &out) {
+    if (request.op != Op::Batch) return -EINVAL;
+    Map storage(sizeof(Plan) * batch_limit);
+    if (!storage.p) return -ENOMEM;
+    auto plans = reinterpret_cast<Plan *>(storage.p);
+    Channel channel{};
+    if (auto rc = plan_all(request, plans, channel)) return rc;
+    out.reset();
+    for (unsigned i = 0; i < request.count; ++i) {
+        encode(out, base(request.items[i].path));
+        out.add(plans[i].skip ? "   unchanged   " : "   ->   ");
+        encode(out, base(plans[i].output));
+        out.ch('\n');
+        if (!out.good) return -E2BIG;
+    }
+    return 0;
 }
 Outcome perform(const Request &request, Channel &progress) {
     Outcome result;
