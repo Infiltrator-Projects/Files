@@ -11,6 +11,14 @@ struct Choice {
 };
 constexpr Choice actions_list[] = {
     {F11, "Compare two files               F11"},
+    {ctrl('t') | shift, "Reopen tab                      Ctrl+Shift+T"},
+    {ctrl('d') | shift, "Duplicate tab                   Ctrl+Shift+D"},
+    {meta('s'), "Select by pattern               Alt+S"},
+    {meta('i'), "Invert selection                Alt+I"},
+    {meta('c'), "Duplicate here                  Alt+C"},
+    {meta('d'), "Label this bookmark             Alt+D"},
+    {meta('b'), "Pin selected item               Alt+B"},
+    {meta('r'), "Clear Recent                    Alt+R"},
     {F2, "Rename                          F2"},
     {F3, "Quick look                      Space"},
     {meta(Enter), "Properties                      Alt+Enter"},
@@ -252,6 +260,19 @@ void Browser::input_event(Event event) {
             menu();
             return;
         }
+        if (event.button == 8 || event.button == 9) {
+            step(event.button == 8 ? -1 : 1);
+            return;
+        }
+        if (hit >= crumb_hit) {
+            unsigned part_id = unsigned(hit - crumb_hit);
+            unsigned side = part_id / crumb_side;
+            if (side <= unsigned(tab().split)) {
+                tab().active = side;
+                go(part(path(), 0, part_id % crumb_side));
+            }
+            return;
+        }
         if (hit >= row_hit) {
             unsigned n = unsigned(hit - row_hit);
             unsigned side = n / side_stride;
@@ -268,7 +289,8 @@ void Browser::input_event(Event event) {
                 menu();
                 return;
             }
-            if (!ctrl_down && last_hit == hit && now() - last_click < 400) {
+            if (!ctrl_down && !ext &&
+                (state.single_click || (last_hit == hit && now() - last_click < 400))) {
                 last_click = 0;
                 activate();
             } else {
@@ -278,11 +300,18 @@ void Browser::input_event(Event event) {
             return;
         }
         if (hit >= recent_hit && hit < recent_hit + int(state.recents)) {
-            go(state.recent[hit - recent_hit]);
+            jump(state.recent[hit - recent_hit]);
             return;
         }
         if (hit >= pin_hit && hit < pin_hit + int(state.pinned)) {
-            go(state.bookmarks[hit - pin_hit]);
+            unsigned i = unsigned(hit - pin_hit);
+            if (ctrl_down) {
+                pin(state.bookmarks[i], true);
+            } else if (ext) {
+                state.swap_pins(i, i ? i - 1 : i);
+                schedule();
+            } else
+                jump(state.bookmarks[i]);
             return;
         }
         if (hit >= place_hit && hit < place_hit + 7) {
@@ -300,6 +329,10 @@ void Browser::input_event(Event event) {
             return;
         }
         if (hit > 0) input_event({hit});
+        return;
+    }
+    if (worker && k == ' ') {
+        __atomic_fetch_xor(&channel->paused, 1u, __ATOMIC_ACQ_REL);
         return;
     }
     if (k == ctrl('q')) {
@@ -320,6 +353,11 @@ void Browser::input_event(Event event) {
             l.clear();
             status.reset();
         }
+        return;
+    }
+    if (k == (ctrl('t') | shift) || k == (ctrl('d') | shift) || k == (ctrl(PgUp) | shift) ||
+        k == (ctrl(PgDown) | shift)) {
+        tab_action(k);
         return;
     }
     if (k == ctrl('t')) {
@@ -397,6 +435,23 @@ void Browser::input_event(Event event) {
         menu();
         return;
     }
+    if (k == meta('l') && l.size && link(l.item(l.cursor).id)) {
+        auto target = l.full(l.cursor);
+        auto fd = Fd(sys(__NR_openat, AT_FDCWD, target.c(), O_PATH | O_CLOEXEC, 0));
+        if (!fd) {
+            notice("The symbolic link target is unavailable.");
+            return;
+        }
+        Line proc("/proc/self/fd/");
+        proc.number(fd.n);
+        char buffer[4096];
+        auto n = sys(__NR_readlinkat, AT_FDCWD, proc.c(), buffer, sizeof buffer);
+        if (n > 0 && n < long(sizeof buffer))
+            jump(View(buffer, size_t(n)));
+        else
+            notice("Target unavailable.");
+        return;
+    }
     if (k == F3 || k == ' ' || k == meta(Enter)) {
         inspect_item(k != meta(Enter));
         return;
@@ -454,34 +509,81 @@ void Browser::input_event(Event event) {
     }
     if (k >= ctrl('1') && k <= ctrl('3')) {
         p.mode = ViewMode(k - ctrl('1'));
+        state.set_view(path(), p.mode);
         schedule();
         return;
     }
-    if (k == ctrl('d')) {
-        for (unsigned i = 0; i < state.pinned; i++)
-            if (state.bookmarks[i].view() == path()) {
-                for (unsigned j = i + 1; j < state.pinned; j++)
-                    state.bookmarks[j - 1] = state.bookmarks[j];
-                --state.pinned;
-                notice("Bookmark removed.");
-                schedule();
-                return;
-            }
-        if (state.pinned < 32) {
-            state.bookmarks[state.pinned++].assign(path());
-            notice("Bookmarked.");
-            schedule();
-        } else
-            notice("Bookmark list full.");
+    if (k == ctrl('d') || k == meta('d')) {
+        pin(path(), k == meta('d'));
+        return;
+    }
+    if (k == meta('b') && l.size) {
+        pin(l.full(l.cursor), false);
+        return;
+    }
+    if (k == meta('i')) {
+        for (unsigned i = 0; i < l.size; ++i)
+            l.item(i).marked = !l.item(i).marked;
+        return;
+    }
+    if (k == meta('s')) {
+        prompt(Dialog::Pattern, "Select by pattern", "*");
+        return;
+    }
+    if (k == meta('r')) {
+        state.recents = 0;
+        notice("Recent history cleared.");
+        schedule();
+        return;
+    }
+    if (k == meta('1')) {
+        state.single_click = !state.single_click;
+        notice(state.single_click ? "Single click enabled" : "Double click enabled");
+        schedule();
+        return;
+    }
+    if (k == meta('2')) {
+        state.default_view = p.mode;
+        schedule();
+        notice("Default view saved.");
+        return;
+    }
+    if (k == ctrl('+') || k == ctrl('=') || k == ctrl('-')) {
+        state.density = unsigned(max(1, min(3, int(state.density) + (k == ctrl('-') ? -1 : 1))));
+        schedule();
+        return;
+    }
+    if (k == meta('[') || k == meta(']')) {
+        state.width = unsigned(max(14, min(44, int(state.width) + (k == meta('[') ? -2 : 2))));
+        schedule();
+        return;
+    }
+    if (k == ctrl(Enter) && l.size && folder(l.item(l.cursor).id)) {
+        new_tab(l.full(l.cursor));
+        return;
+    }
+    if (k == meta('f') && l.size && folder(l.item(l.cursor).id)) {
+        go(l.full(l.cursor));
+        prompt(Dialog::Search, "Search this folder");
+        return;
+    }
+    if (k == meta('c') && !worker) {
+        capture(Op::Copy, true);
+        if (clipboard.count) {
+            work = clipboard;
+            work.destination.assign(path());
+            work.conflict = Conflict::Keep;
+            start();
+        }
         return;
     }
     if (k == F5 || k == ctrl('r') || k == ctrl('h') || k == ctrl('g') ||
-        (k >= ctrl('4') && k <= ctrl('7'))) {
+        (k >= ctrl('4') && k <= ctrl('8'))) {
         save_view();
         auto &o = state.options;
         if (k == ctrl('h')) o.hidden = !o.hidden;
         if (k == ctrl('g')) o.folders_first = !o.folders_first;
-        if (k >= ctrl('4') && k <= ctrl('7')) {
+        if (k >= ctrl('4') && k <= ctrl('8')) {
             auto order = Order(k - ctrl('4'));
             o.reverse = o.sort == order ? !o.reverse : false;
             o.sort = order;

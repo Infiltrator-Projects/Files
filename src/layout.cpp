@@ -37,7 +37,7 @@ void Browser::draw_list(unsigned side, int left, int width) {
     bool active = side == tab().active;
     auto style = active ? P::Focus : P::Muted;
     s.bar(left, 4, width, style);
-    s.draw(left + 2, 4, p.history.path(), style, ctrl('l'), width - 4);
+    crumbs(side, left, width);
     if (!p.filter.empty() || p.recursive) {
         s.bar(left, 5, width, P::Hint);
         Line text(p.recursive ? "Search   " : "Filter   ");
@@ -49,7 +49,10 @@ void Browser::draw_list(unsigned side, int left, int width) {
         if (p.mode == ViewMode::Details) {
             if (width > 77) s.draw(left + width - 45, 5, "Type", P::Hint, ctrl('7'));
             if (width > 52) s.draw(left + width - 34, 5, "Size", P::Hint, ctrl('5'));
-            if (width > 36) s.draw(left + width - 20, 5, "Modified (UTC)", P::Hint, ctrl('6'));
+            if (width > 36)
+                s.draw(left + width - 20, 5,
+                       state.options.sort == Order::Created ? "Created (UTC)" : "Modified (UTC)",
+                       P::Hint, ctrl('6'));
         }
     }
     if (!l.size) {
@@ -62,7 +65,7 @@ void Browser::draw_list(unsigned side, int left, int width) {
     }
     int cols =
         p.mode == ViewMode::Details ? 1 : max(1, width / (p.mode == ViewMode::Icons ? 22 : 32));
-    int lines = p.mode == ViewMode::Icons ? 4 : 1;
+    int lines = p.mode == ViewMode::Icons ? 3 + int(state.density) : int(state.density);
     int rows = max(1, (s.h - 9) / lines);
     if (active) {
         page = rows * cols;
@@ -87,12 +90,16 @@ void Browser::draw_list(unsigned side, int left, int width) {
         int hit = row_hit + int(side) * side_stride + int(i);
         for (int k = 0; k < lines; k++)
             s.bar(x, y + k, w, paint, hit);
-        auto kind = type_name(f, name);
+        auto kind = e.broken ? View("Broken") : e.mount ? View("Mount") : type_name(f, name);
+        if ((e.broken || name.starts_with('.') || e.mount ||
+             (!os::regular(f) && !os::folder(f) && !os::link(f))) &&
+            !selected && !e.marked)
+            paint = e.broken ? P::Warning : e.mount ? P::Accent : P::Muted;
         if (!state.options.extensions && !os::folder(f)) {
             auto dot = name.rfind('.');
             if (dot != name.npos && dot > name.rfind('/') + 1) name = part(name, 0, dot);
         }
-        if (lines > 1) {
+        if (p.mode == ViewMode::Icons) {
             s.draw(x + 2, y + 1,
                    os::folder(f) ? "[ Folder ]"
                    : os::link(f) ? "[ Link ]"
@@ -103,7 +110,9 @@ void Browser::draw_list(unsigned side, int left, int width) {
             s.draw(x + 1, y,
                    e.marked             ? "+ "
                    : selected && active ? "> "
+                   : e.mount            ? "# "
                    : os::folder(f)      ? "/ "
+                   : e.broken           ? "! "
                    : os::link(f)        ? "@ "
                                         : "  ",
                    paint, hit);
@@ -118,7 +127,12 @@ void Browser::draw_list(unsigned side, int left, int width) {
                 if (width > 77) s.draw(x + w - 45, y, kind, dim, hit, 9);
                 if (width > 52 && os::regular(f))
                     s.draw(x + w - 34, y, summary(f.st_size), dim, hit, 12);
-                if (width > 36) s.draw(x + w - 20, y, timestamp(f.st_mtime), dim, hit, 18);
+                if (width > 36)
+                    s.draw(x + w - 20, y,
+                           state.options.sort == Order::Created
+                               ? (e.birth_known ? timestamp(e.birth) : Line("Unknown"))
+                               : timestamp(f.st_mtime),
+                           dim, hit, 18);
             }
         }
     }
@@ -127,7 +141,7 @@ void Browser::draw_dialog() {
     auto &s = screen;
     int w = min(104, s.w - 6), x = (s.w - w) / 2;
     bool edit = dialog >= Dialog::PathEntry && dialog <= Dialog::Soft;
-    edit |= dialog == Dialog::CopyTo || dialog == Dialog::MoveTo;
+    edit |= dialog == Dialog::CopyTo || dialog == Dialog::MoveTo || dialog >= Dialog::Label;
     bool confirm = dialog == Dialog::Erase || dialog == Dialog::Trash;
     int h = edit ? 7
                  : min(s.h - 4, confirm                  ? 12
@@ -212,7 +226,7 @@ void Browser::paint() {
         x += tabwidth;
     }
     s.draw(s.w - 4, 3, " + ", P::Panel, ctrl('t'));
-    int margin = state.sidebar && s.w >= 85 ? 22 : 0;
+    int margin = state.sidebar && s.w >= 85 ? min(int(state.width), s.w / 3) : 0;
     if (margin) {
         for (int i = 4; i < s.h - 2; i++)
             s.bar(0, i, margin, P::Panel);
@@ -231,7 +245,10 @@ void Browser::paint() {
             s.draw(2, ++row, "BOOKMARKS", P::Hint);
             row++;
             for (unsigned i = 0; i < state.pinned; i++)
-                place(base(state.bookmarks[i]), state.bookmarks[i], pin_hit + int(i));
+                place(!state.labels[i].empty()           ? state.labels[i].view()
+                      : state.bookmarks[i].view() == "/" ? View("Computer")
+                                                         : base(state.bookmarks[i]),
+                      state.bookmarks[i], pin_hit + int(i));
         }
         if (state.recents && row < s.h - 5) {
             s.draw(2, ++row, "RECENT", P::Hint);
@@ -258,11 +275,14 @@ void Browser::paint() {
             .number(work.count)
             .add("    ")
             .add(summary(__atomic_load_n(&channel->bytes, __ATOMIC_RELAXED)))
-            .add("    Esc cancels");
+            .add(__atomic_load_n(&channel->paused, __ATOMIC_ACQUIRE) ? "    Paused   Space resumes"
+                 : __atomic_load_n(&channel->flushing, __ATOMIC_ACQUIRE)
+                     ? "    Flushing to disk"
+                     : "    Space pauses   Esc cancels");
     } else if (!status.empty())
         details.add(part(status, 0, 500));
     else if (l.loading)
-        details.add("Loading...");
+        details.add("Loading...    ").number(l.size);
     else {
         details.number(l.size).add(l.size == 1 ? " item" : " items");
         if (auto marked = l.marked()) details.add("    ").number(marked).add(" selected");

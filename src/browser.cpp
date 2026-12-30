@@ -108,6 +108,7 @@ void Browser::go(View location, View select_name) {
     p.filter.reset();
     p.recursive = false;
     h.go(stable_path);
+    p.mode = state.view(stable_path);
     if (!focus.empty()) h.visits[h.pos].focus.assign(focus);
     state.remember(stable_path);
     status.reset();
@@ -117,6 +118,7 @@ void Browser::step(int delta) {
     save_view();
     if (!pane().history.step(delta)) return;
     pane().filter.reset();
+    pane().mode = state.view(path());
     pane().recursive = false;
     status.reset();
     refresh();
@@ -135,6 +137,11 @@ void Browser::close_tab() {
         running = false;
         return;
     }
+    save_view();
+    if (closed_count < 4) ++closed_count;
+    for (unsigned i = closed_count - 1; i; --i)
+        closed[i] = closed[i - 1];
+    closed[0] = tab();
     for (unsigned i = state.active + 1; i < state.count; i++)
         state.tabs[i - 1] = state.tabs[i];
     --state.count;
@@ -150,6 +157,7 @@ void Browser::poll() {
         if (read(monitor.n, events, sizeof events) > 0) refresh_at = now() + 240;
     }
     if (worker) {
+        if (!running) __atomic_store_n(&channel->paused, 0, __ATOMIC_RELEASE);
         int exitcode = 0;
         auto pid = sys(__NR_wait4, worker, &exitcode, 1, 0);
         if (pid > 0 || pid == -ECHILD) {
@@ -370,17 +378,13 @@ void Browser::complete() {
         return;
     }
     if (which == Dialog::PathEntry || which == Dialog::CopyTo || which == Dialog::MoveTo) {
-        auto target = argument(path(), input);
         if (which == Dialog::PathEntry) {
-            Info s{};
-            if (!os::stat(target, s) && !folder(s))
-                go(parent(target), base(target));
-            else
-                go(target);
-        } else {
-            work.destination = target;
-            start();
+            open_location(input);
+            return;
         }
+        auto target = argument(path(), input);
+        work.destination = target;
+        start();
         return;
     }
     if (which == Dialog::Search || which == Dialog::Filter) {
@@ -392,6 +396,22 @@ void Browser::complete() {
         pane().recursive = which == Dialog::Search;
         pane().filter.assign(input);
         refresh();
+        return;
+    }
+    if (which == Dialog::Label) {
+        if (input.used > 255 || edited_pin >= state.pinned) {
+            notice("Invalid bookmark label.");
+            return;
+        }
+        state.labels[edited_pin].assign(input);
+        schedule();
+        return;
+    }
+    if (which == Dialog::Pattern) {
+        auto &l = list();
+        l.clear();
+        for (unsigned i = 0; i < l.size; ++i)
+            l.item(i).marked = glob(l.name(i), input);
         return;
     }
     if (which == Dialog::Mode) {

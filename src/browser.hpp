@@ -24,18 +24,36 @@ enum class Dialog {
     Info,
     Menu,
     CopyTo,
-    MoveTo
+    MoveTo,
+    Label,
+    Pattern,
+    Template,
+    Batch,
+    BatchConfirm,
+    Tags,
+    SaveSearch,
+    OpenWith,
+    Verify,
+    Finder
 };
 struct Browser {
     Workspace state;
     Surface screen;
     List lists[2];
     Request work, clipboard;
+    Tab closed[4];
+    unsigned closed_count{};
+    void pin(View target, bool edit);
+    void jump(View target);
+    void tab_action(int key);
+    void crumbs(unsigned side, int left, int width);
+    void open_location(View value);
     Shared shared;
     Channel *channel{};
     long worker{};
     os::Fd monitor;
     bool running = true, redraw = true, dirty = false, prompt_replace = false;
+    unsigned edited_pin{};
     U64 refresh_at{}, save_at{}, last_click{}, last_paint{};
     int last_hit{}, page{}, columns = 1;
     Dialog dialog{};
@@ -82,7 +100,8 @@ struct Browser {
     void draw_dialog();
 };
 inline constexpr int tab_hit = 1000, place_hit = 1100, pin_hit = 1200, recent_hit = 1300,
-                     menu_hit = 1400, row_hit = 2000, side_stride = 100001;
+                     menu_hit = 1400, row_hit = 1000000, side_stride = 100001, crumb_hit = 1210000,
+                     crumb_side = 4096;
 inline constexpr int ctrl(int key) {
     return key | control;
 }

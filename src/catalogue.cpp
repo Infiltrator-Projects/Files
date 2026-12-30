@@ -2,6 +2,7 @@
 #include "catalogue.hpp"
 #include "commands.hpp"
 #include "privacy.hpp"
+#include <linux/stat.h>
 namespace files {
 using namespace os;
 bool glob(View text, View pattern) {
@@ -166,6 +167,21 @@ bool descend(Catalogue &c, Directory &d, const Query &q, const Options &options,
             row = {s, c.used, U16(relative.used), false};
             __builtin_memcpy(c.names + c.used, relative.c(), relative.used + 1);
             c.used += unsigned(relative.used) + 1;
+            row.mount = s.st_dev != volume;
+            if (link(s)) {
+                Info target{};
+                auto rc = sys(__NR_newfstatat, d.fd.n, raw.data(), &target, 0);
+                row.broken = rc == -ENOENT || rc == -ENOTDIR || rc == -ELOOP;
+            }
+            struct statx detail{};
+            if (!sys(__NR_statx, d.fd.n, raw.data(), AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT,
+                     STATX_BTIME | STATX_INO, &detail) &&
+                detail.stx_ino == s.st_ino && (detail.stx_mask & STATX_BTIME)) {
+                row.birth_known = true;
+                row.birth = detail.stx_btime.tv_sec;
+            }
+            if (q.mode != Query::Duplicates && !(c.count % 256))
+                __atomic_store_n(&c.published, c.count, __ATOMIC_RELEASE);
         }
         if (q.recursive && folder(s) && volume == s.st_dev) {
             if (depth >= 63) {
@@ -227,6 +243,11 @@ void Catalogue::sort(unsigned *indices, unsigned n, const Options &opts) const {
         int cmp = 0;
         auto compare = [](U64 u, U64 v) { return u > v ? 1 : u < v ? -1 : 0; };
         switch (opts.sort) {
+        case Order::Created:
+            if (rows[x].birth_known != rows[y].birth_known) return rows[x].birth_known;
+            if (rows[x].birth_known)
+                cmp = rows[y].birth > rows[x].birth ? 1 : rows[y].birth < rows[x].birth ? -1 : 0;
+            break;
         case Order::Kind:
             cmp = compare(type(a), type(b));
             break;
@@ -329,7 +350,7 @@ bool List::start(View root, View query, const Options &options, bool recursive) 
         return false;
     }
     catalogue = ::new (shared.data) Catalogue;
-    catalogue->ready = 0;
+    catalogue->ready = catalogue->published = 0;
     loading = true;
     child = sys(__NR_fork);
     if (child == 0) {
@@ -347,14 +368,25 @@ bool List::collect(const Options &options) {
     if (!loading) return false;
     int status = 0;
     auto done = sys(__NR_wait4, child, &status, 1, 0);
-    if (!done || done == -EINTR) return false;
+    if (!done || done == -EINTR) {
+        unsigned available = __atomic_load_n(&catalogue->published, __ATOMIC_ACQUIRE);
+        if (available <= size || available > Catalogue::capacity) return false;
+        while (size < available) {
+            order[size] = size;
+            ++size;
+        }
+        return true;
+    }
     loading = false;
     child = 0;
     if (done < 0 || status || !__atomic_load_n(&catalogue->ready, __ATOMIC_ACQUIRE)) {
+        size = 0;
         error = -EIO;
         return true;
     }
+    if (size && cursor < size && cursor) focus.assign(name(cursor));
     size = catalogue->count;
+    cursor = anchor = 0;
     error = catalogue->error;
     partial = catalogue->skipped != 0 || error != 0;
     catalogue->sort(order, size, options);

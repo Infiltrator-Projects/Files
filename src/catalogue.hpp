@@ -29,8 +29,10 @@ struct Entry {
     unsigned offset;
     U16 length;
     bool marked;
+    bool broken{}, mount{}, birth_known{};
+    long birth{};
 };
-enum class Order { Filename, Size, Modified, Kind };
+enum class Order { Filename, Size, Modified, Kind, Created };
 enum class ViewMode { Details, Icons, Compact };
 struct Options {
     bool hidden = false, folders_first = true, reverse = false, extensions = true;
@@ -38,7 +40,7 @@ struct Options {
 };
 struct Catalogue {
     static constexpr unsigned capacity = 100000, space = 16 * 1024 * 1024;
-    unsigned count, used, visited, ready, skipped;
+    unsigned count, used, visited, ready, skipped, published;
     long error;
     Entry rows[capacity];
     char names[space];
@@ -100,6 +102,19 @@ struct Workspace {
     Tab tabs[limit];
     unsigned count{}, active{};
     Path bookmarks[32], recent[24];
+    Name labels[32];
+    unsigned width = 22, density = 1;
+    bool single_click = false;
+    struct FolderView {
+        Path folder;
+        ViewMode mode{};
+    };
+    FolderView views[64];
+    unsigned remembered{};
+    ViewMode default_view{};
+    ViewMode view(View folder) const;
+    void set_view(View folder, ViewMode mode);
+    void swap_pins(unsigned a, unsigned b);
     unsigned pinned{}, recents{};
     Options options;
     int appearance = 0;

@@ -92,6 +92,14 @@ test -d 'output/source (copy)'
 act copy --skip source output
 act move 'output/source (copy)' extra
 test -f 'extra/source (copy)/sub/after'
+test output/source/sub/after -ef output/source/sub/hard
+test ! output/source/sub/after -ef source/sub/after
+act sparse extra/large 134217728
+printf bytes | dd of=extra/large bs=1 seek=99500000 conv=notrunc status=none
+act copy extra/large output
+test "$(stat -c %b output/large)" -lt 512
+test "$(stat -c %s output/large)" = 134217728
+test "$(dd if=output/large bs=1 skip=99500000 count=5 status=none)" = bytes
 check trees
 echo OLD > output/thing10
 echo NEW > source/thing10

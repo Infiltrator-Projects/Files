@@ -98,9 +98,99 @@ struct Stage {
 struct Buffers {
     Byte a[65536], b[65536];
     char names[65536];
+    struct LinkRecord {
+        Info source{};
+        Fd output;
+    };
+    LinkRecord links[256];
+    unsigned saved{};
+    void reset_links() {
+        while (saved)
+            links[--saved].output.reset();
+    }
+    // Skip source holes. A clone or a published duplicate is checked
+    // independently before treating either region as empty.
+    long payload(int from, int to, U64 size, bool verify, Channel &progress) {
+        constexpr long clone_ioctl = 0x40049409; // FICLONE on Linux amd64
+        bool cloned = !verify && size && sys(__NR_ioctl, to, clone_ioctl, from) == 0;
+        if (!verify && !cloned) {
+            long rc = sys(__NR_ftruncate, to, size);
+            if (rc) return rc;
+        }
+        bool extents = true;
+        U64 until = 0;
+        for (U64 at = 0; at < size;) {
+            if (progress.cancelled()) return -ECANCELED;
+            if (extents && at == until) {
+                auto data = sys(__NR_lseek, from, at, 3);
+                if (data == -ENXIO) data = long(size);
+                if (data == -EINVAL || data == -EOPNOTSUPP || data == -ENOSYS)
+                    extents = false;
+                else if (data < 0 || U64(data) < at || U64(data) > size)
+                    return -EIO;
+                else {
+                    if (U64(data) > at) {
+                        if (verify || cloned) {
+                            auto other = sys(__NR_lseek, to, at, 3);
+                            if (other != -ENXIO && (other < 0 || other < data)) extents = false;
+                        }
+                        if (extents) {
+                            if (!verify) progress.advance(U64(data) - at);
+                            at = U64(data);
+                            if (at == size) break;
+                        }
+                    }
+                    if (extents) {
+                        auto hole = sys(__NR_lseek, from, at, 4);
+                        if (hole <= long(at))
+                            extents = false;
+                        else
+                            until = min(size, U64(hole));
+                    }
+                }
+            }
+            auto n = min<U64>(sizeof a, (extents ? until : size) - at);
+            if (!n || !pread(from, a, n, at)) return -EIO;
+            if (!verify && !cloned) {
+                bool zeros = !extents;
+                if (zeros)
+                    for (U64 i = 0; i < n; ++i)
+                        if (a[i]) {
+                            zeros = false;
+                            break;
+                        }
+                if (!zeros) {
+                    for (U64 off = 0; off < n;) {
+                        auto sent = sys(__NR_pwrite64, to, a + off, n - off, at + off);
+                        if (sent == -EINTR) continue;
+                        if (sent <= 0) return sent ? sent : -EIO;
+                        off += U64(sent);
+                    }
+                }
+            }
+            if (!pread(to, b, n, at) || __builtin_memcmp(a, b, n)) return -EIO;
+            at += n;
+            if (!verify) progress.advance(n);
+        }
+        return 0;
+    }
     long metadata(int input, int output, const Info &s) {
         auto length = sys(__NR_flistxattr, input, names, sizeof names);
         if (length < 0 && length != -EOPNOTSUPP) return length;
+        if (s.st_mode & 07000) return -EOPNOTSUPP;
+        Info created{};
+        if (!inspect(output, created)) return -EIO;
+        if (created.st_uid != s.st_uid || created.st_gid != s.st_gid) {
+            auto rc = sys(__NR_fchown, output, s.st_uid, s.st_gid);
+            if (rc) return rc;
+        }
+        // Inherited ACLs could give the destination wider access than intended.
+        const char *inherited[] = {"system.posix_acl_access", "system.posix_acl_default"};
+        for (auto key : inherited) {
+            if (!folder(s) && View(key) == "system.posix_acl_default") continue;
+            if (sys(__NR_fgetxattr, output, key, 0, 0) >= 0 && sys(__NR_fremovexattr, output, key))
+                return -EACCES;
+        }
         if (sys(__NR_fchmod, output, s.st_mode & 0777)) return -EACCES;
         for (long i = 0; i < length;) {
             const char *key = names + i;
@@ -118,8 +208,9 @@ struct Buffers {
         Time times[2] = {{0, 1073741822}, {long(s.st_mtime), long(s.st_mtime_nsec)}};
         if (sys(__NR_utimensat, output, 0, times, 0)) return -EIO;
         Info check{};
-        if (!inspect(output, check) || (check.st_mode & 0777) != (s.st_mode & 0777) ||
-            check.st_mtime != s.st_mtime || check.st_mtime_nsec != s.st_mtime_nsec)
+        if (!inspect(output, check) || check.st_uid != s.st_uid || check.st_gid != s.st_gid ||
+            (check.st_mode & 0777) != (s.st_mode & 0777) || check.st_mtime != s.st_mtime ||
+            check.st_mtime_nsec != s.st_mtime_nsec)
             return -EIO;
         return 0;
     }
@@ -135,6 +226,18 @@ struct Buffers {
             if (n < 0 || n >= long(sizeof(a) - 1)) return -EIO;
             a[n] = 0;
             if (!verify && (rc = sys(__NR_symlinkat, a, b_dir, dest))) return rc;
+            if (!verify) {
+                Time times[2] = {{long(s.st_atime), long(s.st_atime_nsec)},
+                                 {long(s.st_mtime), long(s.st_mtime_nsec)}};
+                if ((rc = sys(__NR_utimensat, b_dir, dest, times, AT_SYMLINK_NOFOLLOW))) return rc;
+                if (info(b_dir, dest, ident)) return -EIO;
+                if (ident.st_uid != s.st_uid || ident.st_gid != s.st_gid) {
+                    if ((rc = sys(__NR_fchownat, b_dir, dest, s.st_uid, s.st_gid,
+                                  AT_SYMLINK_NOFOLLOW)))
+                        return rc;
+                }
+            }
+            if (info(a_dir, src, ident) || !stable(s, ident)) return -ESTALE;
             if (sys(__NR_readlinkat, b_dir, dest, b, sizeof b) != n ||
                 __builtin_memcmp(a, b, size_t(n)))
                 return -EIO;
@@ -144,6 +247,21 @@ struct Buffers {
         auto from = openat(a_dir, src);
         if (!from || !inspect(from.n, ident) || !stable(ident, s)) return -ESTALE;
         if (!verify && folder(s) && (rc = sys(__NR_mkdirat, b_dir, dest, 0700))) return rc;
+        if (!verify && regular(s) && s.st_nlink > 1) {
+            for (unsigned i = 0; i < saved; ++i)
+                if (same(s, links[i].source)) {
+                    const auto &before = links[i].source;
+                    if (!stable(s, before) || s.st_ctime != before.st_ctime ||
+                        s.st_ctime_nsec != before.st_ctime_nsec)
+                        return -ESTALE;
+                    Line ref("/proc/self/fd/");
+                    ref.number(links[i].output.n);
+                    rc = sys(__NR_linkat, AT_FDCWD, ref.c(), b_dir, dest, AT_SYMLINK_FOLLOW);
+                    if (!rc) progress.advance(s.st_size);
+                    return rc;
+                }
+            if (saved == 256) return -E2BIG;
+        }
         auto to = openat(b_dir, dest,
                          folder(s) ? O_RDONLY | O_DIRECTORY
                          : verify  ? O_RDONLY
@@ -165,20 +283,19 @@ struct Buffers {
                 if (other.error) return other.error;
             }
         } else {
-            for (U64 at = 0; at < U64(s.st_size);) {
-                if (progress.cancelled()) return -ECANCELED;
-                size_t n = min<U64>(sizeof a, U64(s.st_size) - at);
-                if (!pread(from.n, a, n, at) || (!verify && !write(to.n, a, n)) ||
-                    !pread(to.n, b, n, at) || __builtin_memcmp(a, b, n))
-                    return -EIO;
-                at += n;
-                if (!verify) progress.advance(n);
-            }
+            if ((rc = payload(from.n, to.n, U64(s.st_size), verify, progress))) return rc;
             if (!inspect(to.n, ident) || ident.st_size != s.st_size) return -EIO;
         }
         if (!verify) {
             if ((rc = metadata(from.n, to.n, s))) return rc;
-            if (!to.sync()) return -EIO;
+            __atomic_store_n(&progress.flushing, 1, __ATOMIC_RELEASE);
+            bool durable = to.sync();
+            __atomic_store_n(&progress.flushing, 0, __ATOMIC_RELEASE);
+            if (!durable) return -EIO;
+            if (regular(s) && s.st_nlink > 1) {
+                links[saved].source = s;
+                links[saved++].output = static_cast<Fd &&>(to);
+            }
         }
         if (!inspect(from.n, ident) || !stable(s, ident) || s.st_ctime != ident.st_ctime ||
             s.st_ctime_nsec != ident.st_ctime_nsec)
@@ -371,8 +488,17 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
         if (r.parameter > 0777 || !(regular(s.id) || folder(s.id)) || (s.id.st_mode & 07000))
             return -EINVAL;
         if (!same_dir(h.n, s.id)) return -ESTALE;
+        Line held("/proc/self/fd/");
+        held.number(h.n);
+        long acl = sys(__NR_getxattr, held.c(), "system.posix_acl_access", 0, 0);
+        if (acl >= 0) return -EOPNOTSUPP;
+        if (acl != -ENODATA && acl != -EOPNOTSUPP) return acl;
+        auto actual = openat(in.n, old.c());
+        if (actual && !same_dir(actual.n, s.id)) return -ESTALE;
         rc = sys(__NR_fchmodat2, h.n, "", r.parameter, AT_EMPTY_PATH);
         if (rc) return rc;
+        if (actual && !actual.sync()) return -EIO;
+        if (!actual && !in.sync()) return -EIO;
         return inspect(h.n, current) && (current.st_mode & 0777) == r.parameter ? 0 : -EIO;
     }
     if (r.op == Op::Delete) {
@@ -387,6 +513,10 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
         if (!q.fd.sync() || !in.sync()) return -EIO;
         if ((rc = discard(q.fd.n, "old", s.id.st_dev))) return rc;
         result.retained.reset();
+        if (parent(s.path) == trash_folder().view()) {
+            auto meta = trash_info(s.path);
+            if (meta.good) sys(__NR_unlinkat, AT_FDCWD, meta.c(), 0);
+        }
         return q.fd.sync() ? 0 : -EIO;
     }
     Stage q;
@@ -524,7 +654,7 @@ bool original_path(View item, Path &out) {
     View path = field(remain, '\n');
     if (!path.starts_with("Path=") || !decode(out, part(path, 5)) || !out.view().starts_with('/'))
         return false;
-    return out.view() == resolve("/", out).view();
+    return out.view() == resolve("/", out).view() && !beneath(out, parent(trash_folder()));
 }
 Outcome perform(const Request &request, Channel &progress) {
     Outcome result;
@@ -561,6 +691,7 @@ Outcome perform(const Request &request, Channel &progress) {
             result.error = -EBUSY;
             break;
         }
+        buffer.reset_links();
         result.error = perform_one(request.items[index], p, request, progress, result, buffer);
         if (!result.error) ++result.completed;
         __atomic_store_n(&progress.completed, result.completed, __ATOMIC_RELEASE);

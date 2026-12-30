@@ -57,10 +57,17 @@ struct Outcome {
 struct Channel {
     Destinations observed;
     alignas(8) U64 bytes;
-    alignas(4) unsigned completed, stop, ready;
+    alignas(4) unsigned completed, stop, ready, paused, flushing;
     Outcome result;
     void advance(U64 n) { __atomic_fetch_add(&bytes, n, __ATOMIC_RELAXED); }
-    bool cancelled() const { return __atomic_load_n(&stop, __ATOMIC_ACQUIRE); }
+    bool cancelled() const {
+        while (__atomic_load_n(&paused, __ATOMIC_ACQUIRE) &&
+               !__atomic_load_n(&stop, __ATOMIC_ACQUIRE)) {
+            if (os::sys(__NR_getppid) == 1) break;
+            os::wait(nullptr, 0, 40);
+        }
+        return __atomic_load_n(&stop, __ATOMIC_ACQUIRE);
+    }
 };
 Outcome perform(const Request &request, Channel &progress);
 View describe(long status);

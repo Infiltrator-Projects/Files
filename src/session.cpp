@@ -3,6 +3,30 @@
 #include "privacy.hpp"
 namespace files {
 using namespace os;
+ViewMode Workspace::view(View path) const {
+    for (unsigned i = 0; i < remembered; ++i)
+        if (views[i].folder.view() == path) return views[i].mode;
+    return default_view;
+}
+void Workspace::set_view(View path, ViewMode mode) {
+    unsigned i = 0;
+    while (i < remembered && views[i].folder.view() != path)
+        ++i;
+    if (i == remembered && remembered < 64) ++remembered;
+    for (i = min(i, 63u); i; i--)
+        views[i] = views[i - 1];
+    views[0].folder.assign(path);
+    views[0].mode = mode;
+}
+void Workspace::swap_pins(unsigned a, unsigned b) {
+    if (a >= pinned || b >= pinned) return;
+    auto p = bookmarks[a];
+    bookmarks[a] = bookmarks[b];
+    bookmarks[b] = p;
+    auto n = labels[a];
+    labels[a] = labels[b];
+    labels[b] = n;
+}
 bool Workspace::add(View p) {
     if (count == limit || !p.starts_with('/') || p.size() >= 4096) return false;
     active = count++;
@@ -13,7 +37,7 @@ bool Workspace::add(View p) {
         pane.history.length = 0;
         pane.history.pos = 0;
         pane.history.go(p);
-        pane.mode = ViewMode::Details;
+        pane.mode = view(p);
         pane.recursive = false;
         pane.filter.reset();
     }
@@ -23,14 +47,14 @@ void Workspace::filter_recent() {
     Privacy policy;
     unsigned kept = 0;
     for (unsigned i = 0; i < recents; ++i)
-        if (policy.permits_recent(recent[i])) {
+        if (policy.permits(recent[i])) {
             if (kept != i) recent[kept] = recent[i];
             ++kept;
         }
     recents = kept;
 }
 void Workspace::remember(View path) {
-    if (!Privacy{}.permits_recent(path)) return;
+    if (!Privacy{}.permits(path)) return;
     if (!path.starts_with('/') || path.size() > 4095) return;
     unsigned n = 0;
     while (n < recents && recent[n].view() != path)
@@ -122,6 +146,33 @@ bool Workspace::store() const {
                 }
             }
         }
+        unsigned kept = 0;
+        for (unsigned i = 0; i < remembered; ++i)
+            if (policy.permits(views[i].folder)) ++kept;
+        r.reset();
+        r.add("Layout\t")
+            .number(width)
+            .ch('\t')
+            .number(density)
+            .ch('\t')
+            .number(single_click)
+            .ch('\t')
+            .number(unsigned(default_view))
+            .ch('\t')
+            .number(kept);
+        if (!save(r)) return false;
+        for (unsigned i = 0; i < pinned; ++i) {
+            r.reset();
+            encode(r, labels[i]);
+            if (!save(r)) return false;
+        }
+        for (unsigned i = 0; i < remembered; ++i)
+            if (policy.permits(views[i].folder)) {
+                r.reset();
+                r.number(unsigned(views[i].mode)).ch('\t');
+                encode(r, views[i].folder);
+                if (!save(r)) return false;
+            }
         return true;
     };
     bool ok = emit() && dest.sync() &&
@@ -145,7 +196,7 @@ bool Workspace::restore() {
     unsigned nt, at, b, r, light, sort, flags;
     if (field(line) != "Files2" || !take_number(line, nt, limit) || !nt ||
         !take_number(line, at, nt - 1) || !take_number(line, b, 32) || !take_number(line, r, 24) ||
-        !take_number(line, light, 2) || !take_number(line, sort, 3) ||
+        !take_number(line, light, 2) || !take_number(line, sort, 4) ||
         !take_number(line, flags, 31) || !line.empty())
         return false;
     for (unsigned i = 0; i < b + r; i++)
@@ -176,7 +227,29 @@ bool Workspace::restore() {
             }
         }
     }
-    if (!raw.empty()) return false;
+    if (!raw.empty()) {
+        unsigned click = 0, mode = 0, amount = 0, w = 0, density_value = 0;
+        line = field(raw, '\n');
+        if (field(line) != "Layout" || !take_number(line, w, 44) || w < 14 ||
+            !take_number(line, density_value, 3) || !density_value || !take_number(line, click, 1) ||
+            !take_number(line, mode, 2) || !take_number(line, amount, 64) || !line.empty())
+            return false;
+        for (unsigned i = 0; i < b; ++i) {
+            if (raw.empty() || !decode(labels[i], field(raw, '\n'))) return false;
+        }
+        for (unsigned i = 0; i < amount; ++i) {
+            unsigned v;
+            line = field(raw, '\n');
+            if (!take_number(line, v, 2) || !read_path(line, views[i].folder)) return false;
+            views[i].mode = ViewMode(v);
+        }
+        if (!raw.empty()) return false;
+        width = w;
+        density = density_value;
+        single_click = click;
+        default_view = ViewMode(mode);
+        remembered = amount;
+    }
     count = nt;
     active = at;
     pinned = b;
