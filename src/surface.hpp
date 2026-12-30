@@ -36,6 +36,7 @@ enum Key {
     Motion,
     Release,
     WindowDrop,
+    IncomingDrop,
     Received,
     Typed,
     PasteFailed,
@@ -105,7 +106,7 @@ struct Surface {
 struct Exchange {
     static constexpr unsigned limit = 60000;
     Text<limit + 1> plain, paths, gnome, received;
-    bool enabled{}, owned{}, publish{}, request{}, sending_files{}, release{};
+    bool enabled{}, owned{}, publish{}, request{}, sending_files{}, release{}, allow_drop{};
 };
 class Display {
     Exchange *exchange{};
@@ -117,6 +118,20 @@ class Display {
     U32 desktop_root{}, frame_id{};
     int drop_modifiers{};
     bool drop_pending{};
+    struct Drag {
+        enum State { Idle, Checking, Offering, Sent, Visiting, Receiving } state{};
+        U32 aware{}, enter{}, position{}, leave{}, drop{}, status{}, finished{}, selection{},
+            copy{};
+        U32 where{}, stamp{}, peer{};
+        U16 serial{};
+        U64 until{};
+        bool supported{}, accept{};
+        Text<Exchange::limit + 1> files;
+    } drag;
+    Event drag_reply(Byte *p);
+    void drag_event(Byte *p);
+    void drag_message(U32 type, U32 a, U32 b, U32 c, U32 d);
+    void end_drag(bool accepted);
     void convert(U32 target);
     Event selection_event(Byte *p);
     void sync_exchange();
@@ -142,6 +157,7 @@ class Display {
     alignas(8) Byte saved[128]{};
 
   public:
+    bool offer(U32 peer, View paths);
     bool represents(U32 window) const { return window && (window == win || window == frame_id); }
     int descriptor() const { return tty ? 0 : socket.n; }
     bool open(bool force_tty, Surface &s, Exchange &clip, bool spoken = false);

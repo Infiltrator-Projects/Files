@@ -337,6 +337,13 @@ void Browser::input_event(Event event) {
         }
         return;
     }
+    if (key == IncomingDrop) {
+        if (!exchange.allow_drop || dialog != Dialog::None || worker || pane().recursive) return;
+        paste_target.assign(path());
+        awaiting_paste = true;
+        receive();
+        return;
+    }
     if (key == Received) {
         receive();
         return;

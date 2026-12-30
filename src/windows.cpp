@@ -164,6 +164,18 @@ struct Windows {
             source.redraw = true;
             return;
         }
+        if (event.scalar && source.gather(source.work, Op::Copy)) {
+            Text<Exchange::limit + 1> paths;
+            for (unsigned i = 0; i < source.work.count; ++i) {
+                auto uri = file_uri(source.work.items[i].path);
+                if (!uri.good || uri.empty()) {
+                    paths.reset();
+                    break;
+                }
+                paths.add(uri).add("\r\n");
+            }
+            if (from.display.offer(event.scalar, paths)) return;
+        }
         source.notice("Drop on an available Files window.");
     }
     void run() {
@@ -184,6 +196,10 @@ struct Windows {
                         app.running = false;
                 }
                 if (app.running) {
+                    app.exchange.allow_drop = app.dialog == Dialog::None && !app.worker &&
+                                              !app.pane().recursive && !app.list().loading &&
+                                              !app.list().error && !app.awaiting_paste &&
+                                              !app.probe.pid;
                     auto event = window.display.next(0, app.screen);
                     if (event.key) {
                         if ((event.key & 65535) == WindowDrop)

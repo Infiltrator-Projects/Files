@@ -160,3 +160,53 @@ cat "$root/errors"
 test ! -s "$root/errors"
 test -s "$root/state/files/workspace-v2"
 echo "Passed X11 window, resize, input, create, split, tabs, theme and close"
+# A second process cannot be reached by the in-process tab/window router.
+# Require a real Xdnd URI exchange. Even Shift cannot turn it into a move.
+mkdir "$root/source" "$root/receiver"
+printf 'external drop test\n' >"$root/source/item #1"
+"$bin" --window "$root/source" >>"$root/stdout" 2>>"$root/errors" &
+pid=$!
+other_pid=
+cleanup_pair(){
+    if [[ -n $other_pid ]]; then kill "$other_pid" 2>/dev/null || true; wait "$other_pid" || true; fi
+    cleanup
+}
+trap cleanup_pair EXIT
+wid=$(timeout 7 xdotool search --sync --onlyvisible --name '^Files$' |head -1)
+xdotool windowsize "$wid" 580 510 windowmove "$wid" 0 0
+"$bin" --window "$root/receiver" >>"$root/stdout" 2>>"$root/errors" &
+other_pid=$!
+for i in {1..100}; do
+    target=$(xdotool search --onlyvisible --name '^Files$' | grep -vx "$wid" | head -1 || true)
+    if [[ -n $target ]]; then break; fi
+    sleep .05
+done
+test -n "$target"
+xdotool windowsize "$target" 580 510 windowmove "$target" 640 0
+sleep .5
+for key in Escape Return; do
+    xdotool windowfocus --sync "$wid"
+    xdotool mousemove --window "$wid" 370 180 mousedown 1
+    xdotool mousemove --window "$wid" 442 180
+    xdotool keydown Shift mousemove --window "$target" 310 300 mouseup 1 keyup Shift
+    sleep .85
+    test ! -e "$root/receiver/item #1"
+    xdotool windowfocus --sync "$target"
+    xdotool key "$key"
+    sleep .5
+    test -s "$root/source/item #1"
+    if [[ $key == Escape ]]; then test ! -e "$root/receiver/item #1"; fi
+done
+for i in {1..100}; do
+    if [[ -f "$root/receiver/item #1" ]]; then break; fi
+    sleep .05
+done
+cmp "$root/source/item #1" "$root/receiver/item #1"
+xdotool windowfocus --sync "$target" key ctrl+q
+xdotool windowfocus --sync "$wid" key ctrl+q
+wait "$other_pid"
+other_pid=
+wait "$pid"
+pid=
+test ! -s "$root/errors"
+echo "Passed Xdnd transfer between separate processes, cancellation, confirmation and copy-only semantics"

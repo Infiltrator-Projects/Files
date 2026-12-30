@@ -222,6 +222,18 @@ bool Display::open(bool force, Surface &s, Exchange &clip, bool spoken) {
     uris = atom("text/uri-list");
     gnome = atom("x-special/gnome-copied-files");
     property_atom = atom("_FILES_PASTE");
+    drag.aware = atom("XdndAware");
+    drag.enter = atom("XdndEnter");
+    drag.leave = atom("XdndLeave");
+    drag.position = atom("XdndPosition");
+    drag.status = atom("XdndStatus");
+    drag.drop = atom("XdndDrop");
+    drag.finished = atom("XdndFinished");
+    drag.selection = atom("XdndSelection");
+    drag.copy = atom("XdndActionCopy");
+    if (!drag.aware || !drag.enter || !drag.leave || !drag.position || !drag.status || !drag.drop ||
+        !drag.finished || !drag.selection || !drag.copy)
+        return false;
     if (!protocols || !close_atom || !selection || !targets || !utf || !uris || !gnome ||
         !property_atom)
         return false;
@@ -250,6 +262,8 @@ bool Display::open(bool force, Surface &s, Exchange &clip, bool spoken) {
         store(p + 20, bytes * 8 / unsigned(format));
         __builtin_memcpy(p + 24, data, bytes);
     };
+    U32 version = 5;
+    property(drag.aware, 4, 32, &version, 4);
     property(39, 31, 8, "Files", 5);
     property(67, 31, 8, "files\0Files\0", 12);
     property(protocols, 4, 32, &close_atom, 4);
@@ -398,6 +412,7 @@ Event Display::next(int timeout, Surface &s) {
         return terminal_event(timeout);
     }
     sync_exchange();
+    if (drag.state != Drag::Idle && now() > drag.until) end_drag(false);
     if (wanted && now() > deadline) {
         wanted = 0;
         return {PasteFailed};
@@ -422,13 +437,30 @@ Event Display::next(int timeout, Surface &s) {
         frame_id = parent_id == desktop_root ? 0 : parent_id;
         return {};
     }
-    if (type == 1 || (type >= 29 && type <= 31)) return selection_event(p);
+    if ((type == 1 || type == 0) && drag.state == Drag::Checking && load(p + 2, 2) == drag.serial)
+        return drag_reply(p);
+    if (type == 1 || (type >= 29 && type <= 31)) {
+        bool receiving = drag.state == Drag::Receiving;
+        auto event = selection_event(p);
+        if (receiving && (event.key == Received || event.key == PasteFailed)) {
+            View paths = exchange->received;
+            bool accept = event.key == Received && exchange->allow_drop &&
+                          (paths.starts_with("file:///") || paths.starts_with("#"));
+            end_drag(accept);
+            return {accept ? IncomingDrop : PasteFailed};
+        }
+        return event;
+    }
     if (type == 0) {
         if (p[1] == 3 && (p[10] == 18 || p[10] == 25)) return {};
         print("Files received an X11 protocol error.\n", 2);
         return {Close};
     }
     if (type == 33 && load(p + 8) == protocols && load(p + 12) == close_atom) return {Close};
+    if (type == 33) {
+        drag_event(p);
+        return {};
+    }
     if (type == 12 && !load(p + 16, 2)) return {Redraw};
     if (type == 22) {
         pw = int(load(p + 20, 2));
@@ -447,6 +479,8 @@ Event Display::next(int timeout, Surface &s) {
         // screen coordinate. Match the asynchronous result by sequence.
         if (type == 5 && !drop_pending &&
             (load(p + 24, 2) >= unsigned(pw) || load(p + 26, 2) >= unsigned(ph))) {
+            drag.where = (load(p + 20, 2) << 16) | load(p + 22, 2);
+            drag.stamp = load(p + 4);
             auto query = request(40, 16);
             store(query + 4, desktop_root);
             store(query + 8, desktop_root);
@@ -481,6 +515,129 @@ Event Display::next(int timeout, Surface &s) {
 }
 } // namespace files
 namespace files {
+
+// External drags always negotiate Copy. A URI list can propose a transfer
+// but cannot bypass the receiving browser's normal confirmation and checks.
+bool Display::offer(U32 peer, View paths) {
+    if (!peer || peer == win || drag.state != Drag::Idle || wanted || fetching || paths.empty() ||
+        paths.size() > Exchange::limit)
+        return false;
+    drag.peer = peer;
+    drag.files.assign(paths);
+    drag.state = Drag::Checking;
+    auto query = request(20, 24);
+    store(query + 4, peer);
+    store(query + 8, drag.aware);
+    store(query + 12, 4);
+    store(query + 20, 1);
+    drag.serial = U16(serial);
+    drag.until = now() + 2500;
+    return flush();
+}
+void Display::drag_message(U32 type, U32 a, U32 b, U32 c, U32 d) {
+    auto send = request(25, 44);
+    store(send + 4, drag.peer);
+    send[12] = 33;
+    send[13] = 32;
+    store(send + 16, drag.peer);
+    store(send + 20, type);
+    store(send + 24, win);
+    store(send + 28, a);
+    store(send + 32, b);
+    store(send + 36, c);
+    store(send + 40, d);
+    flush();
+}
+void Display::end_drag(bool accepted) {
+    if (drag.state == Drag::Receiving)
+        drag_message(drag.finished, accepted, accepted ? drag.copy : 0, 0, 0);
+    if (drag.state == Drag::Offering || drag.state == Drag::Sent) {
+        if (drag.state == Drag::Offering) drag_message(drag.leave, 0, 0, 0, 0);
+        auto release = request(22, 16);
+        store(release + 8, drag.selection);
+        store(release + 12, drag.stamp);
+        flush();
+    }
+    drag.state = Drag::Idle;
+    drag.peer = 0;
+    drag.files.reset();
+    drag.accept = false;
+}
+Event Display::drag_reply(Byte *p) {
+    if (!p[0]) {
+        end_drag(false);
+        return {};
+    }
+    size_t count = size_t(load(p + 4)) * 4;
+    if (count > sizeof buffer || (count && !exact(socket.n, buffer, count))) return {Close};
+    if (count != 4 || p[1] != 32 || load(p + 8) != 4 || load(buffer) < 3) {
+        end_drag(false);
+        return {PasteFailed};
+    }
+    auto version = min(5u, load(buffer));
+    auto owner = request(22, 16);
+    store(owner + 4, win);
+    store(owner + 8, drag.selection);
+    store(owner + 12, drag.stamp);
+    drag.state = Drag::Offering;
+    drag_message(drag.enter, version << 24, uris, 0, 0);
+    drag_message(drag.position, 0, drag.where, drag.stamp, drag.copy);
+    return {};
+}
+void Display::drag_event(Byte *p) {
+    if (p[1] != 32 || load(p + 4) != win) return;
+    U32 type = load(p + 8), peer = load(p + 12);
+    if (!peer || peer == win) return;
+    if (type == drag.enter && (drag.state == Drag::Idle || drag.state == Drag::Visiting)) {
+        auto flags = load(p + 16);
+        if ((flags >> 24) < 3) return;
+        drag.peer = peer;
+        drag.until = now() + 5000;
+        drag.state = Drag::Visiting;
+        // With an extended type list, conversion to the exact required type
+        // may still fail. Never accept a text fallback or an incremental stream.
+        drag.supported =
+            (flags & 1) || load(p + 20) == uris || load(p + 24) == uris || load(p + 28) == uris;
+        drag.accept = false;
+        return;
+    }
+    if (peer != drag.peer) return;
+    if (drag.state == Drag::Visiting) {
+        if (type == drag.leave)
+            end_drag(false);
+        else if (type == drag.position) {
+            drag.until = now() + 5000;
+            drag.accept = drag.supported && !wanted && !fetching && !exchange->request &&
+                          exchange->allow_drop;
+            drag_message(drag.status, drag.accept ? 3 : 2, 0, 0, drag.accept ? drag.copy : 0);
+        } else if (type == drag.drop) {
+            drag.state = Drag::Receiving;
+            if (!drag.accept || wanted || fetching || !exchange->allow_drop) {
+                end_drag(false);
+                return;
+            }
+            drag.until = now() + 2500;
+            wanted = uris;
+            deadline = drag.until;
+            auto get = request(24, 24);
+            store(get + 4, win);
+            store(get + 8, drag.selection);
+            store(get + 12, uris);
+            store(get + 16, property_atom);
+            store(get + 20, load(p + 20));
+            flush();
+        }
+    } else if (drag.state == Drag::Offering && type == drag.status) {
+        if (!(load(p + 16) & 1) || load(p + 28) != drag.copy) {
+            end_drag(false);
+            return;
+        }
+        drag.state = Drag::Sent;
+        drag.until = now() + 5000;
+        drag_message(drag.drop, 0, drag.stamp, 0, 0);
+    } else if (drag.state == Drag::Sent && type == drag.finished)
+        end_drag(false);
+}
 void Display::convert(U32 target) {
     wanted = target;
     deadline = now() + 2200;
@@ -511,17 +668,31 @@ Event Display::selection_event(Byte *p) {
     auto kind = p[0] & 127;
     if (kind == 29) {
         if (p[0] == 29 && load(p + 8) == win && load(p + 12) == selection) c.owned = false;
+        if (p[0] == 29 && load(p + 8) == win && load(p + 12) == drag.selection &&
+            (drag.state == Drag::Offering || drag.state == Drag::Sent)) {
+            drag.state = Drag::Idle;
+            end_drag(false);
+        }
         return {};
     }
     if (kind == 30) {
-        if (p[0] != 30 || !c.owned || load(p + 8) != win || load(p + 16) != selection) return {};
+        const auto which = load(p + 16);
+        bool external = which == drag.selection && drag.state == Drag::Sent;
+        if (p[0] != 30 || load(p + 8) != win || (!external && (!c.owned || which != selection)))
+            return {};
         U32 actor = load(p + 12), target = load(p + 20), property = load(p + 24);
         if (!actor || actor == win) return {};
         if (!property) property = target;
         U32 supported[]{targets, utf, uris, gnome};
         bool list = target == targets;
         View bytes;
-        if (list)
+        if (external) {
+            if (list) {
+                supported[1] = uris;
+                bytes = View(reinterpret_cast<char *>(supported), 8);
+            } else if (target == uris)
+                bytes = drag.files;
+        } else if (list)
             bytes =
                 View(reinterpret_cast<char *>(supported), c.sending_files ? sizeof supported : 8);
         else if (target == utf)
@@ -545,14 +716,15 @@ Event Display::selection_event(Byte *p) {
         notify[12] = 31;
         store(notify + 16, load(p + 4));
         store(notify + 20, actor);
-        store(notify + 24, selection);
+        store(notify + 24, which);
         store(notify + 28, target);
         store(notify + 32, property);
         flush();
         return {};
     }
     if (kind == 31) {
-        if (!wanted || fetching || load(p + 8) != win || load(p + 12) != selection ||
+        if (!wanted || fetching || load(p + 8) != win ||
+            load(p + 12) != (drag.state == Drag::Receiving ? drag.selection : selection) ||
             load(p + 16) != wanted)
             return {};
         if (load(p + 20) != property_atom) {
