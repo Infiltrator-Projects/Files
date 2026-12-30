@@ -105,6 +105,22 @@ int interaction(int argc, char **argv) {
     expect(apps.has_default && apps.count && apps.choices[0].view() == "fixture.desktop",
            "desktop defaults");
     expect(apps.launch(0, true) == 0, "launch without shell");
+    auto choice = apps.choices[0];
+    apps.choices[0].assign("missing-app.desktop");
+    expect(apps.launch(0, true) == -ENOENT, "missing app surfaced");
+    apps.discover(preview);
+    expect(apps.has_default && apps.choices[0].view() == choice.view(),
+           "failed launch preserves default");
+    {
+        Applications program;
+        Source candidate;
+        expect(candidate.capture(join(cwd, "different.txt")), "capture executable text");
+        program.discover(candidate);
+        expect(!program.error && program.policy.program && program.policy.script &&
+                   !program.count && !program.has_default,
+               "script never opened as ordinary text");
+        expect(program.execute() == -EACCES, "non-executable script view only");
+    }
     auto modified = os::open(preview.path, O_WRONLY | O_TRUNC);
     expect(modified && apps.launch(0, false) == -ESTALE, "changed source refused");
     modified.reset();

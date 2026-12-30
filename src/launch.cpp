@@ -16,8 +16,7 @@ View mime_type(View name) {
     auto dot = name.rfind('.');
     Name extension;
     if (dot != name.npos)
-        for (auto c : part(name, dot + 1))
-            extension.ch(lower(c));
+        for (auto c : part(name, dot + 1)) extension.ch(lower(c));
     struct Mapping {
         View suffixes, type;
     };
@@ -37,6 +36,7 @@ View mime_type(View name) {
         {"wav", "audio/x-wav"},
         {"ogg", "audio/ogg"},
         {"flac", "audio/flac"},
+        {"avi", "video/x-msvideo"},
         {"mkv", "video/x-matroska"},
         {"mp4", "video/mp4"},
         {"odt", "application/vnd.oasis.opendocument.text"},
@@ -50,6 +50,87 @@ View mime_type(View name) {
         while (!m.suffixes.empty())
             if (field(m.suffixes, ' ') == extension.view()) return m.type;
     return "application/octet-stream";
+}
+long identify(int fd, const Source &file, FilePolicy &policy, bool sample) {
+    policy = {};
+    auto &s = file.id;
+    Info actual{};
+    if (!regular(s) || !inspect(fd, actual) || !stable(actual, s) ||
+        actual.st_ctime != s.st_ctime || actual.st_ctime_nsec != s.st_ctime_nsec)
+        return -ESTALE;
+    for (auto key : {"user.xdg.origin.url", "user.xdg.referrer.url", "user.xdg.quarantine",
+                     "user.quarantine", "user.com.apple.quarantine", "user.Zone.Identifier",
+                     "user.DosStream.Zone.Identifier:$DATA"}) {
+        auto rc = sys(__NR_fgetxattr, fd, key, nullptr, 0);
+        if (rc >= 0)
+            policy.origin = true;
+        else if (rc != -ENODATA && rc != -EOPNOTSUPP)
+            policy.unknown = true;
+    }
+    if (!sample) {
+        policy.unknown = true;
+        return 0;
+    }
+    char bytes[8192];
+    size_t n = size_t(min(U64(sizeof bytes), U64(s.st_size)));
+    if (n && !pread(fd, bytes, n, 0)) return -EIO;
+    View raw(bytes, n);
+    auto declared = mime_type(base(file.path));
+    bool elf = raw.starts_with("\177ELF"), script = raw.starts_with("#!");
+    bool desktop =
+        raw.find("[Desktop Entry]") != raw.npos || file.path.view().ends_with(".desktop");
+    policy.program = elf || script || desktop || (s.st_mode & 0111);
+    policy.script = script;
+    policy.can_run = (script || elf) && !desktop && !policy.origin && !policy.unknown &&
+                     (s.st_mode & 0111) && !(s.st_mode & 06022) && sys(__NR_geteuid) != 0 &&
+                     owned(s);
+    auto &t = policy.type;
+    if (elf)
+        t = "application/x-executable";
+    else if (script)
+        t = "text/x-script";
+    else if (desktop)
+        t = "application/x-desktop";
+    else if (raw.starts_with("%PDF-"))
+        t = "application/pdf";
+    else if (raw.starts_with("\x89PNG\r\n\032\n"))
+        t = "image/png";
+    else if (raw.starts_with("\xff\xd8\xff"))
+        t = "image/jpeg";
+    else if (raw.starts_with("GIF87a") || raw.starts_with("GIF89a"))
+        t = "image/gif";
+    else if (raw.starts_with("BM") && n >= 54)
+        t = "image/bmp";
+    else if (raw.starts_with("RIFF") && part(raw, 8, 4) == "AVI ")
+        t = "video/x-msvideo";
+    else if (raw.starts_with("RIFF") && part(raw, 8, 4) == "WEBP")
+        t = "image/webp";
+    else if (raw.starts_with("RIFF") && part(raw, 8, 4) == "WAVE")
+        t = "audio/x-wav";
+    else if (raw.starts_with("OggS"))
+        t = "audio/ogg";
+    else if (raw.starts_with("fLaC"))
+        t = "audio/flac";
+    else if (raw.starts_with("ID3"))
+        t = "audio/mpeg";
+    else if (n >= 12 && part(raw, 4, 4) == "ftyp")
+        t = "video/mp4";
+    else if (raw.starts_with("PK\003\004") || raw.starts_with("PK\005\006"))
+        t = "application/zip";
+    else if (raw.starts_with("\037\213"))
+        t = "application/gzip";
+    else if (n >= 512 && part(raw, 257, 5) == "ustar")
+        t = "application/x-tar";
+    else if (raw.find('\0') == View::npos && valid_utf8(raw))
+        t = declared.starts_with("text/") || declared == "application/json" ||
+                    declared == "image/svg+xml"
+                ? declared
+                : View("text/plain");
+    policy.mismatch = declared != t && declared != "application/octet-stream";
+    if (!inspect(fd, actual) || !stable(actual, s) || actual.st_ctime != s.st_ctime ||
+        actual.st_ctime_nsec != s.st_ctime_nsec)
+        return -ESTALE;
+    return 0;
 }
 namespace {
 Path config_dir() { return config_home(); }
@@ -133,7 +214,8 @@ long set_default(View mime, View id) {
 }
 // Launch only at the user's request. All arguments are separate byte strings.
 // A close-on-exec status pipe reports failure without blocking on the new app.
-long spawn(const char *program, const char *const *args, int cwd = -1) {
+long spawn(const char *program, const char *const *args, int cwd = -1, int held = -1,
+           bool script = false) {
     int ends[2];
     auto rc = sys(__NR_pipe2, ends, O_CLOEXEC);
     if (rc) return rc;
@@ -145,7 +227,13 @@ long spawn(const char *program, const char *const *args, int cwd = -1) {
         auto next = sys(__NR_fork);
         if (next > 0) quit(0);
         long err = next < 0 ? next : cwd >= 0 ? sys(__NR_fchdir, cwd) : 0;
-        if (!err) err = sys(__NR_execve, program, args, environment);
+        if (!err && held >= 0) {
+            err = sys(__NR_prctl, 38, 1, 0, 0, 0);
+            // A shebang interpreter must still be able to read this descriptor.
+            if (!err && script) err = sys(__NR_fcntl, held, F_SETFD, 0);
+            if (!err) err = sys(__NR_execveat, held, "", args, environment, AT_EMPTY_PATH);
+        } else if (!err)
+            err = sys(__NR_execve, program, args, environment);
         write(tx.n, &err, sizeof err);
         quit(1);
     }
@@ -188,15 +276,20 @@ void Applications::discover(const Source &target) {
     file = target;
     count = 0;
     has_default = false;
+    policy = {};
+    error = -EINVAL;
     if (!regular(target.id)) return;
-    auto mime = mime_type(base(target.path));
+    auto fd = os::open(file.path, O_RDONLY | O_NOATIME);
+    if (!fd && (fd.n == -EPERM || fd.n == -EINVAL)) fd = os::open(file.path);
+    error = fd ? identify(fd.n, file, policy) : fd.n;
+    if (error || policy.program || policy.origin || policy.unknown) return;
+    auto mime = policy.type;
     auto collect = [&](View data) {
         while (!data.empty() && count < 32) {
             auto id = field(data, ';');
             if (!desktop_id(id)) continue;
             unsigned n = 0;
-            while (n < count && choices[n].view() != id)
-                ++n;
+            while (n < count && choices[n].view() != id) ++n;
             if (n == count) choices[count++].assign(id);
         }
     };
@@ -298,12 +391,23 @@ long Applications::launch(unsigned index, bool remember) const {
     if (executable.empty() || exe == "files" || exe == "sh" || exe == "bash" || exe == "dash" ||
         exe == "env" || exe == "xdg-open")
         return -EOPNOTSUPP;
-    Info object{};
-    if (os::stat(file.path, object) || !stable(object, file.id)) return -ESTALE;
-    if (remember) {
-        auto rc = set_default(mime_type(base(file.path)), id);
-        if (rc) return rc;
-    }
-    return spawn(executable.c(), args);
+    auto fd = os::open(file.path);
+    if (!fd) return fd.n;
+    FilePolicy latest;
+    if (auto rc = identify(fd.n, file, latest)) return rc;
+    if (latest.program || latest.unknown || latest.origin || latest.type != policy.type)
+        return -EACCES;
+    if (auto rc = spawn(executable.c(), args)) return rc;
+    return remember ? set_default(policy.type, id) : 0;
+}
+long Applications::execute() const {
+    if (error || !policy.can_run) return -EACCES;
+    auto fd = os::open(file.path);
+    if (!fd) return fd.n;
+    FilePolicy latest;
+    if (auto rc = identify(fd.n, file, latest)) return rc;
+    if (!latest.can_run || latest.type != policy.type) return -EACCES;
+    const char *args[] = {file.path.c(), nullptr};
+    return spawn(nullptr, args, -1, fd.n, latest.script);
 }
 } // namespace files

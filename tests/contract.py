@@ -7,6 +7,7 @@ import sys
 import tempfile
 import struct
 import zipfile
+import tarfile
 
 exe = Path(sys.argv[1]).resolve()
 
@@ -159,3 +160,41 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as home:
         document.writestr("content.xml", "<!DOCTYPE test><x>unsafe</x>")
     invoke("--find-in", "text:unsafe", right, fail=True)
     print("Passed selected roots, document text, type, collection, ACL changes and clearing derived names")
+
+    for content, mime in [(b"\x7fELF"+bytes(80), "application/x-executable"),
+                          (b"#!/bin/sh\n", "text/x-script"),
+                          (b"%PDF-1.5", "application/pdf")]:
+        plain.write_bytes(content)
+        before = plain.stat().st_atime_ns
+        report = invoke("--properties", plain)
+        assert mime in report and "Type differs from filename" in report
+        assert plain.stat().st_atime_ns == before
+    plain.write_text("normal")
+    os.setxattr(plain, "user.xdg.origin.url", b"https://example.invalid/personal?private=value")
+    report = invoke("--properties", plain)
+    assert "View only" in report and "example.invalid" in report and "personal" not in report
+    os.removexattr(plain, "user.xdg.origin.url")
+    os.setxattr(plain, "user.quarantine", b"1")
+    assert "View only" in invoke("--properties", plain)
+    print("Passed content-based classification, no atime changes, origin redaction and quarantine")
+
+    nested = left/("n"*96)
+    nested.mkdir()
+    target = nested/"résumé.txt"
+    target.write_bytes(bytes(range(256))*34+b"odd")
+    (nested/"empty").mkdir()
+    op("tar", left, right)
+    archive = right/"Northern.tar"
+    key = target.relative_to(left).as_posix()
+    with tarfile.open(archive, "r:") as reader:
+        assert reader.extractfile(key).read() == target.read_bytes()
+        assert reader.getmember(nested.name+"/empty").isdir()
+    assert "Expanded bytes" in invoke("--archive-list", archive)
+    assert not (right/left.name).exists()
+    op("extract", archive, right)
+    assert (right/left.name/key).read_bytes() == target.read_bytes()
+    op("tar", left, right, fail=True)
+    (left/"unsupported").symlink_to(plain)
+    op("tar", left, root, fail=True)
+    assert not (root/"Northern.tar").exists() and not list(root.glob(".files-*"))
+    print("Passed TAR creation, USTAR prefix, empty directory, independent readback and cleanup")

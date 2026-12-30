@@ -118,7 +118,7 @@ int command(int argc, char **argv) {
               "  empty-trash --permanent, restore [--keep|--skip] ITEM...\n"
               "  archive-add SOURCE ARCHIVE.zip | archive-copy ARCHIVE MEMBER "
               "DIRECTORY\n"
-              "  zip|extract SOURCE DIRECTORY, delete --permanent PATH...\n");
+              "  zip|tar|extract SOURCE DIRECTORY, delete --permanent PATH...\n");
         return 0;
     }
     if (arg(1) == "--index-clear" && argc == 2) {

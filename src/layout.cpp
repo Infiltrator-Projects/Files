@@ -198,7 +198,7 @@ void Browser::draw_dialog() {
                     s.draw(x + 3, col, v, style, hit, w - 6);
                 }
                 ++row;
-                v = part(v, size_t(w - 6));
+                v = choices ? View{} : part(v, size_t(w - 6));
             } while (!v.empty());
         }
         if (scroll >= row && row) {

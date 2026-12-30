@@ -425,6 +425,89 @@ long unpack(int fd, int root, Text<32768> *listing, Channel &channel, Selection 
         return existing ? -EOPNOTSUPP : tar(m.p, m.size, root, listing, channel, selection);
     return unpack_zip(m, root, listing, channel, selection, existing);
 }
+struct TarWriter {
+    int fd;
+    Channel &job;
+    U64 written{};
+    unsigned count{};
+    Map block{65536};
+    static bool number(Byte *dest, unsigned digits, U64 value) {
+        while (digits) {
+            dest[--digits] = Byte('0' + (value & 7));
+            value >>= 3;
+        }
+        return !value;
+    }
+    long append(int parent_fd, const char *name, View relative, unsigned depth) {
+        if (job.cancelled()) return -ECANCELED;
+        if (depth > 64 || !block.p) return -E2BIG;
+        auto f = openat(parent_fd, name);
+        if (!f) return f.n;
+        Info s{};
+        if (!inspect(f.n, s) || (!folder(s) && !regular(s))) return -EOPNOTSUPP;
+        if (!relative.empty()) {
+            auto size = folder(s) ? U64(0) : U64(s.st_size);
+            auto padded = (size + 511) & ~U64(511);
+            if (size > max_file || written + 512 + padded + 1024 > max_archive ||
+                ++count > max_entries || !safe(relative))
+                return -E2BIG;
+            Byte h[512]{};
+            View leafname = relative;
+            if (relative.size() > 100) {
+                auto slash = relative.rfind('/', 155);
+                if (slash == View::npos || !slash || relative.size() - slash - 1 > 100)
+                    return -ENAMETOOLONG;
+                __builtin_memcpy(h + 345, relative.data(), slash);
+                leafname = part(relative, slash + 1);
+            }
+            __builtin_memcpy(h, leafname.data(), leafname.size());
+            number(h + 100, 7, s.st_mode & 0777);
+            number(h + 108, 7, 0);
+            number(h + 116, 7, 0);
+            if (!number(h + 124, 11, size) || !number(h + 136, 11, U64(s.st_mtime)))
+                return -EOVERFLOW;
+            __builtin_memset(h + 148, ' ', 8);
+            h[156] = folder(s) ? '5' : '0';
+            __builtin_memcpy(h + 257,
+                             "ustar\0"
+                             "00",
+                             8);
+            unsigned sum = 0;
+            for (auto b : h) sum += b;
+            number(h + 148, 6, sum);
+            h[154] = 0;
+            if (!write(fd, h, sizeof h)) return -EIO;
+            for (U64 pos = 0; pos < size;) {
+                if (job.cancelled()) return -ECANCELED;
+                auto n = size_t(min<U64>(block.size, size - pos));
+                if (!pread(f.n, block.p, n, pos) || !write(fd, block.p, n)) return -EIO;
+                pos += n;
+                job.advance(n);
+            }
+            Byte zeros[512]{};
+            if (padded != size && !write(fd, zeros, padded - size)) return -EIO;
+            written += 512 + padded;
+        }
+        if (folder(s)) {
+            Directory entries(openat(f.n, ".", O_DIRECTORY | O_RDONLY));
+            View child;
+            while (entries.next(child)) {
+                Path path(relative);
+                if (!relative.empty()) path.ch('/');
+                path.add(child);
+                if (!path.good) return -ENAMETOOLONG;
+                if (auto rc = append(f.n, child.data(), path, depth + 1)) return rc;
+            }
+            if (entries.error) return entries.error;
+        }
+        Info after{}, visible{};
+        return inspect(f.n, after) && stable(s, after) && s.st_ctime == after.st_ctime &&
+                       s.st_ctime_nsec == after.st_ctime_nsec && !info(parent_fd, name, visible) &&
+                       same(s, visible)
+                   ? 0
+                   : -ESTALE;
+    }
+};
 struct Writer {
     int fd;
     Channel &progress;
@@ -490,6 +573,16 @@ struct Writer {
     }
 };
 } // namespace
+long tar_write(int dir, const char *name, int stage, Channel &progress) {
+    auto out = openat(stage, "new", O_CREAT | O_EXCL | O_RDWR);
+    if (!out) return out.n;
+    Info root{};
+    if (auto rc = info(dir, name, root)) return rc;
+    TarWriter writer{out.n, progress};
+    if (auto rc = writer.append(dir, name, folder(root) ? View{} : View(name), 0)) return rc;
+    Byte end[1024]{};
+    return write(out.n, end, sizeof end) && out.sync() ? 0 : -EIO;
+}
 long zip_write(int dir, const char *name, int stage, Channel &progress, int original) {
     auto out = openat(stage, "new", O_CREAT | O_EXCL | O_RDWR);
     if (!out) return out.n;

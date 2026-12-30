@@ -23,13 +23,14 @@ enum class Op {
     Member,
     Append,
     AccessAcl,
-    DefaultAcl
+    DefaultAcl,
+    Tar
 };
 inline constexpr View verbs[] = {
     "folder",      "new-file", "sparse",       "rename",   "hard-link", "symlink",
     "permissions", "copy",     "move",         "trash",    "restore",   "delete",
     "zip",         "extract",  "batch-rename", "template", "ownership", "archive-copy",
-    "archive-add", "acl",      "default-acl"};
+    "archive-add", "acl",      "default-acl",  "tar"};
 inline bool acl_op(Op op) { return op == Op::AccessAcl || op == Op::DefaultAcl; }
 inline bool owner_pair(View text, U64 &pair) {
     U64 uid, gid;
@@ -146,6 +147,7 @@ class Journal {
 };
 Path trash_folder();
 bool original_path(View trashed, Path &original);
+long tar_write(int input, const char *name, int stage, Channel &channel);
 long zip_write(int input, const char *name, int stage, Channel &channel, int original = -1);
 long read_document(int fd, View member, os::Map &document);
 long zip_read(int input, const char *name, int stage, Channel &channel, View member, View password);

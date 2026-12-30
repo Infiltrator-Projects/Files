@@ -34,6 +34,7 @@ enum class Dialog {
     Devices,
     Help,
     Info,
+    Program,
     Menu,
     CopyTo,
     MoveTo,
@@ -101,7 +102,11 @@ struct Browser {
     bool secondary{}, transfer_tab{};
     Path target_window;
     void request_window(View location, bool transfer = false);
+    enum class Read { Location, Open, Choose, Preview, Properties };
     void open_file(bool choose);
+    void display_item(bool preview);
+    void offer_app(bool choose);
+    void look(Read mode);
     bool inspecting{}, archive_preview{};
     Line checksum;
     void inspect_deep(View expected = {}, bool archive = false);
@@ -117,6 +122,7 @@ struct Browser {
         long pid{};
         U64 begun{};
         bool in_tab{};
+        Read mode{};
         void cancel() {
             os::retire_reader(pid);
             pid = 0;

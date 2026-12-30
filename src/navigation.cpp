@@ -48,6 +48,10 @@ void Browser::pin(View target, bool edit) {
 }
 namespace {
 struct Resolved {
+    Applications associations;
+    Source image;
+    Line title;
+    Text<32768> body;
     Info id{};
     long error{};
 };
@@ -68,6 +72,7 @@ void Browser::jump(View target, const Workspace::BookmarkIdentity *identity, boo
     }
     probe.target.assign(target);
     probe.in_tab = in_tab;
+    probe.mode = Read::Location;
     auto &answer = *::new (probe.result.data) Resolved{};
     probe.begun = now();
     probe.pid = sys(__NR_fork);
@@ -85,6 +90,44 @@ void Browser::jump(View target, const Workspace::BookmarkIdentity *identity, boo
     }
     notice("Checking location. Esc cancels.");
 }
+void Browser::look(Read mode) {
+    auto &l = list();
+    if (!l.size) return;
+    probe.cancel();
+    if (!reap_readers() || !probe.result.allocate(sizeof(Resolved))) {
+        notice("No reader available.");
+        return;
+    }
+    probe.mode = mode;
+    probe.target = l.full(l.cursor);
+    auto &answer = *::new (probe.result.data) Resolved{};
+    answer.id = l.item(l.cursor).id;
+    probe.begun = now();
+    probe.pid = sys(__NR_fork);
+    if (probe.pid < 0) {
+        probe.cancel();
+        notice("No reader available.");
+        return;
+    }
+    if (!probe.pid) {
+        if (mode == Read::Choose || mode == Read::Open) {
+            answer.associations.discover({probe.target, answer.id});
+            answer.error = answer.associations.error;
+        } else {
+            dialog = Dialog::None;
+            display_item(mode == Read::Preview);
+            if (dialog != Dialog::Preview)
+                answer.error = -ESTALE;
+            else {
+                answer.title = title;
+                answer.body = body;
+                answer.image = preview_image;
+            }
+        }
+        quit(0);
+    }
+    notice("Checking item. Esc cancels.");
+}
 void Browser::finish_jump() {
     if (!probe.pid) return;
     int status_code{};
@@ -99,6 +142,31 @@ void Browser::finish_jump() {
     const auto answer = *reinterpret_cast<Resolved *>(probe.result.data);
     probe.pid = 0;
     probe.result.release();
+    redraw = true;
+    if (probe.mode != Read::Location) {
+        status.reset();
+        auto &l = list();
+        if (dialog != Dialog::None || !l.size || l.full(l.cursor).view() != probe.target.view() ||
+            !stable(l.item(l.cursor).id, answer.id))
+            return;
+        if (done < 0 || status_code || answer.error) {
+            show(Dialog::Info, "Could not inspect this item",
+                 describe(answer.error ? answer.error : -EIO));
+            return;
+        }
+        if (probe.mode == Read::Choose || probe.mode == Read::Open) {
+            apps = answer.associations;
+            offer_app(probe.mode == Read::Choose);
+        } else {
+            preview_image = answer.image;
+            show(Dialog::Preview, answer.title, answer.body);
+            if (probe.mode == Read::Preview && regular(answer.id)) {
+                state.remember(probe.target);
+                schedule();
+            }
+        }
+        return;
+    }
     if (done < 0 || status_code || answer.error) {
         notice(answer.error == -ESTALE
                    ? "This bookmark now points to another object. Its reference has been kept."
@@ -209,10 +277,29 @@ void Browser::open_file(bool choose) {
         notice("Choose a regular file.");
         return;
     }
-    Source target{l.full(l.cursor), l.item(l.cursor).id};
-    apps.discover(target);
+    look(choose ? Read::Choose : Read::Open);
+}
+void Browser::offer_app(bool choose) {
     menu_pos = 0;
-    if (!choose && apps.has_default) {
+    auto &policy = apps.policy;
+    if (policy.program || policy.origin || policy.unknown) {
+        auto volume = volumes.containing(apps.file.path);
+        policy.can_run &= volume && !volume->remote && !volume->removable && !volumes.clipped;
+        Text<32768> message;
+        message.add(printable_path(apps.file.path)).add("\n").add(policy.type).add("\n\n");
+        if (policy.origin)
+            message.add("Origin or quarantine marker present. Automatic opening disabled.\n");
+        if (policy.mismatch) message.add("The content and filename indicate different types.\n");
+        message.add("Enter or V   View without running\n");
+        if (policy.can_run)
+            message.add("R            Run this file as your account\n");
+        else
+            message.add("Execution is unavailable for this item.\n");
+        message.add("Esc          Cancel");
+        show(Dialog::Program, "View or run", message);
+        return;
+    }
+    if (!choose && apps.has_default && policy.automatic()) {
         choose_app(false);
         return;
     }
@@ -225,7 +312,7 @@ void Browser::open_file(bool choose) {
     title.assign(tr("Open with    /    Ctrl+Enter sets the default"));
     body.reset();
     scroll = 0;
-    for (unsigned i = 0; i < apps.count; ++i) body.add(part(apps.choices[i], 0, 38)).ch('\n');
+    for (unsigned i = 0; i < apps.count; ++i) body.add(apps.choices[i]).ch('\n');
 }
 void Browser::choose_app(bool make_default) {
     dialog = Dialog::None;

@@ -70,6 +70,7 @@ constexpr Choice actions_list[] = {
     {ctrl('m'), "Change permissions              Ctrl+M"},
     {meta('z'), "Add to existing ZIP             Alt+Z"},
     {meta('a'), "Copy member out of archive      Alt+A"},
+    {ctrl('z') | shift, "Create TAR                      Ctrl+Shift+Z"},
     {ctrl('z'), "Create ZIP                      Ctrl+Z"},
     {ctrl('e'), "Extract archive                     Ctrl+E"},
     {F8, "Move to Trash                   Delete"},
@@ -134,15 +135,21 @@ void Browser::menu() {
 void Browser::inspect_item(bool preview) {
     auto &l = list();
     if (!l.size) return;
+    dialog = Dialog::None;
+    if (preview && regular(l.item(l.cursor).id) && archive_suffix(l.name(l.cursor))) {
+        inspect_deep({}, true);
+        return;
+    }
+    look(preview ? Read::Preview : Read::Properties);
+}
+void Browser::display_item(bool preview) {
+    auto &l = list();
+    if (!l.size) return;
     auto target = l.full(l.cursor);
     Info id{};
     if (os::stat(target, id) || !stable(id, l.item(l.cursor).id)) {
         notice("Item changed. Refresh the folder.");
         return;
-    }
-    if (preview && regular(id)) {
-        state.remember(target);
-        schedule();
     }
     dialog = Dialog::Preview;
     preview_image.path.reset();
@@ -214,11 +221,6 @@ void Browser::inspect_item(bool preview) {
     Info held{};
     if (!input_file || !inspect(input_file.n, held) || !stable(id, held)) {
         body.add(tr("Cannot open this file."));
-        return;
-    }
-    if (archive_suffix(target)) {
-        dialog = Dialog::None;
-        inspect_deep({}, true);
         return;
     }
     char bytes[30000];
@@ -350,6 +352,30 @@ void Browser::input_event(Event event) {
     awaiting_paste = false;
     down = 0;
     dragging = deferred = band = false;
+    if (dialog == Dialog::Program) {
+        if (k == Esc || hit == Esc) {
+            dismiss();
+            return;
+        }
+        if (k == 'v' || k == Enter || hit == Enter || k == F3) {
+            dismiss();
+            inspect_item(true);
+            return;
+        }
+        if (k == 'r' && apps.policy.can_run) {
+            dismiss();
+            auto current = volumes.containing(apps.file.path);
+            if (!current || current->remote || current->removable || volumes.clipped) {
+                notice("Run is unavailable on this volume.");
+                return;
+            }
+            if (auto rc = apps.execute())
+                show(Dialog::Info, "Could not run this file", describe(rc));
+            else
+                notice("Program started.");
+        }
+        return;
+    }
     if (dialog == Dialog::OpenWith) {
         if (k == Esc) {
             dialog = Dialog::None;
@@ -1212,6 +1238,9 @@ void Browser::input_event(Event event) {
         break;
     case meta('a'):
         capture(Op::Member);
+        break;
+    case ctrl('z') | shift:
+        capture(Op::Tar);
         break;
     case ctrl('z'):
         capture(Op::Zip);

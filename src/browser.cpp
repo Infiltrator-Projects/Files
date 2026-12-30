@@ -298,13 +298,6 @@ void Browser::activate() {
     auto &l = list();
     if (!l.size) return;
     auto selected = l.full(l.cursor);
-    Info current{};
-    if (!folder(l.item(l.cursor).id) &&
-        (os::stat(selected, current) || !stable(current, l.item(l.cursor).id))) {
-        notice("The selected item changed. Refreshing.");
-        refresh();
-        return;
-    }
     if (pane().recursive) {
         go(parent(selected), base(selected));
         return;
@@ -316,9 +309,7 @@ void Browser::activate() {
             request_window(selected);
         } else
             go(selected);
-    } else if (regular(l.item(l.cursor).id) && !(l.item(l.cursor).id.st_mode & 0111) &&
-               !selected.view().ends_with(".desktop") &&
-               mime_type(selected) != "application/octet-stream")
+    } else if (regular(l.item(l.cursor).id))
         open_file(false);
     else
         inspect_item(true);
@@ -496,6 +487,7 @@ void Browser::capture_ready(Op op) {
         prompt(Dialog::Append, "Add selection to existing ZIP    /    Enter the archive path");
         return;
     case Op::Extract:
+    case Op::Tar:
     case Op::Zip:
         r.destination.assign(path());
         break;

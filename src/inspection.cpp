@@ -229,6 +229,17 @@ void describe_attributes(View path, const Info &id, Report &out) {
     }
     if (regular(id)) {
         out.add("\nMIME (name)    ").add(mime_type(path));
+        FilePolicy policy;
+        if (!identify(f.n, Source{Path(path), id}, policy, can_sample)) {
+            out.add("\nContent type   ").add(can_sample ? policy.type : View("Not sampled"));
+            if (policy.mismatch) out.add("\nType differs from filename");
+            if (policy.origin) out.add("\nOrigin         External or quarantined");
+            out.add("\nOpening        ")
+                .add(policy.can_run                                      ? "View or explicitly run"
+                     : policy.program || policy.origin || policy.unknown ? "View only"
+                     : policy.automatic()                                ? "Associated application"
+                                                                         : "Choose application");
+        }
         Byte header[32768];
         auto n = can_sample ? read(f.n, header, sizeof header) : 0;
         if (n > 0) {
@@ -254,14 +265,20 @@ void describe_attributes(View path, const Info &id, Report &out) {
             View key(keys + i);
             i += long(key.size() + 1);
             if (key == "system.posix_acl_access") acl = true;
-            out.add("\nAttribute      ").add(key);
+            out.add("\nAttribute      ").add(printable_path(key));
             if (key == "user.xdg.origin.url" || key == "user.xdg.referrer.url") {
                 char origin[1024];
                 auto size = sys(__NR_fgetxattr, f.n, key.data(), origin, sizeof origin);
                 if (size > 0) {
                     View url(origin, size_t(size));
-                    if (url.find('@') == url.npos)
-                        out.add("\nSource         ").add(part(url, 0, url.find_first_of("?#")));
+                    auto split = url.find("://");
+                    if (split != View::npos &&
+                        (url.starts_with("https://") || url.starts_with("http://"))) {
+                        auto host = part(url, split + 3);
+                        host = part(host, 0, host.find_first_of("/?#"));
+                        if (!host.empty() && host.find('@') == host.npos)
+                            out.add("\nSource host    ").add(printable_path(host));
+                    }
                 }
             }
         }

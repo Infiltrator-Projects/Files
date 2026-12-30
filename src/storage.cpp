@@ -473,9 +473,10 @@ long plan_all(const Request &r, Plan *plans, Channel &progress, Outcome *evidenc
         case Op::Mode:
             p.output = s.path;
             break;
+        case Op::Tar:
         case Op::Zip: {
             Name n(name);
-            n.add(".zip");
+            n.add(r.op == Op::Zip ? ".zip" : ".tar");
             p.output = join(r.destination, n);
             break;
         }
@@ -508,7 +509,7 @@ long plan_all(const Request &r, Plan *plans, Channel &progress, Outcome *evidenc
         if (r.op == Op::Owner || r.op == Op::Mode || acl_op(r.op) || r.op == Op::Delete) continue;
         if (folder(s.id) &&
             (r.op == Op::Copy || r.op == Op::Move || r.op == Op::Rename || r.op == Op::Trash ||
-             r.op == Op::Zip || r.op == Op::Append || r.op == Op::Restore)) {
+             r.op == Op::Zip || r.op == Op::Tar || r.op == Op::Append || r.op == Op::Restore)) {
             if (auto e = check_parent(dir.n, s.id)) return e;
         }
         long rc = os::stat(p.output, p.previous);
@@ -862,6 +863,8 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
         case Op::SymLink:
             return sys(__NR_symlinkat, parent(s.path) == parent(p.output) ? old.c() : s.path.c(),
                        q.fd.n, "new");
+        case Op::Tar:
+            return tar_write(in.n, old.c(), q.fd.n, progress);
         case Op::Zip:
             return zip_write(in.n, old.c(), q.fd.n, progress);
         case Op::Append: {
@@ -898,7 +901,8 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
     if (!rc && progress.cancelled()) rc = -ECANCELED;
     if (!rc && (!q.fd.sync() || info(in.n, old.c(), current) || !same(current, s.id) ||
                 (create && !matches_request(r.op, s.id, current)) ||
-                ((r.op == Op::Member || r.op == Op::Append || r.op == Op::Extract) &&
+                ((r.op == Op::Zip || r.op == Op::Tar || r.op == Op::Member || r.op == Op::Append ||
+                  r.op == Op::Extract) &&
                  !stable(current, s.id)) ||
                 !same_dir(directory(parent(p.output)).n, p.directory_id)))
         rc = -ESTALE;

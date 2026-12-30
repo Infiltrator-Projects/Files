@@ -11,6 +11,7 @@ mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME/applications"
 printf '[Default Applications]\ntext/plain=fixture.desktop;\n' >"$XDG_CONFIG_HOME/mimeapps.list"
 printf '[Desktop Entry]\nType=Application\nExec=/usr/bin/true %%f\n' >"$XDG_DATA_HOME/applications/fixture.desktop"
 printf sample >inspect.txt
+printf '#!/bin/sh\nexit 0\n' >different.txt
 mkdir -p devices/usb0/usb0p1 devices/fixed devices/empty aliases
 ln -s usb0/usb0p1 devices/usb0p1
 for node in usb0 usb0p1 fixed empty; do
