@@ -102,7 +102,7 @@ void Surface::draw(int x, int y, View v, P p, int hit, int width) {
         ++x;
     }
     if (graphical && mixed && x > first) {
-        U16 input[columns], order[columns], glyphs[columns];
+        U16 input[columns]{}, order[columns]{}, glyphs[columns]{};
         for (int i = first; i < x; ++i) input[i - first] = grid[y][i].ch;
         visual_run(input, unsigned(x - first), order, glyphs);
         for (int i = first; i < x; ++i) grid[y][i].visual = glyphs[i - first];

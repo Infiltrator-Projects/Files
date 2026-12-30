@@ -130,12 +130,12 @@ void Browser::paint_field(int x, int y, int width) {
         column += span;
         i = j;
     }
-    if (mixed && screen.graphical) {
+    if (mixed && screen.graphical && column > x + 1) {
         // Resolve the field as a unit. Selection and caret follow the
         // glyphs, while edit offsets continue to refer to original bytes.
         unsigned n = unsigned(column - x - 1);
-        U16 logical[Surface::columns], order[Surface::columns], glyphs[Surface::columns];
-        Paint colours[Surface::columns];
+        U16 logical[Surface::columns]{}, order[Surface::columns]{}, glyphs[Surface::columns]{};
+        Paint colours[Surface::columns]{};
         auto row = &screen.grid[y][x + 1];
         for (unsigned i = 0; i < n; ++i) {
             logical[i] = row[i].ch;

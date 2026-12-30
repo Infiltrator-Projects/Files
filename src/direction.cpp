@@ -96,7 +96,7 @@ Form form(U16 c) {
 void visual_run(const U16 *input, unsigned n, U16 *order, U16 *glyphs) {
     constexpr unsigned limit = Surface::columns;
     if (!n || n > limit) return;
-    D type[limit];
+    D type[limit]{};
     D last = D::L;
     for (unsigned i = 0; i < n; ++i) {
         order[i] = U16(i);
