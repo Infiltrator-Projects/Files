@@ -59,10 +59,12 @@ for system in ext4 xfs btrfs vfat exfat ntfs3; do
         echo "Unavailable on runner kernel - $system"
         continue
     fi
-    mkdir "$mnt/test"
     case "$system" in
-        ext4|xfs|btrfs) chown "$owner:$group" "$mnt/test" ;;
+        ext4|xfs|btrfs) chown "$owner:$group" "$mnt" ;;
     esac
+    stat -c '%a %u:%g %n' "$mnt"
+    setpriv --reuid="$owner" --regid="$group" --clear-groups --no-new-privs mkdir "$mnt/test"
+    stat -c '%a %u:%g %n' "$mnt/test"
     app --list "$mnt" | grep -F "$mnt/test"
     if app --file copy "$home/content" "$mnt/test" 2>"$tmp/reason"; then
         cmp "$home/content" "$mnt/test/content"
