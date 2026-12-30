@@ -562,9 +562,10 @@ bool remember(View old, View trash) {
 }
 long perform_one(const Source &s, const Plan &p, const Request &r, Channel &progress, Outcome &result,
                  Buffers &buffer) {
-    auto in = directory(parent(s.path));
+    bool create = r.op == Op::Empty || r.op == Op::Folder || r.op == Op::Sparse;
+    auto in = directory(create ? s.path.view() : parent(s.path));
     auto out = directory(parent(p.output));
-    Name old(s.path.view() == "/" ? View(".") : base(s.path)), next(base(p.output));
+    Name old(create || s.path.view() == "/" ? View(".") : base(s.path)), next(base(p.output));
     Info current{};
     if (!in || !out || !same_dir(out.n, p.directory_id) || info(in.n, old.c(), current) ||
         !stable(s.id, current))

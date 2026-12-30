@@ -15,6 +15,7 @@ cleanup(){
     rm -rf -- "$tmp"
 }
 trap cleanup EXIT
+trap 'echo "Storage fixture failed on line $LINENO"; cat "$tmp/err" "$tmp/reason" 2>/dev/null || true' ERR
 chmod 711 "$tmp"
 mkdir "$mnt" "$home"
 mkdir "$home/return"
