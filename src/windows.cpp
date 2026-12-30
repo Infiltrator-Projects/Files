@@ -1,0 +1,200 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "browser.hpp"
+
+namespace files {
+using namespace os;
+namespace {
+// Each connection owns a top-level window, event stream and transfer engine.
+// Only the browsing state of the chosen tab is moved between windows.
+struct Window {
+    Browser app;
+    Display display;
+    bool present(bool terminal) {
+        auto &screen = app.screen;
+        if (!display.open(terminal, screen, app.exchange)) return false;
+        screen.theme =
+            infiltratr_theme_resolve(InfiltratrThemeMode(0), env("COLORFGBG").ends_with(";0"));
+        for (int y = 0; y < screen.h; ++y)
+            screen.bar(0, y, screen.w, Paint::Body);
+        screen.draw(2, 1, "FILES", Paint::Heading);
+        screen.draw(2, 3, "Opening workspace...", Paint::Muted);
+        return display.render(screen);
+    }
+};
+
+struct Windows {
+    static constexpr unsigned limit = 8;
+    Map buffers[limit];
+    Window *rows[limit]{};
+    bool independent{};
+
+    void discard(unsigned i) {
+        rows[i]->~Window();
+        rows[i] = nullptr;
+        buffers[i].release();
+    }
+    Window *create(unsigned i, bool tty, bool snapshot) {
+        if (i >= limit || rows[i] || !buffers[i].get(sizeof(Window))) return nullptr;
+        rows[i] = ::new (buffers[i].p) Window{};
+        if (!snapshot && !rows[i]->present(tty)) discard(i);
+        return rows[i];
+    }
+    void route(unsigned from) {
+        Browser &sender = rows[from]->app;
+        auto path = sender.target_window;
+        sender.target_window.reset();
+        bool move = sender.transfer_tab;
+        sender.transfer_tab = false;
+        if (!path.good || !path.view().starts_with('/')) {
+            sender.notice("Select a valid folder.");
+            return;
+        }
+        Browser *receiver = nullptr;
+        if (move) {
+            for (unsigned n = 1; n < limit; n++) {
+                auto peer = rows[(from + n) % limit];
+                if (!peer || !peer->app.running) continue;
+                auto &candidate = peer->app;
+                if (candidate.dialog != Dialog::None || candidate.worker || candidate.waiting ||
+                    candidate.state.count >= Workspace::limit || candidate.awaiting_paste)
+                    continue;
+                receiver = &candidate;
+                break;
+            }
+            if (!receiver && sender.state.count == 1) {
+                sender.notice("Open another tab or an available window first.");
+                return;
+            }
+        }
+        // Do not remove the sending tab until its destination is live.
+        if (receiver) {
+            receiver->save_view();
+            auto &s = receiver->state;
+            s.tabs[s.count] = sender.tab();
+            s.active = s.count++;
+            receiver->refresh(true);
+        } else {
+            unsigned slot = 0;
+            while (slot < limit && rows[slot])
+                ++slot;
+            auto window = create(slot, false, false);
+            if (!window) {
+                sender.notice(slot == limit ? "Eight windows are already open."
+                                            : "Cannot open a new window.");
+                return;
+            }
+            receiver = &window->app;
+            receiver->secondary = true;
+            auto &s = receiver->state;
+            s = sender.state;
+            s.count = s.active = 0;
+            if (move) {
+                s.tabs[0] = sender.tab();
+                s.count = 1;
+            } else if (!s.add(path)) {
+                discard(slot);
+                sender.notice("Cannot open this folder in a window.");
+                return;
+            }
+            receiver->init(0, nullptr, 0, false);
+        }
+        if (move) {
+            for (unsigned i = 0; i <= unsigned(sender.tab().split); ++i) {
+                auto &a = sender.lists[i];
+                auto &b = receiver->lists[i];
+                for (unsigned j = 0; j < a.size && b.saved < batch_limit; ++j)
+                    if (a.item(j).marked && leaf(a.name(j))) {
+                        b.marked_ids[b.saved] = a.item(j).id;
+                        b.restore[b.saved++].assign(a.name(j));
+                    }
+            }
+            sender.close_tab();
+            receiver->schedule();
+            receiver->notice("Tab moved here.");
+            sender.notice("Tab moved to another window.");
+        }
+    }
+    void finish(unsigned i) {
+        auto &app = rows[i]->app;
+        app.save_view();
+        if (!app.secondary) {
+            Browser *next = nullptr;
+            for (auto peer : rows)
+                if (peer && peer != rows[i] && peer->app.running) {
+                    next = &peer->app;
+                    break;
+                }
+            if (next) {
+                next->secondary = false;
+                next->schedule();
+            } else if (!independent)
+                (void)app.state.store();
+        }
+        discard(i);
+    }
+    void run() {
+        for (;;) {
+            Poll descriptors[limit]{};
+            unsigned count = 0;
+            bool active = false;
+            int delay = 100;
+            for (unsigned i = 0; i < limit; ++i) {
+                if (!rows[i]) continue;
+                auto &window = *rows[i];
+                auto &app = window.app;
+                app.poll();
+                if (app.running && app.redraw) {
+                    app.paint();
+                    if (!window.display.render(app.screen)) app.running = false;
+                }
+                if (app.running) {
+                    auto event = window.display.next(0, app.screen);
+                    if (event.key) {
+                        app.input_event(event);
+                        delay = 0;
+                    }
+                    if (!app.target_window.empty()) route(i);
+                }
+                if (!app.running && !app.worker) {
+                    finish(i);
+                    continue;
+                }
+                active = true;
+                if (app.running) descriptors[count++] = {window.display.descriptor(), 1, 0};
+                if (app.lists[0].loading || app.lists[1].loading || app.images.pid || app.worker)
+                    delay = min(delay, 12);
+            }
+            if (!active) return;
+            if (delay) wait(descriptors, count, delay);
+        }
+    }
+};
+} // namespace
+int desktop(int argc, char **argv) {
+    bool tty = argc > 1 && View(argv[1]) == "--terminal";
+    bool snapshot = argc > 1 && View(argv[1]) == "--snapshot";
+    Windows windows;
+    windows.independent = argc > 1 && View(argv[1]) == "--window";
+    auto root = windows.create(0, tty, snapshot);
+    if (!root) {
+        print("Cannot create the Files window. Check memory and local X11 or terminal access.\n", 2);
+        return 1;
+    }
+    auto &app = root->app;
+    app.secondary = windows.independent;
+    app.init(argc, argv, (tty || snapshot || app.secondary) ? 2 : 1, snapshot);
+    if (snapshot) {
+        while (app.list().loading) {
+            app.poll();
+            wait(nullptr, 0, 2);
+        }
+        app.paint();
+        app.screen.dump();
+        int rc = app.list().error ? 1 : 0;
+        windows.discard(0);
+        return rc;
+    }
+    windows.run();
+    return 0;
+}
+} // namespace files

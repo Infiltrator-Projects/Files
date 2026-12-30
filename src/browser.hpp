@@ -81,7 +81,9 @@ struct Browser {
     Applications apps;
     Source undo_trash;
     void clear_trash();
-    bool secondary{};
+    bool secondary{}, transfer_tab{};
+    Path target_window;
+    void request_window(View location, bool transfer = false);
     void open_file(bool choose);
     bool inspecting{}, archive_preview{};
     Line checksum;

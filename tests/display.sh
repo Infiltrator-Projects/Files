@@ -83,7 +83,52 @@ else:
 x.XCloseDisplay(display)
 print("Passed independent X11 image pixel check")
 IMAGE_PROBE
-xdotool key Escape ctrl+1 F9 Tab ctrl+t ctrl+w F10 F10 ctrl+q
+xdotool key Escape ctrl+1 Home ctrl+t
+sleep 0.3
+xdotool key Home Return
+sleep 0.35
+# Move a tab with its own navigation history into a fresh window.
+xdotool key alt+shift+w
+other=
+for n in {1..100}; do
+    other=$(xdotool search --onlyvisible --name '^Files$' 2>/dev/null | grep -vx "$wid" | head -1 || true)
+    [[ -n $other ]] && break
+    sleep 0.05
+done
+test -n "$other"
+xdotool windowfocus --sync "$other"
+sleep 0.4
+xdotool key F7
+xdotool type --delay 20 'fromsecond'
+xdotool key Return
+for n in {1..100}; do
+    [[ -d $root/test/graphical/fromsecond ]] && break
+    sleep 0.05
+done
+test -d "$root/test/graphical/fromsecond"
+sleep 0.45
+# Leaving the first window open, send the sole tab back and restore its history.
+xdotool key alt+shift+w
+for n in {1..100}; do
+    if ! xdotool search --onlyvisible --name '^Files$' 2>/dev/null | grep -qx "$other"; then break; fi
+    sleep 0.05
+done
+if xdotool search --onlyvisible --name '^Files$' 2>/dev/null | grep -qx "$other"; then exit 1; fi
+xdotool windowfocus --sync "$wid"
+sleep 0.3
+xdotool key alt+Left
+sleep 0.4
+xdotool key F7
+xdotool type --delay 20 'fromhistory'
+xdotool key Return
+for n in {1..100}; do
+    [[ -d $root/test/fromhistory ]] && break
+    sleep 0.05
+done
+test -d "$root/test/fromhistory"
+echo "Passed X11 tab movement to new and existing windows with independent history"
+sleep 0.35
+xdotool key ctrl+w F9 Tab ctrl+t ctrl+w F10 F10 ctrl+q
 for n in {1..100}; do
     if ! kill -0 "$pid" 2>/dev/null; then break; fi
     sleep 0.05

@@ -4,7 +4,7 @@ v0.1.61 line	Section	Class	Review	Original requirement
 71	1	CORE	Local	Open location in new window.
 72	1	CORE	Local	Tabs.
 73	1	CORE	Local	Open location in new tab.
-74	1	CORE	Limited	Close, reorder, duplicate and move tabs between windows.
+74	1	CORE	Local	Close, reorder, duplicate and move tabs between windows.
 75	1	CORE	Local	Reopen recently closed tab.
 76	1	CORE	Local	Restore useful session state after normal application restart.
 77	1	ADVANCED	Limited	Restore interrupted browsing state after application crash without restoring unsafe transient operations as completed.
@@ -15,7 +15,7 @@ v0.1.61 line	Section	Class	Review	Original requirement
 82	1	CORE	Local	New-window and new-tab behaviour configurable without multiplying permanent toolbar controls.
 86	1	FOUNDATION	Limited	Application chrome paints before slow devices, thumbnails, remote locations or indexes complete.
 87	1	FOUNDATION	Local	Directory enumeration is asynchronous.
-88	1	CORE	Limited	Session restoration does not block first paint.
+88	1	CORE	Local	Session restoration does not block first paint.
 89	1	CORE	Limited	Dead network locations cannot freeze the application shell.
 90	1	CORE	Limited	Slow/removable media cannot freeze navigation chrome.
 91	1	CORE	Limited	Cancel superseded enumeration/metadata work when the user navigates elsewhere.

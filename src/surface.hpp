@@ -133,6 +133,7 @@ class Display {
     alignas(8) Byte saved[128]{};
 
   public:
+    int descriptor() const { return tty ? 0 : socket.n; }
     bool open(bool force_tty, Surface &s, Exchange &clip);
     Event next(int timeout, Surface &s);
     bool render(const Surface &s);

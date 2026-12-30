@@ -226,6 +226,19 @@ void Browser::poll() {
         if (!state.store()) notice("Session could not be saved.");
     }
 }
+void Browser::request_window(View location, bool transfer) {
+    if (!exchange.enabled) {
+        notice("Open a graphical session to use multiple windows.");
+        return;
+    }
+    if (transfer && (waiting || worker || lists[0].loading || lists[1].loading)) {
+        notice("Wait for the active tab to finish loading and transferring.");
+        return;
+    }
+    if (transfer) save_view();
+    target_window.assign(location);
+    transfer_tab = transfer;
+}
 void Browser::activate() {
     auto &l = list();
     if (!l.size) return;
@@ -244,7 +257,7 @@ void Browser::activate() {
         if (state.open_policy == 1)
             new_tab(selected);
         else if (state.open_policy == 2) {
-            if (auto rc = new_window(selected)) notice(describe(rc));
+            request_window(selected);
         } else
             go(selected);
     } else if (regular(l.item(l.cursor).id) && !(l.item(l.cursor).id.st_mode & 0111) &&
@@ -685,50 +698,5 @@ void Browser::complete() {
         work.destination = join(path(), name);
     }
     start();
-}
-int desktop(int argc, char **argv) {
-    bool tty = argc > 1 && View(argv[1]) == "--terminal";
-    bool snapshot = argc > 1 && View(argv[1]) == "--snapshot";
-    Map memory(sizeof(Browser));
-    if (!memory.p) return 1;
-    auto &app = *::new (memory.p) Browser{};
-    Display display;
-    if (!snapshot && !display.open(tty, app.screen, app.exchange)) {
-        print("Files requires a local X11 display or an interactive terminal.\n", 2);
-        app.~Browser();
-        return 1;
-    }
-    app.secondary = argc > 1 && View(argv[1]) == "--window";
-    app.init(argc, argv, (tty || snapshot || app.secondary) ? 2 : 1, snapshot);
-    if (snapshot) {
-        while (app.list().loading) {
-            app.poll();
-            wait(nullptr, 0, 2);
-        }
-        app.paint();
-        app.screen.dump();
-        int rc = app.list().error ? 1 : 0;
-        app.~Browser();
-        return rc;
-    }
-    bool connected = true;
-    while (app.running || app.worker) {
-        app.poll();
-        if (app.redraw && connected) {
-            app.paint();
-            connected = display.render(app.screen);
-            if (!connected) app.running = false;
-        }
-        if (!app.running) {
-            if (app.worker) wait(nullptr, 0, 20);
-            continue;
-        }
-        auto e = display.next(app.list().loading || app.images.pid ? 12 : 100, app.screen);
-        if (e.key) app.input_event(e);
-    }
-    app.save_view();
-    if (!app.secondary) (void)app.state.store();
-    app.~Browser();
-    return 0;
 }
 } // namespace files

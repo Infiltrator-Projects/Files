@@ -189,12 +189,6 @@ long open_terminal(View path, const Info *selected) {
     const char *args[] = {program.c(), nullptr};
     return spawn(program.c(), args, at.n);
 }
-long new_window(View path) {
-    if (env("DISPLAY").empty()) return -EOPNOTSUPP;
-    Path p(path);
-    const char *args[] = {"files", "--window", p.c(), nullptr};
-    return spawn("/proc/self/exe", args);
-}
 void Applications::discover(const Source &target) {
     file = target;
     count = 0;

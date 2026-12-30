@@ -14,6 +14,7 @@ struct Choice {
 constexpr Choice actions_list[] = {
     {ctrl('o'), "Open with                       Ctrl+O"},
     {meta('w'), "New window here                 Alt+W"},
+    {meta('w') | shift, "Move tab to next window         Alt+Shift+W"},
     {meta('e'), "Terminal here                   Alt+E"},
     {meta('e') | shift, "Terminal in selected folder     Alt+Shift+E"},
     {ctrl('w') | shift, "Open folder in new window       Ctrl+Shift+W"},
@@ -547,6 +548,10 @@ void Browser::input_event(Event event) {
                                  : describe(rc));
         return;
     }
+    if (k == (meta('w') | shift)) {
+        request_window(path(), true);
+        return;
+    }
     if (k == meta('w') || k == (ctrl('w') | shift)) {
         Path target(path());
         if (k != meta('w')) {
@@ -556,8 +561,7 @@ void Browser::input_event(Event event) {
             }
             target = l.full(l.cursor);
         }
-        auto rc = new_window(target);
-        if (rc) notice(describe(rc));
+        request_window(target);
         return;
     }
     if (k == ctrl('t')) {
