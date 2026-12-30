@@ -140,6 +140,7 @@ for n in {1..100}; do
 done
 sleep 1
 stop_client
+wipefs --no-act "$target"
 [[ $(blkid -p -s LABEL -o value "$target") == TEST_EXT2 ]]
 [[ $(blkid -p -s TYPE -o value "$target") == ext2 ]]
 e2fsck -fn "$target"

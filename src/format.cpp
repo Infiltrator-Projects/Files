@@ -174,6 +174,22 @@ struct Block {
         host.realtime_ns = [](void *) { return ns(0); };
         host.random_bytes = entropy;
         if (!ifs_fs_host_v2_valid(&host)) return -EINVAL;
+        // EXT reserves the first 1024 bytes. A previous FAT boot record
+        // survives there and can leave Linux unable to identify the volume.
+        // Record only a positively identified FAT BPB, before the provider
+        // runs. An unsuccessful format must never trigger any cleanup.
+        Byte prior[512]{};
+        View format_id(m.api->format_id);
+        bool reserved_prefix = format_id == "ext2" || format_id == "ext3" || format_id == "ext4";
+        bool had_fat = reserved_prefix && !read_at(this, 0, prior, sizeof prior) &&
+                       prior[510] == 0x55 && prior[511] == 0xaa &&
+                       (prior[0] == 0xeb || prior[0] == 0xe9) && !prior[11] &&
+                       (prior[12] == 2 || prior[12] == 4 || prior[12] == 8 || prior[12] == 16) &&
+                       prior[13] && !(prior[13] & (prior[13] - 1)) && (prior[14] || prior[15]) &&
+                       (prior[16] == 1 || prior[16] == 2) &&
+                       (!__builtin_memcmp(prior + 82, "FAT32   ", 8) ||
+                        !__builtin_memcmp(prior + 54, "FAT16   ", 8) ||
+                        !__builtin_memcmp(prior + 54, "FAT12   ", 8));
         int rc = m.volume->format(&host, variant, request.label.c(), request.flags);
         if (!wrote || flush(this) || rc != IFS_FS_OK) return -EIO;
         host.capabilities = IFS_FS_HOST_READ_ONLY | IFS_FS_HOST_CLOCK;
@@ -190,6 +206,23 @@ struct Block {
             if (!media || !media->inspect || media->inspect(&target, &result) != IFS_FS_OK ||
                 result.variant != variant)
                 return -EIO;
+        }
+        if (had_fat) {
+            Byte first_sector[512];
+            if (read_at(this, 0, first_sector, sizeof first_sector)) return -EIO;
+            if (!__builtin_memcmp(first_sector, prior, sizeof prior)) {
+                // Leave boot code and nonempty partition entries untouched.
+                auto end = !__builtin_memcmp(prior + 82, "FAT32   ", 8) ? 90 : 62;
+                __builtin_memset(first_sector + 11, 0, end - 11);
+                bool table = false;
+                for (unsigned n = 446; n < 510; n++) table |= prior[n] != 0;
+                if (!table) first_sector[510] = first_sector[511] = 0;
+                if (write_at(this, 0, first_sector, sizeof first_sector) || flush(this))
+                    return -EIO;
+                U32 confirmed{};
+                if (m.core->probe(&host, &confirmed) != IFS_FS_OK || confirmed != detected)
+                    return -EIO;
+            }
         }
         if (require_check) {
             void *volume = nullptr;
