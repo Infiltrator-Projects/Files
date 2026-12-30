@@ -78,6 +78,7 @@ with tempfile.TemporaryDirectory() as tmp:
     rule = private/"search-private.ini"
     rule.write_text("[Privacy]\nversion=1\ncount=1\nuri-0=file://"+str(two)+"\n")
     assert not run("--indexed", "demo")
+    assert str(two) not in (state/"index-names-v1").read_text()
     rule.unlink()
     assert run("--indexed", "demo").strip() == str(two_file)
     cache = state/"index-names-v1"
@@ -93,6 +94,14 @@ with tempfile.TemporaryDirectory() as tmp:
     f = one/"test"
     pair = f"{os.getuid()}:{os.getgid()}"
     run("--file", "ownership", f, pair)
+    other_groups = [gid for gid in os.getgroups() if gid != f.stat().st_gid]
+    if other_groups:
+        alternate = other_groups[0]
+        run("--file", "ownership", f, f"{os.getuid()}:{alternate}")
+        assert f.stat().st_gid == alternate
+        run("--file", "ownership", f, pair)
+        assert f.stat().st_gid == os.getgid()
+        print("Passed a real group change and restoration under ordinary user authority")
     for bad in ["0", "1:", "1:2:3", "-1:0", "4294967295:1"]:
         run("--file", "ownership", f, bad, ok=False)
     run("--file", "ownership", one/"alias", pair, ok=False)

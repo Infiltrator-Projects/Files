@@ -132,7 +132,11 @@ bool Privacy::toggle(View path) const {
                root.sync();
     };
     bool ok = save();
-    if (!ok) sys(__NR_unlinkat, root.n, temp.c(), 0);
+    if (!ok) {
+        Line anchored("/proc/self/fd/");
+        anchored.number(root.n).ch('/').add(temp);
+        (void)infiltratr_unlink_durable(anchored.c(), true);
+    }
     return ok;
 }
 } // namespace files

@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string_view>
 #include <infiltratr/utf8.h>
+#include <infiltratr/posix.h>
 #include <infiltratr/temporal.h>
 
 namespace files {
@@ -12,21 +13,13 @@ using Byte = unsigned char;
 using U64 = std::uint64_t;
 using U32 = std::uint32_t;
 using U16 = std::uint16_t;
-template <class T> constexpr T min(T a, T b) {
-    return a < b ? a : b;
-}
-template <class T> constexpr T max(T a, T b) {
-    return a > b ? a : b;
-}
+template <class T> constexpr T min(T a, T b) { return a < b ? a : b; }
+template <class T> constexpr T max(T a, T b) { return a > b ? a : b; }
 constexpr View part(View text, size_t pos, size_t count = View::npos) {
     return pos >= text.size() ? View{} : View(text.data() + pos, min(count, text.size() - pos));
 }
-constexpr bool digit(char c) {
-    return c >= '0' && c <= '9';
-}
-constexpr char lower(char c) {
-    return c >= 'A' && c <= 'Z' ? char(c + 32) : c;
-}
+constexpr bool digit(char c) { return c >= '0' && c <= '9'; }
+constexpr char lower(char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; }
 constexpr int hex(char c) {
     return digit(c) ? c - '0' : lower(c) >= 'a' && lower(c) <= 'f' ? lower(c) - 'a' + 10 : -1;
 }
@@ -113,9 +106,7 @@ inline bool leaf(View n) {
     return !n.empty() && n != ".." && n != "." && n.size() < 256 && n.find('/') == n.npos &&
            n.find('\0') == n.npos;
 }
-inline View base(View s) {
-    return part(s, s.rfind('/') + 1);
-}
+inline View base(View s) { return part(s, s.rfind('/') + 1); }
 inline View parent(View s) {
     auto j = s.rfind('/');
     return j == s.npos ? View(".") : part(s, 0, j ? j : 1);
@@ -125,14 +116,19 @@ inline bool beneath(View path, View root) {
            (!root.empty() && path.starts_with(root) && (root == "/" || path[root.size()] == '/'));
 }
 inline Path join(View folder, View name) {
-    Path p(folder);
+    // Common joins fragments. Files separately rejects traversal and requires
+    // one leaf so that a joined value is safe for a descriptor-relative call.
+    Path result;
     if (folder.empty() || !leaf(name)) {
-        p.good = false;
-        return p;
+        result.good = false;
+        return result;
     }
-    if (folder.back() != '/') p.ch('/');
-    p.add(name);
-    return p;
+    Path left(folder);
+    Name right(name);
+    result.good = left.good && right.good &&
+                  infiltratr_path_join(result.data, sizeof result.data, left.c(), right.c());
+    if (result.good) result.used = folder.size() + (folder.back() != '/' ? 1 : 0) + name.size();
+    return result;
 }
 inline Path resolve(View cwd, View input) {
     Path p(input.starts_with('/') ? View("/") : cwd);
@@ -180,9 +176,7 @@ inline Path argument(View cwd, View input, bool require_item = false) {
     }
     return finish(decoded);
 }
-inline bool valid_utf8(View s) {
-    return infiltratr_utf8_validate(s.data(), s.size());
-}
+inline bool valid_utf8(View s) { return infiltratr_utf8_validate(s.data(), s.size()); }
 template <size_t N> void encode(Text<N> &out, View s) {
     for (char c : s) {
         if (Byte(c) < 32 || c == '%' || Byte(c) >= 127)

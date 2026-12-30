@@ -50,7 +50,8 @@ enum class Dialog {
     DeviceRequest,
     Member,
     Append,
-    Password
+    Password,
+    Indexed
 };
 struct Browser {
     Workspace state;

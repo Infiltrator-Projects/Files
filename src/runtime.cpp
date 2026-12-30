@@ -95,6 +95,7 @@ long posix_result(long n) {
 }
 } // namespace
 #include <pwd.h>
+#include <unistd.h>
 extern "C" {
 [[gnu::used]] int *__errno_location() noexcept { return &file_errno; }
 [[gnu::used]] int strncmp(const char *a, const char *b, size_t n) noexcept {
@@ -177,7 +178,11 @@ extern "C" {
     return p;
 }
 [[gnu::used]] unsigned getuid() noexcept { return unsigned(files::os::sys(__NR_getuid)); }
-[[gnu::used]] long sysconf(int) noexcept { return 16384; }
+[[gnu::used]] long sysconf(int key) noexcept {
+    if (key == _SC_GETPW_R_SIZE_MAX) return 16384;
+    file_errno = EINVAL;
+    return -1;
+}
 [[gnu::used]] int getpwuid_r(unsigned uid, struct passwd *record, char *buf, size_t cap,
                              struct passwd **res) {
     using namespace files;
@@ -211,5 +216,130 @@ extern "C" {
         break;
     }
     return 0;
+}
+}
+
+// Common's POSIX atomic writer uses one unbuffered output stream. These
+// adapters implement the required subset inside the static executable.
+namespace {
+struct OutputStream {
+    int fd;
+    bool failed;
+};
+} // namespace
+extern "C" {
+[[gnu::used]] int fstatat(int fd, const char *name, struct stat *st, int flags) noexcept {
+    return int(posix_result(files::os::sys(__NR_newfstatat, fd, name, st, flags)));
+}
+[[gnu::used]] int fchmod(int fd, unsigned mode) noexcept {
+    return int(posix_result(files::os::sys(__NR_fchmod, fd, mode)));
+}
+[[gnu::used]] int renameat(int from, const char *src, int to, const char *dest) noexcept {
+    return int(posix_result(files::os::sys(__NR_renameat, from, src, to, dest)));
+}
+[[gnu::used]] int mkostemp(char *pattern, int flags) {
+    size_t n = strlen(pattern);
+    if (n < 6 || files::View(pattern + n - 6) != "XXXXXX" || (flags & ~O_CLOEXEC)) {
+        file_errno = EINVAL;
+        return -1;
+    }
+    for (unsigned i = 0; i < 64; ++i) {
+        auto entropy = files::os::random();
+        if (!entropy) {
+            file_errno = EIO;
+            return -1;
+        }
+        constexpr char alphabet[] =
+            "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        for (unsigned j = 0; j < 6; ++j) {
+            pattern[n - 6 + j] = alphabet[entropy % 62];
+            entropy /= 62;
+        }
+        auto fd = files::os::sys(__NR_openat, AT_FDCWD, pattern,
+                                 O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | flags, 0600);
+        if (fd != -EEXIST) return int(posix_result(fd));
+    }
+    file_errno = EEXIST;
+    return -1;
+}
+[[gnu::used]] int snprintf(char *out, size_t size, const char *pattern, ...) noexcept {
+    size_t written = 0;
+    __builtin_va_list args;
+    __builtin_va_start(args, pattern);
+    auto add = [&](char c) {
+        if (written + 1 < size) out[written] = c;
+        ++written;
+    };
+    bool ok = true;
+    for (; *pattern && ok; ++pattern) {
+        if (*pattern != '%') {
+            add(*pattern);
+            continue;
+        }
+        if (pattern[1] == '%') {
+            ++pattern;
+            add('%');
+            continue;
+        }
+        if (pattern[1] != 's') {
+            ok = false;
+            break;
+        }
+        ++pattern;
+        auto value = __builtin_va_arg(args, const char *);
+        while (*value)
+            add(*value++);
+    }
+    __builtin_va_end(args);
+    if (size) out[files::min(written, size - 1)] = 0;
+    if (!ok || written > 0x7fffffff) {
+        file_errno = ok ? EOVERFLOW : EINVAL;
+        return -1;
+    }
+    return int(written);
+}
+[[gnu::used]] FILE *fdopen(int fd, const char *mode) noexcept {
+    if (fd < 0 || files::View(mode) != "wb") {
+        file_errno = EINVAL;
+        return nullptr;
+    }
+    auto s = static_cast<OutputStream *>(malloc(sizeof(OutputStream)));
+    if (!s) return nullptr;
+    *s = {fd, false};
+    return reinterpret_cast<FILE *>(s);
+}
+[[gnu::used]] int fileno(FILE *stream) noexcept {
+    return reinterpret_cast<OutputStream *>(stream)->fd;
+}
+[[gnu::used]] int ferror(FILE *stream) noexcept {
+    return reinterpret_cast<OutputStream *>(stream)->failed;
+}
+[[gnu::used]] int fflush(FILE *stream) { return stream && ferror(stream) ? -1 : 0; }
+[[gnu::used]] int fclose(FILE *stream) {
+    int rc = close(fileno(stream));
+    free(stream);
+    return rc;
+}
+[[gnu::used]] size_t fwrite(const void *data, size_t n, size_t count, FILE *stream) {
+    auto s = reinterpret_cast<OutputStream *>(stream);
+    if (!n || !count) return 0;
+    if (count > size_t(-1) / n) {
+        file_errno = EOVERFLOW;
+        s->failed = true;
+        return 0;
+    }
+    auto ptr = static_cast<const files::Byte *>(data);
+    size_t done = 0;
+    while (done < n * count) {
+        auto rc = write(s->fd, ptr + done, n * count - done);
+        if (rc < 0 && file_errno == EINTR) continue;
+        if (rc <= 0) {
+            if (!rc) file_errno = EIO;
+            s->failed = true;
+            break;
+        }
+        done += size_t(rc);
+    }
+    return done / n;
 }
 }

@@ -14,6 +14,7 @@ struct Privacy {
     bool permits_directory(int fd, View path) const;
     bool permits_recent(View path) const;
     bool toggle(View path) const;
+    const os::Info &revision() const { return previous; }
 
   private:
     os::Info previous{};

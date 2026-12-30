@@ -650,9 +650,23 @@ void Browser::result() {
 void Browser::complete() {
     auto which = dialog;
     dialog = Dialog::None;
-    if (input.empty() && which != Dialog::Tags && which != Dialog::Filter &&
-        which != Dialog::Search && which != Dialog::OpenWith) {
+    if (input.empty() && which != Dialog::Indexed && which != Dialog::Tags &&
+        which != Dialog::Filter && which != Dialog::Search && which != Dialog::OpenWith) {
         notice("Enter a valid value.");
+        return;
+    }
+    if (which == Dialog::Indexed) {
+        Line query("all:");
+        query.add(input);
+        if (!query.good) {
+            notice("Shorten the search.");
+            return;
+        }
+        save_view();
+        pane().history.go("/");
+        pane().recursive = true;
+        pane().filter = query;
+        refresh();
         return;
     }
     if (which == Dialog::Member || which == Dialog::Append) {

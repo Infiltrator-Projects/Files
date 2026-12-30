@@ -183,9 +183,9 @@ long index_root(View path, bool add, bool toggle) {
         next.ch('\n');
     }
     // Drop obsolete names before committing a change to the set of roots.
-    auto rc = sys(__NR_unlinkat, roots.file.dir.n, cache, 0);
-    if (rc && rc != -ENOENT) return rc;
-    if (!rc && !roots.file.dir.sync()) return -EIO;
+    Line anchored("/proc/self/fd/");
+    anchored.number(roots.file.dir.n).ch('/').add(cache);
+    if (auto rc = infiltratr_unlink_durable(anchored.c(), true)) return -rc;
     return roots.file.save(settings, next);
 }
 long index_refresh(bool rebuild, IndexStats &stats, IndexVisitor visitor) {
@@ -201,11 +201,9 @@ long index_refresh(bool rebuild, IndexStats &stats, IndexVisitor visitor) {
     if (!bytes.p) return -ENOMEM;
     auto &output = *::new (bytes.p) Cache;
     output.add("Index 1\n");
-    for (unsigned i = 0; i < policy.count; ++i) {
-        output.add("P\t");
-        encode(output, policy.excluded[i]);
-        output.ch('\n');
-    }
+    // Changing exclusions invalidates every directory block. Never write
+    // the names of private locations into the derived index.
+    output.add("Policy\t").add(stamp(policy.revision())).ch('\n');
     output.add("Names\n");
     Index index{output, stats, visitor, policy};
     if (!index.blocks.p) return -ENOMEM;
@@ -226,6 +224,12 @@ long index_refresh(bool rebuild, IndexStats &stats, IndexVisitor visitor) {
         }
         if (auto rc = index.walk(dir, path, id, 0)) return rc;
     }
-    return output.view() == storage.text ? 0 : storage.save(cache, output);
+    if (output.view() == storage.text) return 0;
+    // This is a replaceable cache, unlike the edit-in-place user records.
+    // Serialize with their directory lock and anchor the path to that fd.
+    Line anchored("/proc/self/fd/");
+    anchored.number(storage.dir.n).ch('/').add(cache);
+    return -infiltratr_atomic_file_write_bytes(anchored.c(), INFILTRATR_ATOMIC_FILE_PRIVATE,
+                                               output.c(), output.used);
 }
 } // namespace files

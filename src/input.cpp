@@ -87,6 +87,7 @@ constexpr View help =
     "Ctrl+F filters this folder. F4 searches below it. Esc clears.\n"
     "Use =name, *.txt, file:notes, dir:work, text:words or >4096 and <4096 for size.\n"
     "Use dup: for duplicates, uid:1000, since: or before: with Unix seconds.\n"
+    "Alt+U adds or removes this index root. Alt+X searches all indexed locations.\n"
     "F11 compares two selected files.\n"
     "Enter reveals a search result in its parent folder.\n\n"
     "Ctrl+P excludes this folder from search and Recent, or removes its exclusion.\n"
@@ -95,6 +96,8 @@ constexpr View help =
     "Ctrl+C / X / V copies, cuts and pastes inside Files. F2 renames.\n"
     "F7 creates a folder. F8 moves to Trash. Ctrl+U restores.\n"
     "F3 previews a file. Alt+Enter shows properties.\n\n"
+    "Alt+J opens device actions. Alt+O changes ownership.\n"
+    "Alt+Z adds to a ZIP. Alt+A copies one member out of an archive.\n"
     "Appearance\n"
     "Ctrl+1, 2 or 3 changes view. Ctrl+B toggles Places. Ctrl+H shows hidden files.\n"
     "F10 changes the theme. Ctrl+G sorts folders first. Ctrl+I toggles extensions.\n"
@@ -721,8 +724,7 @@ void Browser::input_event(Event event) {
         return;
     }
     if (k == meta('x')) {
-        go("/");
-        prompt(Dialog::Search, "All indexed folders    /    keep the all: prefix", "all:");
+        prompt(Dialog::Indexed, "Search all indexed folders");
         return;
     }
     if (k == ctrl('f') || k == '/' || k == F4) {

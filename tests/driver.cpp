@@ -224,6 +224,56 @@ int interaction(int argc, char **argv) {
         expect(false, "no such drop target");
         return Event{};
     };
+    press(meta('o'));
+    expect(app.dialog == Dialog::Owner, "owner form");
+    press(Esc);
+    press(meta('j'));
+    press('u');
+    expect(app.dialog == Dialog::DeviceRequest && app.input.view() == "unmount /dev/",
+           "explicit device request");
+    press(Esc);
+    press(meta('u'));
+    press(meta('x'));
+    expect(app.dialog == Dialog::Indexed, "index search form");
+    press(Esc);
+    expect(app.path() == location.view(), "cancel index search stays here");
+    press(meta('x'));
+    enter(app, "=item2");
+    expect(app.pane().recursive && app.list().size == 1 &&
+               app.list().full(0).view() == join(location, "item2").view(),
+           "indexed result binding");
+    press(Enter);
+    expect(app.path() == location.view() && app.list().name(app.list().cursor) == "item2",
+           "indexed reveal");
+    press(meta('u'));
+    press(ctrl('z'));
+    expect(app.list().select("item2.zip"), "ZIP drop fixture");
+    app.paint();
+    auto drop_zip = find_hit(row_hit + int(app.list().cursor), Release);
+    expect(app.list().select("newname"), "ZIP drop input");
+    app.paint();
+    auto drag_zip = find_hit(row_hit + int(app.list().cursor), Click);
+    app.input_event(drag_zip);
+    app.input_event({Motion, drop_zip.x, drop_zip.y, 1});
+    app.input_event(drop_zip);
+    expect(app.dialog == Dialog::Transfer && app.work.op == Op::Append && !app.worker,
+           "ZIP requires drop confirmation");
+    press(Enter);
+    expect(app.channel && !app.channel->result.error && app.list().select("item2.zip"),
+           "ZIP drop confirmed");
+    press(meta('a'));
+    expect(app.dialog == Dialog::Member, "ZIP member form");
+    app.work.destination = join(location, "alpha");
+    enter(app, "newname");
+    os::Info copied{};
+    auto copied_name = join(join(location, "alpha"), "newname");
+    expect(!app.channel->result.error && !os::stat(copied_name, copied), "selective member copy");
+    expect(!os::sys(__NR_unlinkat, AT_FDCWD, copied_name.c(), 0), "remove scratch member");
+    expect(!os::sys(__NR_unlinkat, AT_FDCWD, join(location, "item2.zip").c(), 0),
+           "remove scratch ZIP");
+    press(F5);
+    expect(app.list().select("item2"), "restore drag selection");
+    press(ctrl('c'));
     auto start_drag = find_hit(row_hit + int(app.list().cursor), Click);
     auto folder_drop = find_hit(row_hit, Release);
     app.input_event(start_drag);
