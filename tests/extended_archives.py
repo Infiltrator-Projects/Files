@@ -85,6 +85,23 @@ with tempfile.TemporaryDirectory() as root:
     check("frames.tar.zst", "frames")
     if reference:
         print("Both implementations passed 12 additional archive comparisons")
+    # Materialise a member beyond the former 256 MB ceiling, checking all bytes.
+    archive = Path("large.zip")
+    block = bytes(range(256)) * 4096
+    with zipfile.ZipFile(archive,"w",compression=zipfile.ZIP_DEFLATED) as z:
+        with z.open("large.bin", "w") as member:
+            for _ in range(257):
+                member.write(block)
+    for exe, target in [(binary, out)] + ([(reference, Path("main"))] if reference else []):
+        subprocess.run([exe, "--file", "extract", archive, target],
+                       check=True, timeout=100, stdout=subprocess.DEVNULL)
+        path = target/"large"/"large.bin"
+        with path.open("rb") as stream:
+            for _ in range(257):
+                assert stream.read(len(block)) == block
+            assert stream.read(1) == b""
+        path.unlink()
+    print("Passed 257 MB ZIP extraction and full byte comparison")
     # Check declared expansion limits without materialising an 8 GB test tree.
     for count, size, accept in ((1,1<<30,True),(1,(1<<30)+1,False),
                                 (8,1<<30,True),(9,1<<30,False)):

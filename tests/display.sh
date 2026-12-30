@@ -165,6 +165,20 @@ cat "$root/errors"
 test ! -s "$root/errors"
 test -s "$root/state/files/workspace-v2"
 echo "Passed X11 window, resize, input, create, split, tabs, theme and close"
+# Start a fresh client without arguments to exercise the saved X11 geometry.
+"$bin" >>"$root/stdout" 2>>"$root/errors" &
+pid=$!
+wid=$(timeout 7 xdotool search --sync --onlyvisible --name '^Files$' | head -1)
+for n in {1..100}; do
+    actual=$(xdotool getwindowgeometry --shell "$wid" | grep -E '^(WIDTH|HEIGHT)=')
+    [[ $actual == $'WIDTH=580\nHEIGHT=510' ]] && break
+    sleep .05
+done
+[[ $actual == $'WIDTH=580\nHEIGHT=510' ]]
+xdotool windowfocus --sync "$wid" key ctrl+q
+wait "$pid"
+pid=
+echo 'Passed X11 size restoration on clean restart'
 # A second process cannot be reached by the in-process tab/window router.
 # Require a real Xdnd URI exchange. Even Shift cannot turn it into a move.
 mkdir "$root/source" "$root/receiver"

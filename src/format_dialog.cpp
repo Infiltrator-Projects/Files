@@ -65,8 +65,11 @@ void Browser::format_step(Dialog which) {
     if (which == Dialog::FormatChoices) {
         if (menu_pos >= formats.count) return;
         formatting.choice = formats.options[menu_pos];
-        if (formatting.choice.manual) {
-            prompt(Dialog::FormatVariant, "Enter numeric format variant");
+        if (formatting.choice.editable) {
+            Name initial;
+            if (!formatting.choice.manual) initial.number(formatting.choice.variant);
+            prompt(Dialog::FormatVariant, "Enter numeric format variant", initial);
+            anchor = 0;
             return;
         }
     }
@@ -76,9 +79,11 @@ void Browser::format_step(Dialog which) {
             notice("Invalid format options.");
             return;
         }
-        if (which == Dialog::FormatVariant)
+        if (which == Dialog::FormatVariant) {
+            if (value != formatting.choice.variant && formatting.choice.editable)
+                formatting.choice.manual = true;
             formatting.choice.variant = value;
-        else {
+        } else {
             if (value & ~formatting.choice.supported) {
                 notice("Invalid format options.");
                 return;

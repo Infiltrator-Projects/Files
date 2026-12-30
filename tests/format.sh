@@ -7,8 +7,10 @@ exe=$(realpath "$1")
 module=$(realpath "$2")
 root=$(mktemp -d)
 loop=
+client=
 made=false
 cleanup(){
+    if [[ -n $client ]]; then kill "$client" 2>/dev/null || true; wait "$client" || true; fi
     if mountpoint -q "$root/view"; then umount "$root/view" || return; fi
     if [[ -n $loop ]]; then losetup -d "$loop"; fi
     umount /System || return
@@ -59,3 +61,46 @@ test -e "$root/view/qualified"
 umount "$root/view"
 fsck.fat -n "$target"
 echo 'Passed Common v2 FAT32 formatting, refusal, probe, kernel mount and independent read-only check'
+
+# Exercise the application itself in a fresh home and a private X server.
+# Start outside the mount. Confirm the partition by typing its exact name.
+[[ -n $DISPLAY && -b $target && $(losetup -n -O BACK-FILE "$loop") == "$root/disk" ]]
+export HOME="$root/home" XDG_STATE_HOME="$root/state" XDG_CONFIG_HOME="$root/config"
+mkdir -p "$HOME"
+"$exe" --window "$HOME" &
+client=$!
+wid=$(timeout 10 xdotool search --sync --onlyvisible --name '^Files$' | head -1)
+xdotool windowfocus --sync "$wid"
+request(){
+    xdotool key alt+shift+j
+    sleep .2
+    xdotool type --delay 20 "$(basename "$target")"
+    xdotool key Return
+    sleep .4
+    # Only FAT32 is installed. Accept its default variant 32.
+    xdotool key --delay 180 Return Return
+    sleep .2
+    xdotool type --delay 25 "$1"
+    xdotool key Return
+}
+request "CANCEL"
+sleep .4
+mount -o ro,nodev,nosuid,noexec -t vfat "$target" "$root/view"
+test -f "$root/view/qualified"
+umount "$root/view"
+[[ $(cat "$sys/../diskseq") == "$sequence" && $(losetup -n -O BACK-FILE "$loop") == "$root/disk" ]]
+request "ERASE $(basename "$target")"
+sleep 1
+xdotool key ctrl+q
+for n in {1..150}; do
+    if ! kill -0 "$client" 2>/dev/null; then break; fi
+    sleep .1
+done
+if kill -0 "$client" 2>/dev/null; then exit 1; fi
+wait "$client"
+client=
+mount -o ro,nodev,nosuid,noexec -t vfat "$target" "$root/view"
+test ! -e "$root/view/qualified"
+umount "$root/view"
+fsck.fat -n "$target"
+echo 'Passed desktop Format Volume cancellation, selection and confirmed reformat on an isolated partition'

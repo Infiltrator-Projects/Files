@@ -101,7 +101,7 @@ bool codes(unsigned kind, Bits &bits, Code &literals, Code &distances) {
     }
     return lengths[256] && literals.init(lengths, lit) && distances.init(lengths + lit, dist);
 }
-bool inflate(Bits bits, Byte *out, size_t capacity, Channel &progress) {
+bool inflate(Bits bits, Byte *out, size_t capacity, Channel &progress, size_t *actual = nullptr) {
     size_t used = 0;
     bool last = false;
     while (!last && bits.good) {
@@ -143,7 +143,8 @@ bool inflate(Bits bits, Byte *out, size_t capacity, Channel &progress) {
             }
         }
     }
-    return bits.good && last && used == capacity && ((bits.bit + 7) / 8 == bits.count);
+    if (actual) *actual = used;
+    return bits.good && last && (actual || used == capacity) && ((bits.bit + 7) / 8 == bits.count);
 }
 bool safe(View path) {
     if (path.empty() || path.front() == '/' || path.size() >= 4096 ||
@@ -396,11 +397,14 @@ long gzip_tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &cha
         if (end - at < 2 || U16(checksum(data, at)) != u16(data + at)) return -EBADMSG;
         at += 2;
     }
-    size_t length = u32(data + end + 4);
-    if (length < 1024 || length > max_container || at >= end) return -EBADMSG;
-    Map output(length);
+    // Gzip ISIZE is the byte count modulo 2^32. Bound the decoder independently
+    // and validate the reported low word and CRC over the complete output.
+    if (at >= end) return -EBADMSG;
+    size_t length{};
+    Map output(max_container);
     if (!output.p) return -ENOMEM;
-    if (!inflate({data + at, end - at}, output.p, length, channel) ||
+    if (!inflate({data + at, end - at}, output.p, max_container, channel, &length) ||
+        length < 1024 || U32(length) != u32(data + end + 4) ||
         checksum(output.p, length) != u32(data + end))
         return channel.cancelled() ? -ECANCELED : -EBADMSG;
     return tar(output.p, length, root, listing, channel, selection);
@@ -599,7 +603,7 @@ long unpack(int fd, int root, Text<32768> *listing, Channel &channel, Selection 
 struct TarWriter {
     int fd;
     Channel &job;
-    U64 written{};
+    U64 written{}, expanded{};
     unsigned count{};
     Map block{65536};
     static bool number(Byte *dest, unsigned digits, U64 value) {
@@ -619,8 +623,9 @@ struct TarWriter {
         if (!relative.empty()) {
             auto size = folder(s) ? U64(0) : U64(s.st_size);
             auto padded = (size + 511) & ~U64(511);
-            if (size > max_file || written + 512 + padded + 1024 > max_container ||
-                ++count > max_entries || !safe(relative))
+            if (size > max_file || (expanded += size) > max_archive ||
+                written + 512 + padded + 1024 > max_container || ++count > max_entries ||
+                !safe(relative))
                 return -E2BIG;
             Byte h[512]{};
             View leafname = relative;

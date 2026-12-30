@@ -134,7 +134,7 @@ struct Block {
             View kind;
             if (m.option(i, item, kind) != 1) break;
             auto &profile = item.profile;
-            if (kind == "manual") {
+            if (kind == "manual" || (kind == "default" && profile.format_variant != variant)) {
                 profile.probe_variant = item.alternate_probe_variant = variant;
                 profile.flags = IFS_FS_FORMAT_ACCEPTS_LABEL;
             } else if (profile.format_variant != variant)
@@ -144,6 +144,7 @@ struct Block {
             if ((kind == "choice" && (size < profile.minimum_bytes ||
                                       (profile.maximum_bytes && size > profile.maximum_bytes))) ||
                 (request.flags & ~item.supported_format_flags) || !request.label.good ||
+                !valid_utf8(request.label) ||
                 (!request.label.empty() && !(profile.flags & IFS_FS_FORMAT_ACCEPTS_LABEL)))
                 return -EINVAL;
             found = true;
@@ -222,7 +223,7 @@ long FormatList::scan(int output) {
             row = {Name(m.api->format_id), Name(file),
                    Name(item.name),        item.profile.format_variant,
                    item.profile.flags,     item.supported_format_flags,
-                   kind == "manual"};
+                   kind == "manual",       kind != "choice"};
             if (output == 2) {
                 auto line = prefix;
                 line.ch('\t');

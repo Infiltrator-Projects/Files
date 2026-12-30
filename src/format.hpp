@@ -5,7 +5,7 @@ namespace files {
 struct FormatOption {
     Name id, module, name;
     U32 variant{}, flags{}, supported{};
-    bool manual{};
+    bool manual{}, editable{};
 };
 struct FormatRequest {
     FormatOption choice;

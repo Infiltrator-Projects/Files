@@ -658,6 +658,26 @@ int interaction(int argc, char **argv) {
         expect(os::print("[Tab 2]\nuri=smb://unused/\n", fixture.n) && !import_previous(old) &&
                    old.pane().history.path() == "/tmp/end",
                "atomic rejection of trailing tab");
+        auto remote_fixture = [&](View uri) {
+            fixture.reset();
+            fixture = os::open(legacy, O_WRONLY | O_TRUNC);
+            Text<2048> f("[Session]\nversion=1\ntabs=1\nactive=0\nwidth=1024\nheight="
+                         "768\nmaximized=true\n\n[Tab 0]\nuri=");
+            f.add(uri)
+                .add("\nview=1\nhistory=file:///tmp;")
+                .add(uri)
+                .add(";\nindex=1\nselection=ZmlsZQ==;\n");
+            expect(fixture && f.good && os::print(f, fixture.n), "remote import fixture");
+            return import_previous(old);
+        };
+        expect(remote_fixture("smb://server/share/a%20b") && old.count == 1 && old.maximized &&
+                   old.pane().history.path() == "smb://server/share/a%20b" &&
+                   old.pane().history.visits[1].focus() == "file" && old.pane().history.step(-1) &&
+                   old.pane().history.path() == "/tmp",
+               "mixed local and remote session import");
+        expect(!remote_fixture("smb://name:secret@server/share") &&
+                   old.pane().history.path() == "/tmp",
+               "reject embedded credentials without losing existing tabs");
         fixture.reset();
         fixture = os::open(legacy, O_WRONLY | O_TRUNC);
         expect(fixture && os::print("[Session]\nversion=1\ntabs=128\nactive=127\nwidth=900\n"
