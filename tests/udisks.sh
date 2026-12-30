@@ -22,6 +22,7 @@ cleanup() {
     sudo rm -rf -- "$work"
 }
 trap cleanup EXIT
+trap 'echo "UDisks2 fixture failed on line $LINENO"; sudo findmnt -o SOURCE,TARGET --source "$device" || true' ERR
 truncate -s 48M "$image"
 mkfs.ext4 -q -L FilesFixture "$image"
 device=$(sudo losetup --find --show "$image")
@@ -50,8 +51,10 @@ if ! where=$(app --mount 2>"$work/err"); then
     profile=owner
     where=$(app --mount)
 fi
-[[ "$where" == /* && -d $where ]]
-[[ $(findmnt -n -o SOURCE --mountpoint "$where") == "$device" ]]
+echo "UDisks2 returned $where for $device"
+[[ "$where" == /* ]]
+sudo test -d "$where"
+[[ $(sudo findmnt -n -o TARGET --source "$device") == "$where" ]]
 echo "Verified real UDisks2 mount using the $profile profile"
 # An open working directory held by the harness keeps the filesystem busy.
 coproc HOLD { sudo bash -c 'cd "$1" && echo ready && read -r line' fixture "$where"; }
@@ -61,7 +64,7 @@ read -r -t 5 ready <&"${HOLD[0]}"
 if app --unmount 2>"$work/busy"; then exit 1; fi
 cat "$work/busy"
 grep -F 'Device busy' "$work/busy"
-[[ $(findmnt -n -o SOURCE --mountpoint "$where") == "$device" ]]
+[[ $(sudo findmnt -n -o TARGET --source "$device") == "$where" ]]
 echo release >&"${HOLD[1]}"
 wait "$holder"
 app --unmount
