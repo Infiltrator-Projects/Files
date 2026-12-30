@@ -5,6 +5,7 @@
 namespace files {
 using namespace os;
 using namespace desktop_bus;
+long desktop_mount(Bus &, View, Path &);
 namespace {
 constexpr View udisks = "org.freedesktop.UDisks2", block = "org.freedesktop.UDisks2.Block";
 constexpr View fs = "org.freedesktop.UDisks2.Filesystem", drive = "org.freedesktop.UDisks2.Drive";
@@ -83,6 +84,10 @@ long remote(View uri, Path &answer) {
     if (!valid_remote(uri)) return -EINVAL;
     Bus bus;
     if (auto rc = bus.connect(false)) return rc;
+    auto status = desktop_mount(bus, uri, answer);
+    if (status != -EOPNOTSUPP) return status;
+    // Only a missing platform implementation justifies a portal handoff.
+    // An explicit denial, a failed sign-in or a disconnect must stay visible.
     Message args;
     args.str("");
     args.str(uri);

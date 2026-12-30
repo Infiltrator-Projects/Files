@@ -224,6 +224,7 @@ void Browser::poll() {
                 notice("Worker stopped. Inspect both locations and the journal.");
                 refresh();
             } else if (!platform_action.empty()) {
+                bool connected = platform_action.view() == "connect";
                 platform_action.reset();
                 auto &r = channel->result;
                 if (r.error)
@@ -232,7 +233,10 @@ void Browser::poll() {
                     notice(r.target);
                 volumes.scan();
                 check_places();
-                refresh();
+                if (connected && !r.error && r.target.view().starts_with('/'))
+                    go(r.target);
+                else
+                    refresh();
             } else {
                 auto tick = now();
                 if (!notifier && should_notify(worker_started, tick, last_notification, inspecting,

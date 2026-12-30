@@ -31,6 +31,13 @@ extern "C" {
         *a++ = static_cast<unsigned char>(value);
     return dest;
 }
+// Optimised Common code may retain the compiler's checked copy when the
+// destination size is known only at run time.
+[[gnu::used, gnu::externally_visible]] void *__memcpy_chk(void *dest, const void *src, size_t n,
+                                                          size_t capacity) noexcept {
+    if (n > capacity) __stack_chk_fail();
+    return memcpy(dest, src, n);
+}
 [[gnu::used, gnu::externally_visible]] int memcmp(const void *a, const void *b, size_t n) noexcept {
     auto x = static_cast<const unsigned char *>(a);
     auto y = static_cast<const unsigned char *>(b);

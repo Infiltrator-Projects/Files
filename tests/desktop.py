@@ -93,6 +93,32 @@ class Portal(dbus.service.Object):
         return dbus.ObjectPath(handle)
 
 
+class Unsupported(dbus.DBusException):
+    _dbus_error_name = "org.freedesktop.DBus.Error.NotSupported"
+
+
+class Tracker(dbus.service.Object):
+    @dbus.service.method("org.gtk.vfs.MountTracker", in_signature="(aya{sv})(so)", out_signature="")
+    def MountLocation(self, spec, source):
+        assert tuple(source) == ("", "/")
+        items = {str(k): bytes(v) for k, v in spec[1].items()}
+        if items.get("ssl") == b"true\0":
+            raise Unsupported("fallback")
+        assert bytes(spec[0]) == b"/\0"
+        if items.get("server") == b"denied\0":
+            raise SignIn("Login failed")
+        if items.get("host") == b"down\0":
+            raise Network("Network unavailable")
+        assert items == {"type": b"smb-share\0", "server": b"office\0", "share": b"data\0"}
+        calls.append("provider")
+
+    @dbus.service.method("org.gtk.vfs.MountTracker", in_signature="(aya{sv})",
+                         out_signature="(sossssssbay(aya{sv})ay)")
+    def LookupMount(self, spec):
+        return (":1.78", "/mount", "display", "stable", "application", "icon", "symbolic", "text",
+                True, dbus.ByteArray(os.fsencode(mount)+b"\0"), spec, dbus.ByteArray(b"/\0"))
+
+
 class Notifications(dbus.service.Object):
     @dbus.service.method("org.freedesktop.Notifications", in_signature="susssasa{sv}i",
                          out_signature="u")
@@ -103,13 +129,16 @@ class Notifications(dbus.service.Object):
         return 123
 
 
-objects = [Block(bus, base+"block_devices/files_2dtest"), Drive(bus, drive),
+names.append(dbus.service.BusName("org.gtk.vfs.Daemon", bus=bus, do_not_queue=True))
+objects = [Tracker(bus, "/org/gtk/vfs/mounttracker"), Block(bus, base+"block_devices/files_2dtest"), Drive(bus, drive),
            Portal(bus, "/org/freedesktop/portal/desktop"),
            Notifications(bus, "/org/freedesktop/Notifications")]
 thread = threading.Thread(target=loop.run, daemon=True)
 thread.start()
 with tempfile.TemporaryDirectory() as home:
-    env = dict(os.environ, HOME=home, XDG_STATE_HOME=home+"/state", PATH="/unavailable",
+    mount = Path(home)/"gvfs/smb-share:server=office,share=data"
+    (mount/"reports").mkdir(parents=True)
+    env = dict(os.environ, HOME=home, XDG_RUNTIME_DIR=home, XDG_STATE_HOME=home+"/state", PATH="/unavailable",
                DBUS_SYSTEM_BUS_ADDRESS=os.environ["DBUS_SESSION_BUS_ADDRESS"])
     def run(*args, code=0, program=exe):
         p = subprocess.run([program, *args], capture_output=True, env=env, text=True, timeout=6)
@@ -123,6 +152,7 @@ with tempfile.TemporaryDirectory() as home:
     run("--eject", node)
     run("--power-off", node)
     run("--mount", "/dev/../bad", code=1)
+    assert run("--connect", "smb://office/data/reports").strip() == str(mount/"reports")
     assert "Authentication failed" in run("--connect", "smb://denied/test", code=1)
     assert "disconnected" in run("--connect", "sftp://down/test", code=1)
     assert "handed" in run("--connect", "davs://test/share")
@@ -130,7 +160,7 @@ with tempfile.TemporaryDirectory() as home:
                 "ftp://example/", "smb://example/%00", "sftp://host/file#test"):
         assert "without credentials" in run("--connect", bad, code=1)
     run("--check-notification", program=driver)
-    assert calls == ["mount", "unmount", "eject", "power-off", "notification"], calls
+    assert calls == ["mount", "unmount", "eject", "power-off", "provider", "notification"], calls
     print("Passed private service mount, unmount, busy, eject, power off, provider handoff, "
           "authentication vs connection failure and notification throttling")
 loop.quit()
