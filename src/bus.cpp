@@ -88,10 +88,11 @@ long Bus::transfer(void *p, size_t n, bool send) {
     }
     return 0;
 }
-long Bus::connect(bool system, unsigned timeout) {
+long Bus::connect(bool system, unsigned timeout, View override_address) {
     deadline = now() + timeout;
     View address = env(system ? "DBUS_SYSTEM_BUS_ADDRESS" : "DBUS_SESSION_BUS_ADDRESS");
     Line path;
+    if (!override_address.empty()) address = override_address;
     if (address.empty()) {
         if (system)
             path.assign("/run/dbus/system_bus_socket");
@@ -136,7 +137,8 @@ long Bus::connect(bool system, unsigned timeout) {
     rc = call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "Hello", "",
               empty, result);
     if (rc) return rc;
-    if (result.signature != "s" || !result.body.str().starts_with(':') || !result.body.done())
+    unique.assign(result.body.str());
+    if (result.signature != "s" || !unique.view().starts_with(':') || !result.body.done())
         return -EBADMSG;
     return 0;
 }
@@ -180,14 +182,14 @@ long Bus::receive(Reply &reply) {
     reply.body = {wire.data + 16 + skip, length};
     return 0;
 }
-long Bus::call(View dest, View path, View iface, View method, View signature,
-               const Message &payload, Reply &reply, bool interactive) {
-    if (!payload.good || !path.starts_with('/')) return -EINVAL;
+long Bus::send(Byte kind, View dest, View path, View iface, View method, View signature,
+               const Message &payload, U32 returning, bool interactive) {
+    if (!payload.good || (!returning && !path.starts_with('/'))) return -EINVAL;
     auto &w = wire;
     w.used = 0;
     w.good = true;
     w.byte('l');
-    w.byte(1);
+    w.byte(kind);
     w.byte(interactive ? 4 : 0);
     w.byte(1);
     w.word(U32(payload.used));
@@ -202,16 +204,28 @@ long Bus::call(View dest, View path, View iface, View method, View signature,
         else
             w.str(value);
     };
-    add(1, "o", path);
-    add(2, "s", iface);
-    add(3, "s", method);
-    add(6, "s", dest);
+    if (returning) {
+        if (kind == 3) add(4, "s", method);
+        w.align(8);
+        w.byte(5);
+        w.sig("u");
+        w.word(returning);
+    } else {
+        add(1, "o", path);
+        add(2, "s", iface);
+        add(3, "s", method);
+    }
+    if (!dest.empty()) add(6, "s", dest);
     if (!signature.empty()) add(8, "g", signature);
     w.set(12, U32(w.used - 16));
     w.align(8);
     w.raw(payload.data, payload.used);
     if (!w.good) return -E2BIG;
-    if (auto rc = transfer(w.data, w.used, true)) return rc;
+    return transfer(w.data, w.used, true);
+}
+long Bus::call(View dest, View path, View iface, View method, View signature,
+               const Message &payload, Reply &reply, bool interactive) {
+    if (auto rc = send(1, dest, path, iface, method, signature, payload, 0, interactive)) return rc;
     for (unsigned i = 0; i < 64; i++) {
         if (auto rc = receive(reply)) return rc;
         if (reply.reply != serial) continue;

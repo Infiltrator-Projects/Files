@@ -119,11 +119,12 @@ U32 Display::atom(View name) {
     Byte response[32];
     return reply(response) && load(response + 4) == 0 ? load(response + 8) : 0;
 }
-bool Display::open(bool force, Surface &s, Exchange &clip) {
+bool Display::open(bool force, Surface &s, Exchange &clip, bool spoken) {
+    linear = spoken;
     View display = env("DISPLAY");
     if (force || display.empty()) {
         if (!terminal_init()) return false;
-        terminal_size(s);
+        if (!linear) terminal_size(s);
         return true;
     }
     if (display.starts_with("unix:")) display.remove_prefix(4);
@@ -386,7 +387,7 @@ bool Display::render(const Surface &s) {
 Event Display::next(int timeout, Surface &s) {
     if (tty) {
         int x = s.w, y = s.h;
-        terminal_size(s);
+        if (!linear) terminal_size(s);
         if (x != s.w || y != s.h) return {Redraw};
         return terminal_event(timeout);
     }

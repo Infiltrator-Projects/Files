@@ -105,12 +105,12 @@ bool Display::terminal_init() {
     raw.c_cc[VTIME] = 0;
     if (sys(__NR_ioctl, 0, TCSETS, &raw)) return false;
     tty = true;
-    print("\033[?1049h\033[?25l\033[?7l\033[?1000h\033[?1006h");
+    if (!linear) print("\033[?1049h\033[?25l\033[?7l\033[?1000h\033[?1006h");
     return true;
 }
 Display::~Display() {
     if (tty) {
-        print("\033[0m\033[?1006l\033[?1000l\033[?7h\033[?25h\033[?1049l");
+        if (!linear) print("\033[0m\033[?1006l\033[?1000l\033[?7h\033[?25h\033[?1049l");
         sys(__NR_ioctl, 0, TCSETS, saved);
     }
 }
@@ -164,8 +164,8 @@ Event Display::terminal_event(int timeout) {
     if (v.starts_with("[<") && v.back() == 'M') {
         View rest = part(v, 2, v.size() - 3);
         U64 b, x, y;
-        if (parse(field(rest, ';'), b) && parse(field(rest, ';'), x) && parse(rest, y) && x < 4096 &&
-            y < 4096)
+        if (parse(field(rest, ';'), b) && parse(field(rest, ';'), x) && parse(rest, y) &&
+            x < 4096 && y < 4096)
             return {b == 64   ? WheelUp
                     : b == 65 ? WheelDown
                               : Click,
@@ -209,7 +209,5 @@ Event Display::terminal_event(int timeout) {
     }
     return {};
 }
-void terminal_size(Surface &s) {
-    dimensions(s);
-}
+void terminal_size(Surface &s) { dimensions(s); }
 } // namespace files

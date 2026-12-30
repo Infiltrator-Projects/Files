@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "browser.hpp"
+#include "access.hpp"
 
 namespace files {
 using namespace os;
@@ -9,16 +10,17 @@ namespace {
 struct Window {
     Browser app;
     Display display;
+    Access access;
     bool present(bool terminal) {
         auto &screen = app.screen;
-        if (!display.open(terminal, screen, app.exchange)) return false;
+        if (!display.open(terminal, screen, app.exchange, access.spoken)) return false;
         screen.theme =
             infiltratr_theme_resolve(InfiltratrThemeMode(0), env("COLORFGBG").ends_with(";0"));
         for (int y = 0; y < screen.h; ++y)
             screen.bar(0, y, screen.w, Paint::Body);
         screen.draw(2, 1, "FILES", Paint::Heading);
         screen.draw(2, 3, "Opening workspace...", Paint::Muted);
-        return display.render(screen);
+        return access.spoken || display.render(screen);
     }
 };
 
@@ -33,9 +35,10 @@ struct Windows {
         rows[i] = nullptr;
         buffers[i].release();
     }
-    Window *create(unsigned i, bool tty, bool snapshot) {
+    Window *create(unsigned i, bool tty, bool snapshot, bool spoken = false) {
         if (i >= limit || rows[i] || !buffers[i].get(sizeof(Window))) return nullptr;
         rows[i] = ::new (buffers[i].p) Window{};
+        rows[i]->access.spoken = spoken;
         if (!snapshot && !rows[i]->present(tty)) discard(i);
         return rows[i];
     }
@@ -145,7 +148,9 @@ struct Windows {
                 app.poll();
                 if (app.running && app.redraw) {
                     app.paint();
-                    if (!window.display.render(app.screen)) app.running = false;
+                    if (window.access.spoken || app.screen.graphical) window.access.publish(app);
+                    if (!window.access.spoken && !window.display.render(app.screen))
+                        app.running = false;
                 }
                 if (app.running) {
                     auto event = window.display.next(0, app.screen);
@@ -171,13 +176,16 @@ struct Windows {
 };
 } // namespace
 int desktop(int argc, char **argv) {
-    bool tty = argc > 1 && View(argv[1]) == "--terminal";
-    bool snapshot = argc > 1 && View(argv[1]) == "--snapshot";
+    bool spoken = argc > 1 && View(argv[1]) == "--accessible";
+    bool tree = argc > 1 && View(argv[1]) == "--accessibility-tree";
+    bool tty = spoken || (argc > 1 && View(argv[1]) == "--terminal");
+    bool snapshot = tree || (argc > 1 && View(argv[1]) == "--snapshot");
     Windows windows;
     windows.independent = argc > 1 && View(argv[1]) == "--window";
-    auto root = windows.create(0, tty, snapshot);
+    auto root = windows.create(0, tty, snapshot, spoken);
     if (!root) {
-        print("Cannot create the Files window. Check memory and local X11 or terminal access.\n", 2);
+        print("Cannot create the Files window. Check memory and local X11 or terminal access.\n",
+              2);
         return 1;
     }
     auto &app = root->app;
@@ -189,7 +197,14 @@ int desktop(int argc, char **argv) {
             wait(nullptr, 0, 2);
         }
         app.paint();
-        app.screen.dump();
+        if (tree) {
+            Map data(sizeof(Tree));
+            if (!data.p) return 1;
+            auto &out = *::new (data.p) Tree{};
+            out.read(app);
+            out.dump();
+        } else
+            app.screen.dump();
         int rc = app.list().error ? 1 : 0;
         windows.discard(0);
         return rc;

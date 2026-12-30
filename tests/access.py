@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Keyboard transcript and an independent AT-SPI client on an isolated X server."""
+import os
+from pathlib import Path
+import pty
+import select
+import subprocess
+import sys
+import tempfile
+import time
+
+exe = Path(sys.argv[1]).resolve()
+
+
+def eventually(check):
+    stop = time.monotonic()+8
+    while time.monotonic() < stop:
+        result = check()
+        if result:
+            return result
+        time.sleep(0.08)
+    raise AssertionError(f"Timed out waiting for {check}")
+
+
+def terminal(directory, env):
+    tree = subprocess.check_output([exe, "--accessibility-tree", directory], env=env, text=True)
+    assert "button  Find" in tree and "status bar  2 items" in tree, tree
+    assert "list item  alpha, focused, selected" in tree and "2 of 2" in tree
+    master, slave = pty.openpty()
+    p = subprocess.Popen([exe, "--accessible", directory], env=env, stdin=slave, stdout=slave,
+                         stderr=slave)
+    def hear(needle):
+        text = bytearray()
+        limit = time.monotonic()+4
+        while time.monotonic() < limit and select.select([master], [], [], 0.3)[0]:
+            text.extend(os.read(master, 16384))
+            if needle in text:
+                break
+        assert b"\x1b" not in text and needle in text, (needle, text)
+    try:
+        hear(b"alpha, focused")
+        os.write(master, b"\x1b[B")
+        hear(b"beta, focused")
+        os.write(master, b"\x1b[18~")
+        hear(b"entry  New folder")
+        os.write(master, b"new-folder\r")
+        hear(b"new-folder, focused")
+        assert (directory/"new-folder").is_dir()
+        os.write(master, b"\x11")
+        assert p.wait(timeout=3) == 0
+        print("Passed control and row names, focus, no escape output and folder operation")
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        os.close(slave)
+        os.close(master)
+
+
+def desktop(directory, env):
+    import dbus
+    session = dbus.SessionBus()
+    address = session.call_blocking("org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus", "GetAddress",
+                                    "", (), timeout=6)
+    bridge = dbus.bus.BusConnection(address)
+    registry = ("org.a11y.atspi.Registry", "/org/a11y/atspi/accessible/root")
+    iface = "org.a11y.atspi.Accessible"
+    def call(node, method, sig="", args=(), interface=iface):
+        return bridge.call_blocking(*node, interface, method, sig, args, timeout=4)
+    def name(node):
+        return str(call(node, "Get", "ss", (iface, "Name"), "org.freedesktop.DBus.Properties"))
+    def named(nodes, title):
+        return next((n for n in nodes if name(n) == title), None)
+    def role(node):
+        return str(call(node, "GetRoleName"))
+    def children(node):
+        return call(node, "GetChildren")
+    def key(k):
+        subprocess.run(["xdotool", "key", k], check=True)
+        time.sleep(.25)
+    p = subprocess.Popen([exe, directory], env=dict(env, GDK_SCALE="1", GDK_DPI_SCALE="1.50"))
+    try:
+        app = eventually(lambda: named(children(registry), "Files"))
+        assert role(app) == "application"
+        frame = children(app)[0]
+        assert role(frame) == "frame"
+        def listing():
+            return next((n for n in children(frame) if role(n) == "list"), None)
+        group = eventually(listing)
+        alpha = eventually(lambda: named(children(group), "alpha"))
+        assert role(alpha) == "list item" and int(call(alpha, "GetState")[0]) & (1 << 12)
+        assert role(named(children(frame), "Find")) == "button"
+        assert any(role(n) == "status bar" for n in children(frame))
+        win = subprocess.check_output(["xdotool", "search", "--onlyvisible", "--name", "^Files$"],
+                                      text=True).splitlines()[0]
+        subprocess.run(["xdotool", "windowfocus", "--sync", win], check=True)
+        key("Down")
+        beta = named(children(group), "beta")
+        assert int(call(beta, "GetState")[0]) & (1 << 12)
+        key("F7")
+        dialog = eventually(lambda: named(children(frame), "New folder"))
+        assert role(dialog) == "dialog" and role(children(dialog)[0]) == "entry"
+        key("Escape")
+        key("ctrl+q")
+        assert p.wait(timeout=4) == 0
+        print("Passed live AT-SPI registry, application, controls, focused rows, dialog and status at 150%")
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+
+
+with tempfile.TemporaryDirectory() as temp:
+    base = Path(temp)
+    folder = base/"data"
+    folder.mkdir()
+    for n in ("alpha", "beta"):
+        (folder/n).touch()
+    env = dict(os.environ, HOME=temp, XDG_CONFIG_HOME=temp+"/config",
+               XDG_STATE_HOME=temp+"/state", XDG_DATA_HOME=temp+"/resources")
+    (desktop if "--desktop" in sys.argv else terminal)(folder, env)

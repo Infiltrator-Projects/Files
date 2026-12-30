@@ -31,7 +31,7 @@ jobs:
       - name: Provision the isolated display test
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip dbus-x11 python3-dbus python3-gi fonts-dejavu-core
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip dbus-x11 python3-dbus python3-gi fonts-dejavu-core at-spi2-core
       - name: Verify independent text scaling and font selection
         run: |
           env -u GDK_SCALE -u GDK_DPI_SCALE -u QT_SCALE_FACTOR build/portable/driver --check-font
@@ -43,6 +43,10 @@ jobs:
           XDG_DATA_HOME=$root env -u GDK_SCALE -u GDK_DPI_SCALE -u QT_SCALE_FACTOR build/portable/driver --check-font
       - name: Exercise device, network and notification requests on a private session bus
         run: dbus-run-session -- /usr/bin/python3 tests/desktop.py build/portable/files build/portable/driver
+      - name: Verify the terminal transcript and the live AT-SPI registry
+        run: |
+          python3 tests/access.py build/portable/files
+          xvfb-run -a dbus-run-session -- /usr/bin/python3 tests/access.py build/portable/files --desktop
       - name: Exercise the actual desktop executable
         run: xvfb-run -a bash tests/display.sh build/portable/files
       - name: Train and verify the native package

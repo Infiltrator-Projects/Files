@@ -56,7 +56,10 @@ struct Bus {
     Message wire;
     U32 serial{};
     U64 deadline{};
-    long connect(bool system, unsigned timeout = 5000);
+    Name unique;
+    long connect(bool system, unsigned timeout = 5000, View override_address = {});
+    long send(Byte kind, View destination, View path, View interface, View method, View signature,
+              const Message &payload, U32 returning = 0, bool interactive = false);
     long call(View destination, View path, View interface, View method, View signature,
               const Message &payload, Reply &reply, bool interactive = false);
     long receive(Reply &reply);

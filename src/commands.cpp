@@ -26,6 +26,8 @@ int command(int argc, char **argv) {
     auto path = [&](int i, bool item = false) { return argument(cwd_path, arg(i), item); };
     if (arg(1) == "--help") {
         print("Files [PATH | file:///URI ...]\n"
+              "  --accessible [PATH]          Line-oriented keyboard interface for screen readers\n"
+              "  --accessibility-tree [PATH]   Inspect names, roles and states\n"
               "  --terminal [PATH]            Keyboard interface\n"
               "  --snapshot [PATH]            Render the browser as text\n"
               "  --list [PATH] [--all]       Browse a folder\n"
