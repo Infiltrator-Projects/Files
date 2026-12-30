@@ -111,6 +111,45 @@ int interaction(int argc, char **argv) {
     mounts.count = 2;
     auto cwd = os::cwd();
     {
+        auto bridge = join(cwd, "phone-bridge");
+        auto phone = join(bridge, "mtp:host=Pixel_7a");
+        auto camera = join(bridge, "gphoto2:host=Camera");
+        auto unrelated = join(bridge, "smb-share:server=example");
+        auto alias = join(bridge, "mtp:host=untrusted");
+        for (auto path : {bridge, phone, camera, unrelated})
+            expect(os::private_dir(path), "phone mount fixture");
+        expect(!os::sys(__NR_symlinkat, phone.c(), AT_FDCWD, alias.c()), "phone alias");
+        Path record("20 2 0:93 / ");
+        // The disposable workspace can have spaces in the parent name.
+        for (char c : bridge.view()) {
+            if (c == ' ')
+                record.add("\\040");
+            else
+                record.ch(c);
+        }
+        record.add(" rw - fuse.gvfsd-fuse gvfsd-fuse rw");
+        mounts.parse(record);
+        Phones found;
+        mounts.discover(found);
+        expect(found.count == 2 && !found.clipped && mounts.publish(found) && mounts.count == 5 &&
+                   mounts.containing(phone)->portable && mounts.containing(phone)->removable &&
+                   !mounts.containing(camera)->remote && !mounts.containing(alias)->portable &&
+                   mounts.containing(unrelated)->remote && !mounts.publish(found),
+               "GVFS phone, camera and isolated bridge");
+        expect(os::sys(__NR_unlinkat, AT_FDCWD, phone.c(), AT_REMOVEDIR) == 0, "phone removal");
+        mounts.discover(found);
+        expect(mounts.publish(found) && mounts.count == 4 && mounts.containing(phone)->remote &&
+                   mounts.containing(camera)->portable,
+               "removed phone disappears without dropping camera");
+        expect(os::sys(__NR_unlinkat, AT_FDCWD, alias.c(), 0) == 0, "remove phone fixture");
+        for (auto path : {camera, unrelated, bridge})
+            expect(os::sys(__NR_unlinkat, AT_FDCWD, path.c(), AT_REMOVEDIR) == 0, "remove fixture");
+        mounts.count = 2;
+        expect(!mounts.publish(found) && mounts.count == 2,
+               "late scan cannot revive a missing bridge");
+        std::puts("Passed mounted MTP and PTP discovery, disappearance and stale scan refusal");
+    }
+    {
         Text<32768> devices;
         auto attrs = join(cwd, "devices");
         auto aliases = join(cwd, "aliases");

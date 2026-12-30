@@ -8,7 +8,13 @@ struct Volume {
     Text<32> device;
     bool named{};
     Line prefix;
-    bool remote{}, read_only{}, removable{};
+    bool remote{}, read_only{}, removable{}, portable{}, virtual_child{};
+};
+struct Phones {
+    static constexpr unsigned limit = 16;
+    Path root[limit];
+    unsigned count{};
+    bool clipped{};
 };
 struct Volumes {
     static constexpr unsigned limit = 128;
@@ -18,6 +24,10 @@ struct Volumes {
     bool clipped{};
     void parse(View line);
     bool scan();
+    bool has_bridge() const;
+    void discover(Phones &out) const;
+    bool publish(const Phones &available);
+    bool portable_path(View path) const;
     void label_volumes(View aliases = "/dev/disk/by-label");
     bool report_devices(Text<32768> &out, View root = "/sys/class/block",
                         View aliases = "/dev/disk/by-label") const;

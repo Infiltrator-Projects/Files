@@ -82,7 +82,7 @@ struct Outcome {
         else
             additional = p;
     }
-    bool uncertain{}, metadata_failure{};
+    bool uncertain{}, metadata_failure{}, portable_failure{};
     long cleanup_error{};
 };
 struct Channel {

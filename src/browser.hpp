@@ -72,6 +72,13 @@ struct Browser {
         ~SystemPolicy() { os::retire_reader(reader); }
     } system_policy;
     void refresh_policy();
+    struct PortableReader {
+        Shared result;
+        long reader{};
+        U64 deadline{}, next{};
+        ~PortableReader() { os::retire_reader(reader); }
+    } portable_reader;
+    void refresh_phones();
     bool visible[7]{};
     void check_places();
     Surface screen;

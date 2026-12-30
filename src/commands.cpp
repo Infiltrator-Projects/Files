@@ -236,6 +236,9 @@ int command(int argc, char **argv) {
     if (arg(1) == "--volumes") {
         Volumes table;
         if (!table.scan()) return error("Cannot read the mount table.");
+        Phones phones;
+        table.discover(phones);
+        table.publish(phones);
         for (unsigned i = 0; i < table.count; ++i) {
             auto &v = table.rows[i];
             Text<16384> line;

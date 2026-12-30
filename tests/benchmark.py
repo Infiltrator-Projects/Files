@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Matched, warm-cache operation timings. No thresholds on shared runners."""
 import os
+import shutil
 from pathlib import Path
 import statistics
 import subprocess
@@ -10,7 +11,7 @@ import time
 
 
 def measure(root, programs):
-    cases = ("exact", "content", "copy")
+    cases = ("exact", "content", "copy", "bulk", "tree")
     samples = {(case, name): [] for case in cases for name in programs}
     needle = "unique-reference-2026"
     source = root / "inputs"
@@ -24,6 +25,18 @@ def measure(root, programs):
     match.write_text(needle + "\n")
     payload = root / "fixture.bin"
     payload.write_bytes(bytes(range(256)) * 65536)
+    bulk = root / "bulk.bin"
+    with bulk.open("wb") as stream:
+        for _ in range(64):
+            stream.write(bytes(range(256)) * 4096)
+    tree = root / "tree"
+    tree.mkdir()
+    for i in range(4):
+        sub = tree / str(i)
+        sub.mkdir()
+        for j in range(12):
+            (sub / str(j)).write_bytes(bytes([i, j])*6144)
+    copies = {"copy": payload, "bulk": bulk, "tree": tree}
     for name in programs:
         (root / name / "destination").mkdir(parents=True)
     for iteration in range(7):
@@ -35,8 +48,8 @@ def measure(root, programs):
                 env = dict(os.environ, HOME=str(home), XDG_CONFIG_HOME=str(home / "config"),
                            XDG_STATE_HOME=str(home / "state"), XDG_DATA_HOME=str(home / "data"),
                            XDG_CACHE_HOME=str(home / "cache"), LC_ALL="C.UTF-8")
-                if case == "copy":
-                    args = ["--file", "copy", payload, destination]
+                if case in copies:
+                    args = ["--file", "copy", copies[case], destination]
                 else:
                     query = "=marked.txt" if case == "exact" else "text:" + needle
                     args = ["--find", source, query]
@@ -44,9 +57,17 @@ def measure(root, programs):
                 result = subprocess.run([programs[name], *args], env=env, cwd=home, timeout=45,
                                         check=True, stdout=subprocess.PIPE)
                 elapsed = (time.perf_counter_ns() - start) / 1e6
-                if case == "copy":
-                    target = destination / payload.name
-                    if target.read_bytes() != payload.read_bytes():
+                if case == "tree":
+                    target = destination / tree.name
+                    def contents(folder):
+                        return {p.relative_to(folder): None if p.is_dir() else p.read_bytes()
+                                for p in folder.rglob("*")}
+                    if contents(tree) != contents(target):
+                        raise RuntimeError(f"{name} tree differs")
+                    shutil.rmtree(target)
+                elif case in copies:
+                    target = destination / copies[case].name
+                    if target.read_bytes() != copies[case].read_bytes():
                         raise RuntimeError(f"{name} copy differs")
                     target.unlink()
                 elif result.stdout.splitlines() != [os.fsencode(match)]:
@@ -54,7 +75,7 @@ def measure(root, programs):
                 if iteration:
                     samples[case, name].append(elapsed)
     print("Warm medians, six alternating runs, including process start. "
-          "Search covers 2001 files. Copy covers 16 MiB.")
+          "Search covers 2001 files. Copy covers 16 MiB, bulk 64 MiB, tree 48 files in 4 folders.")
     for (case, name), timings in samples.items():
         print(f"Timing {case:7} {name:8} {statistics.median(timings):.2f} ms "
               f"(range {min(timings):.2f} to {max(timings):.2f})")

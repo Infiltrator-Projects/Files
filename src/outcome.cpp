@@ -31,6 +31,8 @@ Text<32768> failure_report(Op op, const Outcome &r, unsigned planned) {
         out.add(tr("\nDestination published. Check both locations before retrying."));
     else if (r.uncertain)
         out.add(tr("\nInspect the source and destination."));
+    if (r.portable_failure && r.error != -ENOLINK)
+        out.add(tr("\nPortable device transfer failed. Check whether it disconnected."));
     if (r.metadata_failure)
         out.add(tr("\nCannot preserve source metadata. Check timestamps, permissions, owner, ACLs "
                    "and attributes."));

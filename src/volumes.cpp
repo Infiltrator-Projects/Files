@@ -61,8 +61,11 @@ void Volumes::parse(View line) {
     bool network = kind == "cifs" || kind == "smb3" || kind == "nfs" || kind == "nfs4" ||
                    kind == "fuse.sshfs" || kind == "fuse.davfs" || kind == "davfs" ||
                    kind == "fuse.gvfsd-fuse" || kind == "fuse.rclone";
-    bool portable = kind == "fuse.jmtpfs" || kind == "fuse.simple-mtpfs" || kind == "fuse.mtpfs" ||
-                    kind == "fuse.gphotofs";
+    bool portable =
+        kind == "fuse.jmtpfs" || kind == "fuse.simple-mtpfs" || kind == "fuse.mtpfs" ||
+        kind == "fuse.gphotofs" || kind == "fuse.go-mtpfs" || kind == "fuse.aft-mtp-mount" ||
+        (kind == "fuse" && (source.view() == "jmtpfs" || source.view() == "simple-mtpfs" ||
+                            source.view() == "go-mtpfs"));
     if (path.view() != "/" && !network && !portable &&
         !(source.view().starts_with("/dev/") && subtree == "/") &&
         !path.view().starts_with("/media/") && !path.view().starts_with("/run/media/") &&
@@ -82,6 +85,7 @@ void Volumes::parse(View line) {
     r.device.assign(dev);
     if (source.view().starts_with("/dev/")) r.node.assign(base(source));
     r.remote = network;
+    r.portable = portable;
     r.read_only = flag(options, "ro") || flag(word(), "ro");
     r.removable = portable || (!network && removable(dev));
     r.label.assign(path.view() == "/" ? View("Computer") : base(path));
@@ -130,6 +134,92 @@ bool Volumes::scan() {
     if (got < 0 || line.used) clipped = true;
     label_volumes();
     return count != 0;
+}
+namespace {
+bool phone_name(View name) {
+    auto prefix = name.starts_with("mtp:host=") ? 9u : name.starts_with("gphoto2:host=") ? 13u : 0u;
+    if (!prefix || name.size() <= prefix || !leaf(name) || !valid_utf8(name)) return false;
+    for (char c : name)
+        if (Byte(c) < 32 || Byte(c) == 127) return false;
+    return true;
+}
+} // namespace
+bool Volumes::has_bridge() const {
+    for (unsigned i = 0; i < count; ++i)
+        if (rows[i].type.view() == "fuse.gvfsd-fuse") return true;
+    return false;
+}
+bool Volumes::portable_path(View path) const {
+    auto volume = containing(path);
+    if (!volume) return false;
+    if (volume->portable) return true;
+    if (volume->type.view() != "fuse.gvfsd-fuse") return false;
+    auto rest = part(path, volume->root.used + 1);
+    return phone_name(field(rest, '/'));
+}
+void Volumes::discover(Phones &out) const {
+    out.count = 0;
+    out.clipped = false;
+    for (unsigned i = 0; i < count; ++i) {
+        if (rows[i].type.view() != "fuse.gvfsd-fuse") continue;
+        Directory dir(directory(rows[i].root));
+        View child;
+        unsigned visited = 0;
+        while (dir.next(child)) {
+            if (++visited > 1024) {
+                out.clipped = true;
+                break;
+            }
+            if (!phone_name(child)) continue;
+            Info id{};
+            if (info(dir.fd.n, child.data(), id) || !folder(id)) continue;
+            if (out.count == Phones::limit) {
+                out.clipped = true;
+                return;
+            }
+            auto path = join(rows[i].root, child);
+            if (path.empty()) {
+                out.clipped = true;
+                continue;
+            }
+            out.root[out.count++] = path;
+        }
+        if (dir.error) out.clipped = true;
+    }
+}
+bool Volumes::publish(const Phones &available) {
+    // Synthetic rows are always appended. A bridge can vanish while its
+    // isolated reader is active. Never resurrect an unmounted parent.
+    unsigned first = count;
+    while (first && rows[first - 1].virtual_child) --first;
+    unsigned old = count;
+    count = first;
+    bool different = false;
+    if (available.clipped) clipped = true;
+    for (unsigned i = 0; i < available.count; ++i) {
+        const auto &path = available.root[i];
+        auto host = containing(parent(path));
+        if (!host || host->type.view() != "fuse.gvfsd-fuse" || parent(path) != host->root.view() ||
+            !phone_name(base(path)))
+            continue;
+        if (count == limit) {
+            clipped = true;
+            break;
+        }
+        auto &r = rows[count];
+        if (count >= old || r.root.view() != path.view()) different = true;
+        r = {};
+        r.root = path;
+        r.removable = r.portable = r.virtual_child = true;
+        r.read_only = host->read_only;
+        r.device = host->device;
+        auto raw = base(path);
+        bool camera = raw.starts_with("gphoto2:");
+        r.type.assign(camera ? "gphoto2" : "mtp");
+        r.label.assign(camera ? "PTP " : "MTP ").add(part(raw, raw.find('=') + 1));
+        ++count;
+    }
+    return different || old != count;
 }
 bool Volumes::changed() {
     if (!watch) return false;

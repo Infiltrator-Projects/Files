@@ -9,7 +9,8 @@ using namespace os;
 bool Browser::image_allowed(View file) const {
     if (!screen.graphical || !state.image_policy) return false;
     auto volume = volumes.containing(file);
-    return state.image_policy == 2 || (volume && !volume->remote && !volumes.clipped);
+    return state.image_policy == 2 ||
+           (volume && !volume->remote && !volume->portable && !volumes.clipped);
 }
 void Browser::check_places() {
     for (unsigned i = 0; i < 7; ++i) {
@@ -38,6 +39,11 @@ void Browser::init(int argc, char **argv, int start_index, bool snapshot) {
     special[6] = trash_folder();
     user_folders(special);
     volumes.scan();
+    if (snapshot && volumes.has_bridge()) {
+        Phones phones;
+        volumes.discover(phones);
+        volumes.publish(phones);
+    }
     presentation.load();
     system_policy.dark = env("COLORFGBG").ends_with(";0");
     check_places();
@@ -231,10 +237,46 @@ void Browser::refresh_policy() {
     }
     if (s.reader < 0) s.reader = 0;
 }
+void Browser::refresh_phones() {
+    auto &task = portable_reader;
+    auto tick = now();
+    if (task.reader) {
+        int code{};
+        long done = sys(__NR_wait4, task.reader, &code, 1, 0);
+        if (done == task.reader && !code) {
+            if (volumes.publish(*reinterpret_cast<Phones *>(task.result.data))) {
+                down = 0;
+                check_places();
+                redraw = true;
+            }
+        } else if (done == 0 || done == -EINTR) {
+            if (tick < task.deadline) return;
+            retire_reader(task.reader);
+            if (volumes.publish(Phones{})) {
+                down = 0;
+                redraw = true;
+            }
+        }
+        task.reader = 0;
+        task.result.release();
+    }
+    if (!running || tick < task.next) return;
+    task.next = tick + 2500;
+    if (!volumes.has_bridge() || !reap_readers() || !task.result.allocate(sizeof(Phones))) return;
+    task.deadline = tick + 1800;
+    task.reader = sys(__NR_fork);
+    if (!task.reader) {
+        auto &out = *::new (task.result.data) Phones{};
+        volumes.discover(out);
+        quit(0);
+    }
+    if (task.reader < 0) task.reader = 0;
+}
 void Browser::poll() {
     refresh_policy();
     reap_readers();
     finish_jump();
+    refresh_phones();
     if (images.collect()) redraw = true;
     if (dialog == Dialog::Devices && now() >= devices_due) {
         volumes.scan();
@@ -256,6 +298,7 @@ void Browser::poll() {
         }
     }
     if (volumes.changed()) {
+        portable_reader.next = 0;
         check_places();
         redraw = true;
         down = 0;

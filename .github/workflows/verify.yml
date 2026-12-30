@@ -99,7 +99,7 @@ jobs:
       - name: Provision a private desktop for accessibility and credential tests
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool dbus-x11 python3-dbus python3-gi at-spi2-core orca speech-dispatcher speech-dispatcher-espeak-ng gnome-keyring libsecret-tools
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool dbus-x11 python3-dbus python3-gi at-spi2-core orca speech-dispatcher speech-dispatcher-espeak-ng pulseaudio pulseaudio-utils gnome-keyring libsecret-tools
       - name: Exercise the desktop broker with an isolated Secret Service
         run: |
           scratch=$(mktemp -d)
@@ -109,7 +109,14 @@ jobs:
             /usr/bin/python3 -u tests/desktop.py build/portable/files build/portable/driver --keyring'
       - name: Check Orca output for navigation and operation progress
         if: success() || failure()
-        run: xvfb-run -a dbus-run-session -- /usr/bin/python3 -u tests/reader.py build/portable/files
+        run: |
+          scratch=$(mktemp -d)
+          trap 'rm -rf -- "$scratch"' EXIT
+          env XDG_RUNTIME_DIR="$scratch" HOME="$scratch" xvfb-run -a dbus-run-session -- bash -ec '
+            pulseaudio -n --start --exit-idle-time=-1 --load="module-native-protocol-unix" --load="module-null-sink sink_name=reader"
+            pactl list short sinks
+            /usr/bin/python3 -u tests/reader.py build/portable/files
+            pulseaudio -k'
   filesystems:
     if: github.event_name == 'push'
     runs-on: ubuntu-24.04

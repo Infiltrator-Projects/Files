@@ -2,6 +2,7 @@
 #include "language.hpp"
 #include "storage.hpp"
 #include "schedule.hpp"
+#include "volumes.hpp"
 #include <new>
 namespace files {
 using namespace os;
@@ -39,6 +40,8 @@ View describe(long status) {
     case ECONNRESET:
     case ETIMEDOUT:
         return "Network location disconnected or timed out";
+    case ENOLINK:
+        return "Portable device disconnected";
     case ENODEV:
     case ENXIO:
     case ENOMEDIUM:
@@ -352,7 +355,8 @@ struct Buffers {
         }
         if (!folder(s) && !regular(s)) return -EOPNOTSUPP;
         auto from = openat(a_dir, src);
-        if (!from || !inspect(from.n, ident) || !stable(ident, s)) return -ESTALE;
+        if (!from) return from.n;
+        if (!inspect(from.n, ident) || !stable(ident, s)) return -ESTALE;
         if (!verify && folder(s) && (rc = sys(__NR_mkdirat, b_dir, dest, 0700))) return rc;
         if (!contents_only && !verify && regular(s) && s.st_nlink > 1) {
             for (unsigned i = 0; i < saved; ++i)
@@ -1144,6 +1148,20 @@ Outcome perform(const Request &input, Channel &progress, View password) {
         result.error = perform_one(request.items[index], p, request, progress, result, buffer,
                                    password, intent.stage_name());
         if (!result.error && result.cleanup_error) result.error = result.cleanup_error;
+        if (result.error == -ENODEV || result.error == -ENOTCONN || result.error == -ECONNRESET ||
+            result.error == -ESHUTDOWN || result.error == -ENXIO || result.error == -EIO ||
+            result.error == -ESTALE) {
+            Map memory_for_volumes(sizeof(Volumes));
+            if (memory_for_volumes.p) {
+                auto &volumes = *::new (memory_for_volumes.p) Volumes{};
+                if (volumes.scan() && (volumes.portable_path(result.source) ||
+                                       volumes.portable_path(result.target))) {
+                    result.portable_failure = true;
+                    if (result.error != -EIO && result.error != -ESTALE) result.error = -ENOLINK;
+                }
+                volumes.~Volumes();
+            }
+        }
         result.metadata_failure = buffer.metadata_failure;
         if (!result.error) ++result.completed;
         __atomic_store_n(&progress.completed, progress.offset + result.completed + result.skipped,

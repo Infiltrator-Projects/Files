@@ -20,6 +20,8 @@ cp "$(command -v jmtpfs)" root/bin/jmtpfs
 for lib in $(ldd root/bin/jmtpfs | awk '$2=="=>" && $3~/^\//{print $3} $1~/^\//{print $1}'); do
     cp -L --parents "$lib" root
 done
+# libmtp needs the guest glibc UCS-2 converters. They are VM test data.
+cp -a --parents /usr/lib/x86_64-linux-gnu/gconv root
 printf 'root:x:0:0:root:/home:/bin/sh\n' >root/etc/passwd
 printf 'root:x:0:\n' >root/etc/group
 ln -s /proc/mounts root/etc/mtab
