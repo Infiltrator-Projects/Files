@@ -73,7 +73,21 @@ album=${small%/*}
 /files --file copy --contents "$small" /tmp/import
 cmp "$small" /tmp/import/picture.txt
 echo "Passed virtual MTP phone enumeration and import"
-interrupt phone "$album/capture.bin" /tmp/import rchar
+# A provider is allowed to cache an entire object before satisfying the
+# first read. Synchronise removal to the first read on the actual MTP
+# backing file in the test harness, not to a read of that private cache.
+export XDG_STATE_HOME=/tmp/phone-transfer
+echo "START PHONE READ"
+sleep 1
+if /files --file copy --contents "$album/capture.bin" /tmp/import >/tmp/result 2>/tmp/error; then
+    echo "Unexpected commit after phone removal"; exit 1
+else
+    rc=$?
+fi
+cat /tmp/error
+test "$rc" = 1
+test ! -e /tmp/import/capture.bin
+echo "Passed virtual phone loss during an MTP object read"
 # Use separate, blank, removable devices with distinct sizes. The system
 # bus, udev and UDisks2 all live inside the test guest.
 export PATH=/usr/bin:/bin

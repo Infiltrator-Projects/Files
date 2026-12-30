@@ -2,6 +2,9 @@
 """Disconnect only explicitly named virtual devices when the guest signals an active transfer."""
 from pathlib import Path
 import socket
+import ctypes
+import os
+import select
 import json
 import subprocess
 import sys
@@ -46,6 +49,18 @@ try:
         for data in vm.stdout:
             line = data.decode(errors="replace").strip()
             print(line[:320])
+            if line == "START PHONE READ":
+                libc = ctypes.CDLL(None, use_errno=True)
+                notify = libc.inotify_init1(os.O_CLOEXEC)
+                assert notify >= 0 and libc.inotify_add_watch(notify, b"phone/DCIM/capture.bin", 1) >= 0
+                try:
+                    assert select.select([notify], [], [], 25)[0], "No MTP payload reached the guest"
+                    os.read(notify, 4096)
+                    command("device_del", id="phone")
+                    requested.add("phone")
+                    print("Removed the active MTP endpoint")
+                finally:
+                    os.close(notify)
             if line == "ADD BLANK USB DISKS":
                 for name in ("eject", "power"):
                     command("device_add", driver="usb-storage", bus="controller.0", id=name,

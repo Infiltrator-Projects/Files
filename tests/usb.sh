@@ -38,12 +38,12 @@ for lib in "${plugins[@]}"; do cp -L --parents "$lib" root; done
 while read -r lib; do
     cp -L --parents "$lib" root
 done < <(ldd root/bin/udisksd root/bin/systemd-udevd root/usr/bin/* "${plugins[@]}" |
-    awk '$2=="=>" && $3~/^\//{print $3} $1~/^\//{print $1}' | sort -u)
+    awk '$2=="=>" && $3~/^\//{print $3} NF>1 && $1~/^\//{print $1}' | sort -u)
 mkdir -p root/lib root/usr/share/misc
 cp -L /usr/share/misc/magic.mgc root/usr/share/misc/
 ln -s ../usr/lib/udev root/lib/udev
 ln -s ../run root/var/run
-for lib in $(ldd root/bin/jmtpfs | awk '$2=="=>" && $3~/^\//{print $3} $1~/^\//{print $1}'); do
+for lib in $(ldd root/bin/jmtpfs | awk '$2=="=>" && $3~/^\//{print $3} NF>1 && $1~/^\//{print $1}'); do
     cp -L --parents "$lib" root
 done
 # libmtp needs the guest glibc UCS-2 converters. They are VM test data.
