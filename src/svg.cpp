@@ -113,8 +113,9 @@ struct Tag {
             if (s.find(quote) == View::npos) return false;
             auto value = trim(field(s, quote));
             space(s);
-            if (k == "href" || k == "xlink:href" || k.starts_with("on") || k == "clip-path" ||
-                k == "mask" || k == "filter")
+            if (((k == "href" || k == "xlink:href") &&
+                 (!value.starts_with("#") || value.size() < 2)) ||
+                k.starts_with("on"))
                 return false;
             fields[used++] = {k, value};
         }
@@ -124,6 +125,19 @@ struct Tag {
         for (unsigned i = 0; i < used; ++i)
             if (fields[i].key == k) return fields[i].value;
         return {};
+    }
+    View link() const {
+        auto v = get("href");
+        if (v.empty()) v = get("xlink:href");
+        return part(v, 1);
+    }
+    View styled(View key) const {
+        View value = get(key), text = get("style");
+        while (!text.empty()) {
+            auto row = field(text, ';');
+            if (trim(field(row, ':')) == key) value = trim(row);
+        }
+        return value;
     }
     bool dimension(View k, double &value, double relative = 0) const {
         auto v = get(k);
@@ -138,6 +152,27 @@ struct Point {
     bool read(View &s) { return number(s, x) && number(s, y); }
     bool bounded() const { return x >= -1e7 && x <= 1e7 && y >= -1e7 && y <= 1e7; }
 };
+// Reduce the angle before evaluating sine so even rotations of large
+// coordinates stay well below one subpixel at thumbnail resolution.
+double sine(double degrees) {
+    degrees -= 360 * int(degrees / 360);
+    if (degrees > 180) degrees -= 360;
+    if (degrees < -180) degrees += 360;
+    if (degrees > 90) degrees = 180 - degrees;
+    if (degrees < -90) degrees = -180 - degrees;
+    double t = degrees * 0.017453292519943295, term = t, result = t;
+    for (int n = 2; n <= 18; n += 2) {
+        term *= -t * t / (n * (n + 1));
+        result += term;
+    }
+    return result;
+}
+double root_of(double square) {
+    if (square <= 0) return 0;
+    double root;
+    __asm__("sqrtsd %1, %0" : "=x"(root) : "x"(square));
+    return root;
+}
 struct Matrix {
     Point x{1, 0}, y{0, 1}, origin{};
     Point map(Point p) const { return x * p.x + y * p.y + origin; }
@@ -149,6 +184,14 @@ struct Matrix {
             Matrix m;
             if (fn == "matrix") {
                 if (!m.x.read(args) || !m.y.read(args) || !m.origin.read(args)) return false;
+            } else if (fn == "rotate") {
+                double angle;
+                Point centre;
+                if (!number(args, angle) || (!trim(args).empty() && !centre.read(args)))
+                    return false;
+                m.x = {sine(90 - angle), sine(angle)};
+                m.y = {-m.x.y, m.x.x};
+                m.origin = centre - m.map(centre);
             } else if (fn == "scale" || fn == "translate") {
                 double a, b = 0;
                 if (!number(args, a)) return false;
@@ -172,13 +215,79 @@ struct Matrix {
         return true;
     }
 };
+struct Sheet {
+    struct Rule {
+        View selector, properties;
+    };
+    Rule entries[128];
+    size_t count{}, used{};
+    bool read(View text) {
+        if (text.size() > 32768 - used || text.find('@') != View::npos ||
+            text.find("url(") != View::npos)
+            return false;
+        used += text.size();
+        if (text.starts_with("<![CDATA[") && text.ends_with("]]>"))
+            text = part(text, 9, text.size() - 12);
+        while (!trim(text).empty()) {
+            text = trim(text);
+            if (text.starts_with("/*")) {
+                auto end = text.find("*/");
+                if (end == View::npos) return false;
+                text.remove_prefix(end + 2);
+                continue;
+            }
+            auto selectors = field(text, '{');
+            if (text.find('}') == View::npos) return false;
+            auto props = field(text, '}');
+            while (!selectors.empty()) {
+                auto key = trim(field(selectors, ','));
+                if (key.empty() || key.size() > 128 || count == 128) return false;
+                entries[count++] = {key, props};
+            }
+        }
+        return true;
+    }
+    static bool matches(const Tag &t, View selector, unsigned priority) {
+        if (selector[0] == '#') return priority == 2 && part(selector, 1) == t.get("id");
+        if (selector[0] != '.') return priority == 0 && (selector == "*" || selector == t.name);
+        if (priority != 1) return false;
+        auto names = trim(t.get("class"));
+        while (!names.empty()) {
+            auto end = names.find_first_of(" \r\n\t");
+            if (part(selector, 1) == part(names, 0, end)) return true;
+            if (end == View::npos) break;
+            names = trim(part(names, end));
+        }
+        return false;
+    }
+};
+View local_ref(View s) {
+    if (!s.starts_with("url(#") || !s.ends_with(")") || s.size() < 7) return {};
+    return part(s, 5, s.size() - 6);
+}
 struct Style {
+    U64 clips{};
+    View ramp, stroke_ramp;
     Matrix matrix;
-    U32 fill = 0xff000000, stroke{};
+    U32 fill = 0xff000000, stroke{}, current = 0xff000000;
+    bool fill_current{}, stroke_current{};
     double opacity = 1, fill_opacity = 1, stroke_opacity = 1, thickness = 1;
     bool even{};
     bool property(View k, View v) {
-        if (k == "fill" || k == "stroke") return paint(v, k == "fill" ? fill : stroke);
+        if (v == "inherit") return true;
+        if (k == "color") return v == "currentColor" || paint(v, current);
+        if (k == "fill" || k == "stroke") {
+            auto &use_current = k == "fill" ? fill_current : stroke_current;
+            auto &gradient = k == "fill" ? ramp : stroke_ramp;
+            gradient = local_ref(v);
+            if (!gradient.empty()) {
+                use_current = false;
+                (k == "fill" ? fill : stroke) = 0xff000000;
+                return true;
+            }
+            use_current = v == "currentColor" || v == "currentcolor";
+            return use_current || paint(v, k == "fill" ? fill : stroke);
+        }
         if (k == "fill-rule") {
             even = v == "evenodd";
             return even || v == "nonzero";
@@ -194,16 +303,27 @@ struct Style {
         if ((k == "display" && v == "none") || (k == "visibility" && v == "hidden")) opacity = 0;
         return true;
     }
-    bool apply(const Tag &t) {
-        if (!matrix.transform(t.get("transform"))) return false;
-        for (unsigned i = 0; i < t.used; ++i)
-            if (!property(t.fields[i].key, t.fields[i].value)) return false;
-        auto css = t.get("style");
+    bool declarations(View css) {
         while (!css.empty()) {
             auto row = field(css, ';');
             auto k = trim(field(row, ':'));
             if (!property(k, trim(row))) return false;
         }
+        return true;
+    }
+    bool apply(const Tag &t, const Sheet &sheet) {
+        if (!matrix.transform(t.get("transform"))) return false;
+        for (unsigned i = 0; i < t.used; ++i)
+            if (!property(t.fields[i].key, t.fields[i].value)) return false;
+        for (unsigned rank = 0; rank < 3; ++rank)
+            for (size_t j = 0; j < sheet.count; ++j) {
+                auto &rule = sheet.entries[j];
+                if (Sheet::matches(t, rule.selector, rank) && !declarations(rule.properties))
+                    return false;
+            }
+        if (!declarations(t.get("style"))) return false;
+        if (fill_current) fill = current;
+        if (stroke_current) stroke = current;
         return true;
     }
 };
@@ -236,15 +356,63 @@ struct Geometry {
         last = p;
         return true;
     }
-    bool curve(Point a, Point b, Point c) {
-        auto start = last;
-        for (unsigned i = 1; i <= 16; ++i) {
-            double t = i / 16., u = 1 - t;
-            if (!line(start * (u * u * u) + a * (3 * t * u * u) + b * (3 * t * t * u) +
-                      c * (t * t * t)))
-                return false;
+    bool curve(Point a, Point b, Point c, unsigned level = 0) {
+        // Subdivide where the projected control polygon still bends by
+        // more than a fraction of a pixel. Straight runs need just one edge.
+        auto flat = [&](Point v) {
+            auto d = matrix.x * v.x + matrix.y * v.y;
+            return d.x * d.x + d.y * d.y < 0.0625;
+        };
+        if (level == 9 || (flat(last - a * 2 + b) && flat(a - b * 2 + c))) return line(c);
+        Point l = (last + a) * .5, m = (a + b) * .5, r = (b + c) * .5;
+        Point u = (l + m) * .5, v = (m + r) * .5;
+        return curve(l, u, (u + v) * .5, level + 1) && curve(v, r, c, level + 1);
+    }
+    bool arc(View &s, Point offset) {
+        Point r, end;
+        double angle;
+        if (!r.read(s) || !number(s, angle)) return false;
+        auto flag = [&](bool &bit) {
+            space(s);
+            bit = take(s, '1');
+            return bit || take(s, '0');
+        };
+        bool large, sweep;
+        if (!flag(large) || !flag(sweep) || !end.read(s)) return false;
+        end = end + offset;
+        if (!end.bounded()) return false;
+        if (end.x == last.x && end.y == last.y) return true;
+        r.x = __builtin_fabs(r.x);
+        r.y = __builtin_fabs(r.y);
+        if (min(r.x, r.y) < 1e-10) return line(end);
+        // Work on the unit circle. For an undersized ellipse, scale the
+        // radii together until the chord fits. SVG 2, appendix B.2.4–5.
+        Point ux{sine(90 - angle), sine(angle)}, uy{-ux.y, ux.x};
+        Point d = (last - end) * .5;
+        Point half{(ux.x * d.x + ux.y * d.y) / r.x, (uy.x * d.x + uy.y * d.y) / r.y};
+        auto length_of = [](Point p) { return root_of(p.x * p.x + p.y * p.y); };
+        double span = length_of(half);
+        if (span < 1e-14) return line(end);
+        if (span > 1) {
+            r = r * span;
+            half = half * (1 / span);
+            span = 1;
         }
-        return true;
+        auto middle = Point{-half.y, half.x} * ((sweep ? 1. : -1.) / span);
+        auto delta = middle * ((large ? 1. : -1.) * root_of(1 - span * span));
+        auto centre = (last + end) * .5 + ux * (r.x * delta.x) + uy * (r.y * delta.y);
+        auto split = [&](auto &&self, Point a, Point b, unsigned depth) -> bool {
+            if (!depth) return line(centre + ux * (r.x * b.x) + uy * (r.y * b.y));
+            auto v = a + b;
+            double size = length_of(v);
+            v = size < 1e-12 ? Point{-a.y, a.x} * (sweep ? 1. : -1.) : v * (1 / size);
+            return self(self, a, v, depth - 1) && self(self, v, b, depth - 1);
+        };
+        if (!split(split, half - delta, middle, 4) || !split(split, middle, half * (-1) - delta, 4))
+            return false;
+        last = end;
+        edges[count - 1].b = matrix.map(end);
+        return edges[count - 1].b.bounded();
     }
     bool path(View s) {
         char command = 0, prior = 0;
@@ -255,12 +423,16 @@ struct Geometry {
                 s.remove_prefix(1);
             }
             auto op = lower(command);
+            // A missing final argument leaves the preceding complete segments visible.
+            if (count && op != 'z' && s.empty()) break;
             auto offset = command == op ? last : Point{};
             if (!prior && op != 'm') return false;
             Point a, b, p;
             if (op == 'z') {
                 if (!close(false)) return false;
                 command = 0;
+            } else if (op == 'a') {
+                if (!arc(s, offset)) return false;
             } else if (op == 'h' || op == 'v') {
                 p = last;
                 double v;
@@ -339,13 +511,230 @@ struct Geometry {
                curve({x + u, y - b}, {x + a, y - v}, {x + a, y});
     }
 };
+struct Gradient {
+    struct Colour {
+        double offset, alpha;
+        U32 value;
+    };
+    Tag tag;
+    Colour stops[32]{};
+    unsigned count{};
+    bool append(const Tag &t, const Sheet &sheet) {
+        if (count == 32) return false;
+        Colour c{0, 1, 0xff000000};
+        auto colour = t.styled("stop-color"), alpha = t.styled("stop-opacity");
+        if (colour == "currentColor") {
+            Style style;
+            if (!style.apply(tag, sheet) || !style.apply(t, sheet)) return false;
+            c.value = style.current;
+            colour = {};
+        }
+        if (!t.dimension("offset", c.offset, 1) || (!colour.empty() && !paint(colour, c.value)) ||
+            (!alpha.empty() && !length(alpha, c.alpha, 1)))
+            return false;
+        c.alpha = c.value ? max(0., min(c.alpha, 1.)) : 0;
+        c.offset = max(count ? stops[count - 1].offset : 0., min(1., c.offset));
+        stops[count++] = c;
+        return true;
+    }
+};
+struct Brush {
+    const Gradient *colours{};
+    Point step{};
+    double bias{};
+    U32 sample(unsigned x, unsigned y, double &alpha) const {
+        double t = (x + .5) * step.x + (y + .5) * step.y + bias;
+        auto stops = colours->stops;
+        unsigned k = 0;
+        while (k < colours->count && stops[k].offset <= t) ++k;
+        if (!k || k == colours->count) {
+            auto &v = stops[k ? k - 1 : 0];
+            alpha *= v.alpha;
+            return v.value;
+        }
+        auto a = stops[k - 1], b = stops[k];
+        double pos = (t - a.offset) / (b.offset - a.offset);
+        alpha *= a.alpha + (b.alpha - a.alpha) * pos;
+        U32 rgb = 0;
+        for (unsigned shift : {0, 8, 16}) {
+            double u = a.value >> shift & 255, v = b.value >> shift & 255;
+            rgb |= unsigned(u + (v - u) * pos + .5) << shift;
+        }
+        return rgb;
+    }
+};
 struct Canvas {
+    Gradient gradients[64];
+    unsigned gradient_count{};
+    struct Clip {
+        View name;
+        Tag shape;
+        double opacity = 1;
+    };
+    Clip clips[64];
+    struct ColourMatrix {
+        View name;
+        double weights[20]{};
+    };
+    ColourMatrix matrices[16];
+    unsigned matrix_count{}, applied_clips{};
+    static bool next(View &text, Tag &tag) {
+        text = trim(text);
+        tag = {};
+        return take(text, '<') && text.find('>') != View::npos && tag.parse(field(text, '>'));
+    }
+    static bool finish(View &text, const Tag &tag) {
+        if (tag.single) return true;
+        Tag close;
+        return next(text, close) && close.end && close.name == tag.name;
+    }
+    bool definition(const Tag &t, View &text) {
+        auto id = t.get("id");
+        if (id.empty()) return false;
+        if (t.name == "linearGradient") {
+            if (gradient_count == 64) return false;
+            auto &gradient = gradients[gradient_count++];
+            gradient.tag = t;
+            if (t.single) return !t.link().empty();
+            while (true) {
+                Tag stop;
+                if (!next(text, stop)) return false;
+                if (stop.end) return stop.name == t.name;
+                if (stop.name != "stop" || !gradient.append(stop, sheet) || !finish(text, stop))
+                    return false;
+            }
+        }
+        Tag child;
+        if (t.single || !next(text, child) || child.end) return false;
+        if (t.name == "filter") {
+            if (matrix_count == 16 || child.name != "feColorMatrix" ||
+                child.get("type") != "matrix")
+                return false;
+            auto &matrix = matrices[matrix_count++];
+            matrix.name = id;
+            auto numbers = child.get("values");
+            for (double &value : matrix.weights)
+                if (!number(numbers, value)) return false;
+            return trim(numbers).empty() && finish(text, child) && finish(text, t);
+        }
+        if (clip_count == 64) return false;
+        auto &region = clips[clip_count++];
+        region.name = id;
+        if (t.name == "mask") {
+            // Constant-colour rectangular masks may carry a colour matrix
+            // that maps source alpha to luminance.
+            Tag rect;
+            if (child.name != "g" || child.single || !next(text, rect) || rect.name != "rect" ||
+                !finish(text, rect) || !finish(text, child) || !finish(text, t))
+                return false;
+            auto filter = local_ref(child.styled("filter"));
+            Style style;
+            if (!style.apply(rect, sheet) || !style.ramp.empty()) return false;
+            double rgba[4] = {double(style.fill >> 16 & 255) / 255,
+                              double(style.fill >> 8 & 255) / 255, double(style.fill & 255) / 255,
+                              style.fill ? style.opacity * style.fill_opacity : 0};
+            if (!filter.empty()) {
+                const ColourMatrix *matrix = nullptr;
+                for (unsigned j = 0; j < matrix_count; ++j)
+                    if (matrices[j].name == filter) matrix = matrices + j;
+                if (!matrix) return false;
+                double result[4]{};
+                for (unsigned row = 0; row < 4; ++row) {
+                    auto weights = matrix->weights + 5 * row;
+                    double v = weights[4];
+                    for (unsigned j = 0; j < 4; ++j) v += weights[j] * rgba[j];
+                    result[row] = max(0., min(1., v));
+                }
+                __builtin_memcpy(rgba, result, sizeof result);
+            }
+            region.opacity = rgba[3] * (.2126 * rgba[0] + .7152 * rgba[1] + .0722 * rgba[2]);
+            region.shape = rect;
+            return true;
+        }
+        region.shape = child;
+        return finish(text, child) && finish(text, t);
+    }
+    bool constrain(Style &style, View value) {
+        if (value.empty() || value == "none") return true;
+        auto name = local_ref(value);
+        for (unsigned i = 0; i < clip_count; ++i)
+            if (clips[i].name == name) {
+                if (applied_clips == 64) return false;
+                U64 bit = U64(1) << applied_clips++;
+                const auto &shape = clips[i].shape;
+                Style region;
+                region.matrix = style.matrix;
+                if (!region.apply(shape, sheet) || !draw(shape, region, bit)) return false;
+                style.clips |= bit;
+                style.opacity *= clips[i].opacity;
+                return true;
+            }
+        return false;
+    }
+    unsigned clip_count{};
+    Tag shapes[128];
+    unsigned shape_count{};
+    bool brush(const Style &style, const Geometry &g, Brush &out) const {
+        auto ref = style.ramp;
+        View transform, units;
+        double x = 0, y = 0, x2 = 1, y2 = 0;
+        bool ax = false, ay = false, bx = false, by = false;
+        for (unsigned j = 0; j < gradient_count && !ref.empty(); ++j) {
+            const Gradient *found = nullptr;
+            for (unsigned i = 0; i < gradient_count; ++i)
+                if (gradients[i].tag.get("id") == ref) {
+                    found = gradients + i;
+                    break;
+                }
+            if (!found) return false;
+            auto &tag = found->tag;
+            if (!out.colours && found->count) out.colours = found;
+            if (transform.empty()) transform = tag.get("gradientTransform");
+            if (units.empty()) units = tag.get("gradientUnits");
+            auto get = [&](View name, bool &set, double &v, double extent) {
+                if (set || tag.get(name).empty()) return true;
+                set = true;
+                return tag.dimension(name, v, units == "userSpaceOnUse" ? extent : 1);
+            };
+            if (!get("x1", ax, x, units_w) || !get("x2", bx, x2, units_w) ||
+                !get("y1", ay, y, units_h) || !get("y2", by, y2, units_h))
+                return false;
+            ref = tag.link();
+        }
+        if (!ref.empty() || !out.colours || !g.count) return false;
+        Matrix m = style.matrix;
+        if (units != "userSpaceOnUse") {
+            Point lo = g.edges[0].a, hi = lo;
+            for (unsigned i = 0; i < g.count; ++i)
+                for (auto p : {g.edges[i].a, g.edges[i].b}) {
+                    lo = {min(lo.x, p.x), min(lo.y, p.y)};
+                    hi = {max(hi.x, p.x), max(hi.y, p.y)};
+                }
+            m = {{hi.x - lo.x, 0}, {0, hi.y - lo.y}, lo};
+        } else if (!bx)
+            x2 = units_w;
+        if (!m.transform(transform)) return false;
+        double det = m.x.x * m.y.y - m.x.y * m.y.x;
+        auto origin = m.map({x, y});
+        Point d{x2 - x, y2 - y};
+        double scale = det * (d.x * d.x + d.y * d.y);
+        if (__builtin_fabs(scale) < 1e-18) {
+            out.bias = 1;
+            return true;
+        }
+        // Project through the inverse transform, preserving skewed gradients.
+        out.step = {(m.y.y * d.x - m.x.y * d.y) / scale, (m.x.x * d.y - m.y.x * d.x) / scale};
+        out.bias = -origin.x * out.step.x - origin.y * out.step.y;
+        return out.step.bounded() && __builtin_fabs(out.bias) <= 1e12;
+    }
     static constexpr unsigned max_width = 2 * Raster::max_w, max_height = 2 * Raster::max_h;
     U32 pixels[max_width * max_height];
+    U64 inside[max_width * max_height]{};
     Byte ink[max_width * max_height];
     Edge edges[Geometry::limit];
     unsigned w{}, h{};
     double units_w{}, units_h{};
+    Sheet sheet;
     U64 remaining = 48000000;
     bool view(const Tag &t, Raster &out, Matrix &m) {
         auto box = t.get("viewBox");
@@ -387,10 +776,12 @@ struct Canvas {
         }
         pixels[i] = rgb;
     }
-    bool draw(const Tag &tag, const Style &s) {
+    bool draw(const Tag &tag, const Style &s, U64 clipping = 0) {
         Geometry g{edges, s.matrix};
         if (!g.build(tag, units_w, units_h) || !work(U64(h) * (w + g.count))) return false;
-        if (s.fill && s.opacity)
+        Brush colour;
+        if (!clipping && !s.ramp.empty() && !brush(s, g, colour)) return false;
+        if (clipping || (s.fill && s.opacity))
             for (unsigned y = 0; y < h; ++y) {
                 // Accumulate winding changes in output columns. Offscreen edges
                 // still contribute to the winding at the left border.
@@ -406,11 +797,25 @@ struct Canvas {
                 int winding = 0;
                 for (unsigned x = 0; x < w; ++x) {
                     winding += crossings[x];
-                    if (s.even ? (winding & 1) : winding)
-                        blend(y * w + x, s.fill, s.opacity * s.fill_opacity);
+                    if (!(s.even ? (winding & 1) : winding)) continue;
+                    unsigned index = y * w + x;
+                    if (clipping) {
+                        inside[index] |= clipping;
+                        continue;
+                    }
+                    if ((inside[index] & s.clips) != s.clips) continue;
+                    double alpha = s.opacity * s.fill_opacity;
+                    U32 value = colour.colours ? colour.sample(x, y, alpha) : s.fill;
+                    blend(index, value, alpha);
                 }
             }
-        if (!s.stroke || !s.thickness || !s.opacity) return true;
+        if (clipping || !s.stroke || !s.thickness || !s.opacity) return true;
+        Brush outline;
+        if (!s.stroke_ramp.empty()) {
+            Style border = s;
+            border.ramp = s.stroke_ramp;
+            if (!brush(border, g, outline)) return false;
+        }
         __builtin_memset(ink, 0, w * h);
         auto norm = [](Point p) { return p.x * p.x + p.y * p.y; };
         double r2 = (norm(s.matrix.x) + norm(s.matrix.y)) * s.thickness * s.thickness / 8;
@@ -434,7 +839,11 @@ struct Canvas {
                 }
         }
         for (unsigned i = 0; i < w * h; ++i)
-            if (ink[i]) blend(i, s.stroke, s.opacity * s.stroke_opacity);
+            if (ink[i] && (inside[i] & s.clips) == s.clips) {
+                double alpha = s.opacity * s.stroke_opacity;
+                auto value = outline.colours ? outline.sample(i % w, i / w, alpha) : s.stroke;
+                blend(i, value, alpha);
+            }
         return true;
     }
     bool render(View source, Raster &out) {
@@ -469,8 +878,38 @@ struct Canvas {
                 root = true;
             } else {
                 auto &parent = stack[depth - 1];
-                if (parent.element != "g" && parent.element != "svg") return false;
+                if (parent.element != "g" && parent.element != "svg" && parent.element != "defs")
+                    return false;
                 style = parent.style;
+                if (t.name == "style") {
+                    if (t.single) continue;
+                    auto end = source.find("</style>");
+                    if (end == View::npos || !sheet.read(trim(part(source, 0, end)))) return false;
+                    source.remove_prefix(end + 8);
+                    continue;
+                }
+                if (t.name == "linearGradient" || t.name == "clipPath" || t.name == "mask" ||
+                    t.name == "filter") {
+                    if (!definition(t, source)) return false;
+                    continue;
+                }
+                if (t.name == "metadata" || t.name == "sodipodi:namedview" ||
+                    t.name == "flowRoot") {
+                    if (!t.single) {
+                        Name ending("</");
+                        ending.add(t.name).ch('>');
+                        auto pos = source.find(ending.view());
+                        if (pos == View::npos) return false;
+                        source.remove_prefix(pos + ending.used);
+                    }
+                    continue;
+                }
+                if (t.name != "g" && t.name != "use" && !t.get("id").empty() && shape_count < 128)
+                    shapes[shape_count++] = t;
+                if (parent.element == "defs") {
+                    if (!finish(source, t)) return false;
+                    continue;
+                }
                 if (t.name == "title" || t.name == "desc") {
                     if (!t.single) {
                         auto n = source.find('<');
@@ -481,9 +920,26 @@ struct Canvas {
                     continue;
                 }
             }
-            if (!style.apply(t)) return false;
-            if (depth && t.name != "g") {
-                if (!draw(t, style)) return false;
+            if (!work(sheet.used + 128 * sheet.count) || !style.apply(t, sheet)) return false;
+            if (!constrain(style, t.styled("clip-path")) || !constrain(style, t.styled("mask")) ||
+                (!t.styled("filter").empty() && t.styled("filter") != "none"))
+                return false;
+            if (depth && t.name != "g" && t.name != "defs") {
+                const Tag *geometry = &t;
+                if (t.name == "use") {
+                    double x = 0, y = 0;
+                    if (!t.dimension("x", x, units_w) || !t.dimension("y", y, units_h))
+                        return false;
+                    style.matrix.origin = style.matrix.map({x, y});
+                    geometry = nullptr;
+                    for (unsigned i = 0; i < shape_count; ++i)
+                        if (shapes[i].get("id") == t.link()) {
+                            geometry = &shapes[i];
+                            break;
+                        }
+                    if (!geometry || !style.apply(*geometry, sheet)) return false;
+                }
+                if (!draw(*geometry, style)) return false;
                 ++drawn;
             }
             if (!t.single) {

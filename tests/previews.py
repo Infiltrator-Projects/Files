@@ -174,13 +174,48 @@ with tempfile.TemporaryDirectory() as root:
         k=3*(48*192+x)
         assert actual[k:k+3]==colour
     compare_desktop(path,red,blue)
+    def check_centres(shape):
+        path.write_bytes(document % shape)
+        rgb=subprocess.check_output([exe,'--thumbnail',path],timeout=8).split(b'\n',3)[3]
+        for x,colour in ((48,red),(144,blue)):
+            j=3*(48*192+x)
+            assert rgb[j:j+3]==colour,(shape,x,rgb[j:j+3])
+        compare_desktop(path,red,blue)
+        return rgb
+
+    gradient=(b'<linearGradient id="paint" x1="0" y1="0" x2="20" y2="0" gradientUnits="userSpaceOnUse">'
+              b'<stop class="hot" offset="0" stop-color="currentColor"/>'
+              b'<stop offset=".5" stop-color="red"/><stop offset=".5" stop-color="#00f"/>'
+              b'<stop offset="1" stop-color="blue"/></linearGradient>')
+    colours=b'<defs><style type="text/css">.hot { color: #f00; } .cold {color:blue;}</style></defs>'
+    check_centres(colours+gradient+b'<rect width="20" height="10" fill="url(#paint)"/>')
+    check_centres(colours+gradient+b'<path d="M0,5 H20" stroke-width="3" stroke="url(#paint)"/>')
+    check_centres(colours+b'<g transform="rotate(180 10 5)"><path d="M15 1a4 4 0 100 8 A4 4 0 0015 1Z" '
+                  b'class="hot" fill="currentColor"/><circle cx="5" cy="5" r="4" class="cold" '
+                  b'style="fill:currentColor"/></g>')
+    check_centres(b'<defs><rect id="tile" width="10" height="10"/></defs>'
+                  b'<g xmlns:xlink="http://www.w3.org/1999/xlink"><use xlink:href="#tile" fill="red"/>'
+                  b'<use xlink:href="#tile" x="10" fill="blue"/></g>')
+    actual=check_centres(b'<clipPath id="left"><path d="M0 0H10V10H0Z"/></clipPath>'
+                  b'<clipPath id="band"><rect width="20" height="4" y="3"/></clipPath>'
+                  b'<rect width="20" height="10" fill="blue"/><g clip-path="url(#left)">'
+                  b'<g clip-path="url(#band)"><rect width="20" height="10" fill="red"/></g></g>')
+    assert actual[:3]==blue
+    # The mask converts the source alpha to luminance before compositing.
+    actual=check_centres(b'<filter id="white"><feColorMatrix type="matrix" in="SourceGraphic" '
+                  b'values="0 0 0 0 1 0 0 0 0 1 0 0 0 0 1 0 0 0 1 0"/></filter>'
+                  b'<mask id="side"><g filter="url(#white)"><rect width="10" height="10"/></g></mask>'
+                  b'<rect width="20" height="10" fill="blue"/><rect width="20" height="10" '
+                  b'fill="red" mask="url(#side)"/>')
     zipped=Path(root,'shape.svgz')
     wire=gzip.compress(path.read_bytes())
     zipped.write_bytes(wire)
     assert subprocess.check_output([exe,'--thumbnail',zipped],timeout=8).split(b'\n',3)[3]==actual
     zipped.write_bytes(wire[:-8]+b'\0'*8)
     assert subprocess.run([exe,'--thumbnail',zipped],capture_output=True,timeout=8).returncode==1
-    for bad in (b'<script/>',b'<image href="file:///unreadable"/>',b'<path d="M 1e999 0z"/>',
+    for bad in (b'<use href="https://example.invalid/remote.svg#tile"/>',
+                b'<linearGradient id="a" href="#a"/><rect width="10" height="10" fill="url(#a)"/>',
+                b'<script/>',b'<image href="file:///unreadable"/>',b'<path d="M 1e999 0z"/>',
                 b'<g>'*40+b'</g>'*40,b'<path d="M0,0 L0,1z" fill="url(test)"/>',b'<g></svg>'):
         path.write_bytes(document % (b'<rect width="1" height="1"/>'+bad))
         assert subprocess.run([exe,'--thumbnail',path],capture_output=True,timeout=8).returncode==1
