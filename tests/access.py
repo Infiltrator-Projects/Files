@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Keyboard transcript and an independent AT-SPI client on an isolated X server."""
+import fcntl
 import os
 from pathlib import Path
 import pty
@@ -46,7 +47,16 @@ def terminal(directory, env):
         hear(b"beta, focused")
         os.write(master, b"\x1b[18~")
         hear(b"entry  New folder")
-        os.write(master, b"new-folder\r")
+        schedule = Path(env["XDG_STATE_HOME"])/"files"/"schedule"
+        schedule.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = schedule/("volume-"+format(directory.stat().st_dev, "x"))
+        lock.touch(mode=0o600)
+        with lock.open("r+") as file:
+            fcntl.flock(file, fcntl.LOCK_EX)
+            os.write(master, b"new-folder\r")
+            hear(b"waiting for storage")
+            assert not (directory/"new-folder").exists()
+            print("Passed accessible waiting state during a blocked operation")
         hear(b"new-folder, focused")
         assert (directory/"new-folder").is_dir()
         os.write(master, b"\x11")
@@ -62,18 +72,18 @@ def terminal(directory, env):
     p = subprocess.Popen([exe, "--accessible", directory], env=dict(env, LC_ALL="de_DE.UTF-8"),
                          stdin=slave, stdout=slave, stderr=slave)
     try:
-        hear(b"new-folder, focused")
+        hear("new-folder, fokussiert, ausgewählt, Ordner, 1 von 3".encode())
         os.write(master, b"\x1bOP")
         hear("Strg+F filtert diesen Ordner".encode())
         os.write(master, b"\x1b")
         time.sleep(0.1)
         os.write(master, b"\x1b[18~")
-        hear("Neuer Ordner".encode())
+        hear("Eingabefeld  Neuer Ordner".encode())
         os.write(master, b"\x1b")
         time.sleep(0.1)
         os.write(master, b"\x11")
         assert p.wait(timeout=3) == 0
-        print("Passed Common German help and folder entry prompt")
+        print("Passed Common German focus, position, help and folder entry prompt")
     finally:
         if p.poll() is None:
             p.kill()
@@ -164,6 +174,6 @@ with tempfile.TemporaryDirectory() as temp:
     folder.mkdir()
     for n in ("alpha", "beta"):
         (folder/n).touch()
-    env = dict(os.environ, HOME=temp, XDG_CONFIG_HOME=temp+"/config",
+    env = dict(os.environ, HOME=temp, LC_ALL="C", XDG_CONFIG_HOME=temp+"/config",
                XDG_STATE_HOME=temp+"/state", XDG_DATA_HOME=temp+"/resources")
     (desktop if "--desktop" in sys.argv else terminal)(folder, env)

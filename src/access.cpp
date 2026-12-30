@@ -73,11 +73,11 @@ Line text_at(const Surface &s, int y, int start, int end) {
     return label;
 }
 void describe_node(Text<4096> &line, const Accessible &node) {
-    line.add(role_name(node.role)).add("  ").add(node.name);
-    if (node.focused) line.add(", focused");
-    if (node.selected) line.add(", selected");
-    if (node.busy) line.add(", busy");
-    if (node.disabled) line.add(", unavailable");
+    line.add(tr(role_name(node.role))).add("  ").add(node.name);
+    if (node.focused) line.add(tr(", focused"));
+    if (node.selected) line.add(tr(", selected"));
+    if (node.busy) line.add(tr(", busy"));
+    if (node.disabled) line.add(tr(", unavailable"));
     if (!node.detail.empty()) line.add(", ").add(node.detail);
     line.ch('\n');
 }
@@ -95,7 +95,7 @@ void Tree::read(Browser &app) {
             int group = int(count);
             auto &heading = add(Role::List, 1, printable_path(list.location));
             heading.busy = list.loading;
-            heading.detail.number(list.size).add(" items");
+            heading.detail.number(list.size).add(tr(list.size == 1 ? " item" : " items"));
             bool active = app.tab().active == side;
             if (active && !list.size) {
                 heading.focused = true;
@@ -115,11 +115,11 @@ void Tree::read(Browser &app) {
                     focus = count - 1;
                 }
                 row.selected = file.marked || (!marked && row.focused);
-                row.detail.add(folder(file.id) ? "Folder"
-                               : link(file.id) ? (file.broken ? "Broken link" : "Link")
-                                               : "File");
+                row.detail.add(tr(folder(file.id) ? "Folder"
+                                  : link(file.id) ? (file.broken ? "Broken link" : "Link")
+                                                  : "File"));
                 if (regular(file.id)) row.detail.add(", ").add(summary(file.id.st_size));
-                row.detail.add(", ").number(i + 1).add(" of ").number(list.size);
+                row.detail.add(", ").number(i + 1).add(tr(" of ")).number(list.size);
             }
         }
     } else {
@@ -198,17 +198,17 @@ void Tree::read(Browser &app) {
     if (app.worker) {
         status.busy = true;
         if (!app.platform_action.empty())
-            status.name.add("Desktop request ").add(app.platform_action);
+            status.name.add(tr("Desktop request ")).add(tr(app.platform_action));
         else {
             auto &job = *app.channel;
-            status.name.add(app.inspecting ? View("Inspecting") : verbs[unsigned(app.work.op)])
+            status.name.add(tr(app.inspecting ? View("Inspecting") : verbs[unsigned(app.work.op)]))
                 .add(", ");
             if (__atomic_load_n(&job.scheduled, __ATOMIC_ACQUIRE))
-                status.name.add("waiting for storage, ");
-            if (__atomic_load_n(&job.paused, __ATOMIC_ACQUIRE)) status.name.add("paused, ");
-            if (__atomic_load_n(&job.flushing, __ATOMIC_ACQUIRE)) status.name.add("flushing, ");
+                status.name.add(tr("waiting for storage, "));
+            if (__atomic_load_n(&job.paused, __ATOMIC_ACQUIRE)) status.name.add(tr("paused, "));
+            if (__atomic_load_n(&job.flushing, __ATOMIC_ACQUIRE)) status.name.add(tr("flushing, "));
             status.name.number(__atomic_load_n(&job.completed, __ATOMIC_ACQUIRE))
-                .add(" of ")
+                .add(tr(" of "))
                 .number(app.work.count)
                 .add(", ")
                 .add(summary(__atomic_load_n(&job.bytes, __ATOMIC_RELAXED)));
@@ -216,11 +216,11 @@ void Tree::read(Browser &app) {
     } else if (!app.status.empty())
         status.name.assign(part(printable_path(app.status).view(), 0, 1000));
     else if (app.list().error)
-        status.name.add(describe(app.list().error));
+        status.name.add(tr(describe(app.list().error)));
     else if (app.list().loading)
-        status.name.add("Reading folder");
+        status.name.add(tr("Reading folder"));
     else
-        status.name.number(app.list().size).add(" items");
+        status.name.number(app.list().size).add(tr(app.list().size == 1 ? " item" : " items"));
 }
 void Tree::dump() const {
     for (unsigned i = 0; i < count; ++i) {

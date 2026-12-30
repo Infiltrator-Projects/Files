@@ -148,70 +148,70 @@ void Browser::inspect_item(bool preview) {
     body.reset();
     scroll = 0;
     if (!preview || !regular(id)) {
-        body.add("Path           ")
+        body.add(tr("Path           "))
             .add(printable_path(target))
-            .add("\nType           ")
-            .add(folder(id)    ? "Folder"
-                 : link(id)    ? "Symbolic link"
-                 : regular(id) ? "Regular file"
-                               : "Special item")
-            .add("\nSize           ")
+            .add(tr("\nType           "))
+            .add(tr(folder(id)    ? "Folder"
+                    : link(id)    ? "Symbolic link"
+                    : regular(id) ? "Regular file"
+                                  : "Special item"))
+            .add(tr("\nSize           "))
             .number(id.st_size)
-            .add(" bytes\nDisk usage     ")
+            .add(tr(" bytes\nDisk usage     "))
             .number(id.st_blocks * 512)
-            .add(" bytes")
-            .add("\nPermissions    ")
+            .add(tr(" bytes"))
+            .add(tr("\nPermissions    "))
             .number(id.st_mode & 07777, 8, 4)
-            .add("\nOwner / group  ")
+            .add(tr("\nOwner / group  "))
             .number(id.st_uid)
             .add(" / ")
             .number(id.st_gid)
-            .add("\nModified       ")
+            .add(tr("\nModified       "))
             .add(presentation.show(long(id.st_mtime), true))
-            .add("\nDevice         ")
+            .add(tr("\nDevice         "))
             .number(id.st_dev)
-            .add("\nInode          ")
+            .add(tr("\nInode          "))
             .number(id.st_ino);
         auto &row = l.item(l.cursor);
-        body.add("\nCreated        ")
-            .add(row.birth_known ? presentation.show(row.birth, true).view() : View("Unknown"));
+        body.add(tr("\nCreated        "))
+            .add(row.birth_known ? presentation.show(row.birth, true).view() : tr("Unknown"));
         if (auto v = volumes.containing(target)) {
-            if (v->named) body.add("\nVolume label   ").add(printable_path(v->label));
-            body.add("\nMounted at     ")
+            if (v->named) body.add(tr("\nVolume label   ")).add(printable_path(v->label));
+            body.add(tr("\nMounted at     "))
                 .add(v->root)
-                .add("\nFilesystem     ")
+                .add(tr("\nFilesystem     "))
                 .add(v->type)
-                .add(v->read_only ? " (read only)" : "")
-                .add(v->remote ? " (remote)" : "")
-                .add(v->removable ? " (removable)" : "");
+                .add(v->read_only ? tr(" (read only)") : "")
+                .add(v->remote ? tr(" (remote)") : "")
+                .add(v->removable ? tr(" (removable)") : "");
         }
         describe_attributes(target, id, body);
         if (presentation.fallback)
-            body.add("\nDisplay        Gregorian fallback. System provider unavailable.");
+            body.add(tr("\nDisplay        Gregorian fallback. System provider unavailable."));
         Labels labels;
         if (!labels.load() && !labels.lookup(target).empty())
-            body.add("\nTags           ").add(labels.lookup(target));
+            body.add(tr("\nTags           ")).add(labels.lookup(target));
         if (link(id)) {
-            if (row.broken) body.add("\nBroken link");
+            if (row.broken) body.add(tr("\nBroken link"));
             char buf[4096];
             auto n = sys(__NR_readlinkat, AT_FDCWD, target.c(), buf, sizeof buf);
-            if (n > 0) body.add("\nLink target    ").add(View(buf, size_t(n)));
+            if (n > 0) body.add(tr("\nLink target    ")).add(View(buf, size_t(n)));
         }
         if (path() == trash_folder().view()) {
             Path original;
-            if (original_path(target, original)) body.add("\nOriginal       ").add(original);
+            if (original_path(target, original)) body.add(tr("\nOriginal       ")).add(original);
         }
         return;
     }
     if (image_allowed(target) && image_name(target)) {
         preview_image = {target, id};
-        body.assign("Preparing image...");
+        body.assign(tr("Preparing image..."));
         return;
     }
     auto input_file = os::open(target);
     Info held{};
     if (!input_file || !inspect(input_file.n, held) || !stable(id, held)) {
-        body.add("Cannot open this file.");
+        body.add(tr("Cannot open this file."));
         return;
     }
     if (archive_suffix(target)) {
@@ -222,13 +222,13 @@ void Browser::inspect_item(bool preview) {
     char bytes[30000];
     auto count = read(input_file.n, bytes, sizeof bytes);
     if (count < 0) {
-        body.add("Read failed.");
+        body.add(tr("Read failed."));
         return;
     }
     View sample(bytes, size_t(count));
     if (valid_utf8(sample) && sample.find('\0') == sample.npos) {
         body.add(sample);
-        if (id.st_size > count) body.add("\n\n[Preview limited to 30,000 bytes]");
+        if (id.st_size > count) body.add(tr("\n\n[Preview limited to 30,000 bytes]"));
     } else {
         for (size_t i = 0; i < min(sample.size(), size_t(4096)); i += 16) {
             body.number(i, 16, 8).add("   ");
@@ -241,7 +241,7 @@ void Browser::inspect_item(bool preview) {
             body.ch('\n');
         }
     }
-    if (body.empty()) body.add("Empty file");
+    if (body.empty()) body.add(tr("Empty file"));
 }
 void Browser::input_event(Event event) {
     redraw = true;

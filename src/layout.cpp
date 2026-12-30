@@ -122,8 +122,8 @@ void Browser::draw_list(unsigned side, int left, int width) {
                       l.full(i).view() == work.items[0].path.view();
         if (tiles) {
             s.draw(x + 2, y + 1,
-                   os::folder(f) ? "[ Folder ]"
-                   : os::link(f) ? "[ Link ]"
+                   os::folder(f) ? tr("[ Folder ]")
+                   : os::link(f) ? tr("[ Link ]")
                                  : tr(kind),
                    selected || e.marked ? paint : P::Accent, hit, w - 4);
             if (rename && w >= 14) {
@@ -231,7 +231,7 @@ void Browser::paint() {
     for (int i = 0; i < s.h; i++)
         s.bar(0, i, s.w, P::Body);
     if (s.w < 52 || s.h < 13) {
-        s.draw(1, 1, "Enlarge the window to use Files", P::Warning);
+        s.draw(1, 1, tr("Enlarge the window to use Files"), P::Warning);
         return;
     }
     s.bar(0, 0, s.w, P::Panel);
@@ -256,7 +256,7 @@ void Browser::paint() {
         auto u = state.tabs[i].pane().history.path();
         auto style = i == state.active ? P::Selected : P::Panel;
         s.bar(x, 3, tabwidth - 1, style, tab_hit + int(i));
-        s.draw(x + 2, 3, u == "/" ? View("Computer") : base(u), style, tab_hit + int(i),
+        s.draw(x + 2, 3, u == "/" ? tr("Computer") : base(u), style, tab_hit + int(i),
                tabwidth - 4);
         x += tabwidth;
     }
@@ -288,9 +288,9 @@ void Browser::paint() {
             Line label;
             if (v.read_only) label.add("RO ");
             if (v.remote)
-                label.add("Net ");
+                label.add(tr("Net "));
             else if (v.removable)
-                label.add("Rem ");
+                label.add(tr("Rem "));
             label.add(printable_path(v.label));
             place(label, v.root, volume_hit + int(i));
         }
@@ -299,7 +299,7 @@ void Browser::paint() {
             row++;
             for (unsigned i = 0; i < state.pinned; i++)
                 place(!state.labels[i].empty()           ? state.labels[i].view()
-                      : state.bookmarks[i].view() == "/" ? View("Computer")
+                      : state.bookmarks[i].view() == "/" ? tr("Computer")
                                                          : base(state.bookmarks[i]),
                       state.bookmarks[i], pin_hit + int(i));
         }
@@ -307,7 +307,7 @@ void Browser::paint() {
             s.draw(2, ++row, tr("RECENT"), P::Hint);
             row++;
             for (unsigned i = 0; i < state.recents; i++)
-                place(state.recent[i].view() == "/" ? View("Computer") : base(state.recent[i]),
+                place(state.recent[i].view() == "/" ? tr("Computer") : base(state.recent[i]),
                       state.recent[i], recent_hit + int(i));
         }
     }
@@ -328,7 +328,7 @@ void Browser::paint() {
             auto entry = selection.full(n);
             const auto &id = selection.item(n).id;
             s.draw(left, 6, printable_path(base(entry)), P::Heading, 0, width - 4);
-            s.draw(left, 7, type_name(id, entry), P::Panel, 0, width - 4);
+            s.draw(left, 7, tr(type_name(id, entry)), P::Panel, 0, width - 4);
             s.draw(left, 8, presentation.show(long(id.st_mtime)), P::Muted, 0, width - 4);
             if (os::regular(id)) {
                 s.draw(left, 9, summary(id.st_size), P::Panel, 0, width - 4);
@@ -350,7 +350,7 @@ void Browser::paint() {
     auto &l = list();
     Line details;
     if (worker && !platform_action.empty()) {
-        details.add(tr("Waiting for desktop authorisation    ")).add(platform_action);
+        details.add(tr("Waiting for desktop authorisation    ")).add(tr(platform_action));
     } else if (worker) {
         if (__atomic_load_n(&channel->scheduled, __ATOMIC_ACQUIRE))
             details.add(tr("Waiting for storage   "));

@@ -13,6 +13,80 @@ View language(View category) {
 }
 constexpr InfiltratrI18nEntry english[] = {{"Files", "Files"}};
 constexpr InfiltratrI18nEntry german[] = {
+    {"Path           ", "Pfad           "},
+    {"\nType           ", "\nTyp            "},
+    {"\nSize           ", "\nGröße          "},
+    {" bytes\nDisk usage     ", " Bytes\nBelegt         "},
+    {" bytes", " Bytes"},
+    {"\nPermissions    ", "\nRechte         "},
+    {"\nOwner / group  ", "\nBes. / Gruppe  "},
+    {"\nModified       ", "\nGeändert       "},
+    {"\nDevice         ", "\nGerät          "},
+    {"\nInode          ", "\nInode          "},
+    {"\nCreated        ", "\nErstellt       "},
+    {"\nVolume label   ", "\nBezeichnung    "},
+    {"\nMounted at     ", "\nEingehängt in  "},
+    {"\nFilesystem     ", "\nDateisystem    "},
+    {" (read only)", " (schreibgeschützt)"},
+    {" (remote)", " (entfernt)"},
+    {" (removable)", " (wechselbar)"},
+    {"\nDisplay        Gregorian fallback. System provider unavailable.",
+     "\nAnzeige        Gregorianischer Ersatz. Systemanbieter nicht verfügbar."},
+    {"\nTags           ", "\nSchlagwörter   "},
+    {"\nBroken link", "\nDefekte Verknüpfung"},
+    {"\nLink target    ", "\nVerweisziel    "},
+    {"\nOriginal       ", "\nOriginal       "},
+    {"Preparing image...", "Bild wird vorbereitet..."},
+    {"Cannot open this file.", "Datei kann nicht geöffnet werden."},
+    {"Read failed.", "Lesen fehlgeschlagen."},
+    {"\n\n[Preview limited to 30,000 bytes]", "\n\n[Vorschau auf 30.000 Bytes begrenzt]"},
+    {"Empty file", "Leere Datei"},
+    {"application", "Anwendung"},
+    {"frame", "Fenster"},
+    {"label", "Beschriftung"},
+    {"list", "Liste"},
+    {"list item", "Listeneintrag"},
+    {"menu item", "Menüeintrag"},
+    {"page tab", "Karteireiter"},
+    {"dialog", "Dialog"},
+    {"entry", "Eingabefeld"},
+    {"password text", "Passwortfeld"},
+    {"button", "Schaltfläche"},
+    {"status bar", "Statusleiste"},
+    {", focused", ", fokussiert"},
+    {", selected", ", ausgewählt"},
+    {", busy", ", beschäftigt"},
+    {", unavailable", ", nicht verfügbar"},
+    {" of ", " von "},
+    {"Desktop request ", "Systemanfrage "},
+    {"waiting for storage, ", "Warten auf Laufwerk, "},
+    {"paused, ", "angehalten, "},
+    {"flushing, ", "Daten werden geschrieben, "},
+    {"Reading folder", "Ordner wird gelesen"},
+    {"Broken link", "Defekte Verknüpfung"},
+    {"Regular file", "Reguläre Datei"},
+    {"Symbolic link", "Symbolische Verknüpfung"},
+    {"Special item", "Spezialdatei"},
+    {"Unknown", "Unbekannt"},
+    {"[ Folder ]", "[ Ordner ]"},
+    {"[ Link ]", "[ Verweis ]"},
+    {"Enlarge the window to use Files", "Fenster zur Verwendung von Dateien vergrößern"},
+    {"Net ", "Netz "},
+    {"Rem ", "Wechsel "},
+    {"mount", "einhängen"},
+    {"unmount", "aushängen"},
+    {"power-off", "ausschalten"},
+    {"eject", "auswerfen"},
+    {"connect", "verbinden"},
+    {"sparse", "dünn belegte Datei"},
+    {"hard-link", "hart verknüpfen"},
+    {"symlink", "symbolisch verknüpfen"},
+    {"permissions", "Rechte ändern"},
+    {"batch-rename", "mehrere umbenennen"},
+    {"template", "Vorlage"},
+    {"ownership", "Besitzer ändern"},
+    {"archive-copy", "aus Archiv kopieren"},
+    {"archive-add", "zu Archiv hinzufügen"},
     {"Apply", "Übernehmen"},
     {"Cancel", "Abbrechen"},
     {"New tab", "Neuer Tab"},
@@ -463,10 +537,14 @@ unsigned weight(View &v, Alphabet order) {
     return a * 2;
 }
 } // namespace
+View message_locale() {
+    auto locale = language("LC_MESSAGES");
+    return locale.empty() ? View("C") : locale;
+}
 View tr(View message) {
     if (!catalogue.catalogs) {
         infiltratr_i18n_init(&catalogue, languages, 2, "en");
-        Name lang(language("LC_MESSAGES"));
+        Name lang(message_locale());
         if (lang.good) infiltratr_i18n_set_locale(&catalogue, lang.c());
     }
     if (catalogue.locale[0] != 'd' || catalogue.locale[1] != 'e' || message.size() >= 4096)

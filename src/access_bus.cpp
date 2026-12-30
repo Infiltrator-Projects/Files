@@ -88,7 +88,7 @@ struct Bridge {
                 m.word(children(t, id));
             } else if (name == "Locale") {
                 m.sig("s");
-                m.str(env("LANG"));
+                m.str(message_locale());
             } else if (name == "AccessibleId") {
                 m.sig("s");
                 m.str(object(id));
@@ -191,7 +191,7 @@ struct Bridge {
         }
         if (iface == application && !id) {
             if (member == "GetLocale") {
-                out.str(env("LANG"));
+                out.str(message_locale());
                 return reply("s");
             }
             if (member == "GetApplicationBusAddress") {
@@ -234,7 +234,7 @@ struct Bridge {
             return reply("u");
         }
         if (member == "GetRoleName" || member == "GetLocalizedRoleName") {
-            out.str(role_name(n.role));
+            out.str(member == "GetLocalizedRoleName" ? tr(role_name(n.role)) : role_name(n.role));
             return reply("s");
         }
         if (member == "GetState") {
