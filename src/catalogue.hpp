@@ -33,7 +33,7 @@ struct Entry {
     long birth{};
 };
 enum class Order { Filename, Size, Modified, Kind, Created };
-enum class ViewMode { Details, Icons, Compact };
+enum class ViewMode { Details, Icons, Compact, Gallery };
 struct Options {
     bool hidden = false, folders_first = true, reverse = false, extensions = true;
     Order sort = Order::Filename;
@@ -116,7 +116,8 @@ struct Workspace {
     Path bookmarks[32], recent[24];
     Name labels[32];
     unsigned width = 22, density = 1;
-    bool single_click = false;
+    bool single_click = false, preview_pane = false;
+    unsigned open_policy{};
     struct FolderView {
         Path folder;
         ViewMode mode{};

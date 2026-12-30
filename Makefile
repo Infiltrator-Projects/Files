@@ -28,7 +28,7 @@ else
 $(error Unknown profile)
 endif
 SOURCES := $(wildcard src/*.cpp)
-COMMON_UNITS := design arithmetic temporal config core
+COMMON_UNITS := design arithmetic temporal config core timing
 COMMON_OBJECTS := $(addprefix $(OUT)/common-,$(addsuffix .o,$(COMMON_UNITS)))
 OBJECTS := $(patsubst src/%.cpp,$(OUT)/%.o,$(SOURCES)) $(COMMON_OBJECTS)
 .PHONY: all check common-check clean deb

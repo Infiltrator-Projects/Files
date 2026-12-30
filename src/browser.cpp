@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "browser.hpp"
+#include <infiltratr/timing.h>
 #include "inspection.hpp"
 #include "labels.hpp"
 #include <linux/inotify.h>
@@ -210,7 +211,7 @@ void Browser::poll() {
             } else
                 result();
             redraw = true;
-        } else if (now() - last_paint > 180)
+        } else if (infiltratr_interval_due(double(now()), double(last_paint), 180.0))
             redraw = true;
     }
     advance_queue();
@@ -239,11 +240,16 @@ void Browser::activate() {
         go(parent(selected), base(selected));
         return;
     }
-    if (folder(l.item(l.cursor).id))
-        go(selected);
-    else if (regular(l.item(l.cursor).id) && !(l.item(l.cursor).id.st_mode & 0111) &&
-             !selected.view().ends_with(".desktop") &&
-             mime_type(selected) != "application/octet-stream")
+    if (folder(l.item(l.cursor).id)) {
+        if (state.open_policy == 1)
+            new_tab(selected);
+        else if (state.open_policy == 2) {
+            if (auto rc = new_window(selected)) notice(describe(rc));
+        } else
+            go(selected);
+    } else if (regular(l.item(l.cursor).id) && !(l.item(l.cursor).id.st_mode & 0111) &&
+               !selected.view().ends_with(".desktop") &&
+               mime_type(selected) != "application/octet-stream")
         open_file(false);
     else
         inspect_item(true);

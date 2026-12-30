@@ -16,6 +16,8 @@ jobs:
         with:
           submodules: true
           persist-credentials: false
+      - name: Reconcile the original feature catalogue
+        run: python3 tests/catalogue.py
       - name: Build and verify the portable package
         run: make -j3 deb
       - name: Verify the isolated image decoder

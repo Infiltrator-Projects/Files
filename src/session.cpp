@@ -113,7 +113,7 @@ bool Workspace::store() const {
             .number(unsigned(options.sort))
             .ch('\t')
             .number(options.hidden | options.folders_first << 1 | options.reverse << 2 |
-                    options.extensions << 3 | sidebar << 4);
+                    options.extensions << 3 | sidebar << 4 | preview_pane << 5 | open_policy << 6);
         if (!save(r)) return false;
         for (unsigned i = 0; i < pinned + recents; i++) {
             r.reset();
@@ -199,7 +199,7 @@ bool Workspace::restore() {
     if (field(line) != "Files2" || !take_number(line, nt, limit) || !nt ||
         !take_number(line, at, nt - 1) || !take_number(line, b, 32) || !take_number(line, r, 24) ||
         !take_number(line, light, 2) || !take_number(line, sort, 4) ||
-        !take_number(line, flags, 31) || !line.empty())
+        !take_number(line, flags, 191) || !line.empty())
         return false;
     for (unsigned i = 0; i < b + r; i++)
         if (!read_path(field(raw, '\n'), i < b ? bookmarks[i] : recent[i - b])) return false;
@@ -215,7 +215,7 @@ bool Workspace::restore() {
             auto &h = pane.history;
             unsigned mode;
             line = field(raw, '\n');
-            if (!take_number(line, mode, 2) || !take_number(line, h.length, 32) || !h.length ||
+            if (!take_number(line, mode, 3) || !take_number(line, h.length, 32) || !h.length ||
                 !take_number(line, h.pos, h.length - 1) || !line.empty())
                 return false;
             pane.mode = ViewMode(mode);
@@ -234,7 +234,7 @@ bool Workspace::restore() {
         line = field(raw, '\n');
         if (field(line) != "Layout" || !take_number(line, w, 44) || w < 14 ||
             !take_number(line, density_value, 3) || !density_value || !take_number(line, click, 1) ||
-            !take_number(line, mode, 2) || !take_number(line, amount, 64) || !line.empty())
+            !take_number(line, mode, 3) || !take_number(line, amount, 64) || !line.empty())
             return false;
         for (unsigned i = 0; i < b; ++i) {
             if (raw.empty() || !decode(labels[i], field(raw, '\n'))) return false;
@@ -242,7 +242,7 @@ bool Workspace::restore() {
         for (unsigned i = 0; i < amount; ++i) {
             unsigned v;
             line = field(raw, '\n');
-            if (!take_number(line, v, 2) || !read_path(line, views[i].folder)) return false;
+            if (!take_number(line, v, 3) || !read_path(line, views[i].folder)) return false;
             views[i].mode = ViewMode(v);
         }
         if (!raw.empty()) {
@@ -267,6 +267,8 @@ bool Workspace::restore() {
     appearance = int(light);
     options = {bool(flags & 1), bool(flags & 2), bool(flags & 4), bool(flags & 8), Order(sort)};
     sidebar = flags & 16;
+    preview_pane = flags & 32;
+    open_policy = flags >> 6;
     can_save = true;
     return true;
 }

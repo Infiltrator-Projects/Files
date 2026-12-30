@@ -1,0 +1,515 @@
+v0.1.61 line	Section	Class	Review	Original requirement
+69	1	FOUNDATION	Limited	Launch a normal top-level Files window quickly without synchronous directory scanning.
+70	1	CORE	Local	Multiple independent Files windows.
+71	1	CORE	Local	Open location in new window.
+72	1	CORE	Local	Tabs.
+73	1	CORE	Local	Open location in new tab.
+74	1	CORE	Limited	Close, reorder, duplicate and move tabs between windows.
+75	1	CORE	Local	Reopen recently closed tab.
+76	1	CORE	Local	Restore useful session state after normal application restart.
+77	1	ADVANCED	Limited	Restore interrupted browsing state after application crash without restoring unsafe transient operations as completed.
+78	1	CORE	Local	Per-window navigation history.
+79	1	CORE	Local	Per-tab navigation history.
+80	1	ADVANCED	Local	Optional split view / dual pane with independent locations and selection.
+81	1	ADVANCED	Local	Move/copy between panes by direct interaction without changing source location.
+82	1	CORE	Local	New-window and new-tab behaviour configurable without multiplying permanent toolbar controls.
+86	1	FOUNDATION	Limited	Application chrome paints before slow devices, thumbnails, remote locations or indexes complete.
+87	1	FOUNDATION	Local	Directory enumeration is asynchronous.
+88	1	CORE	Limited	Session restoration does not block first paint.
+89	1	CORE	Limited	Dead network locations cannot freeze the application shell.
+90	1	CORE	Limited	Slow/removable media cannot freeze navigation chrome.
+91	1	CORE	Limited	Cancel superseded enumeration/metadata work when the user navigates elsewhere.
+92	1	CORE	Local	Progressive population of very large directories.
+100	2	FOUNDATION	Local	Back.
+101	2	FOUNDATION	Local	Forward.
+102	2	FOUNDATION	Local	Up / parent.
+103	2	FOUNDATION	Local	Home.
+104	2	FOUNDATION	Local	Filesystem root / Computer.
+105	2	FOUNDATION	Local	Direct editable path/URI entry.
+106	2	CORE	Local	Breadcrumb/path-bar navigation.
+107	2	CORE	Local	One-action switch between breadcrumb and editable path.
+108	2	CORE	Local	Keyboard focus shortcut for location entry.
+109	2	CORE	Local	Open parent while retaining child selection where practical.
+110	2	CORE	Limited	Preserve sensible scroll/selection state when returning through history.
+111	2	CORE	Local	Navigation to symlink targets without losing clarity about the link object itself.
+112	2	CORE	Local	Relative path handling where a user explicitly enters it.
+113	2	CORE	Local	`~` and ordinary home semantics on supported POSIX platforms.
+114	2	CORE	Limited	Correct URI-based locations through the platform provider rather than assuming every location is a POSIX pathname.
+118	2	FOUNDATION	Local	Home.
+119	2	FOUNDATION	Limited	Desktop when defined.
+120	2	FOUNDATION	Limited	Documents when defined.
+121	2	FOUNDATION	Limited	Downloads when defined.
+122	2	FOUNDATION	Local	Computer/root.
+123	2	FOUNDATION	Local	Trash.
+124	2	CORE	Local	User bookmarks / pinned places.
+125	2	CORE	Local	Drag to reorder bookmarks.
+126	2	CORE	Local	Rename bookmark label without renaming the target directory.
+127	2	CORE	Local	Mounted local volumes.
+128	2	CORE	Limited	Removable devices.
+129	2	CORE	Limited	Remote/network locations.
+130	2	CORE	Local	Recently used locations.
+131	2	ADVANCED	Open	Project/work-context locations derived from activity without altering the filesystem hierarchy.
+132	2	CORE	Local	Hide sidebar categories that contain no meaningful entries.
+133	2	CORE	Limited	Device state shown only when a real device/location exists; no phantom categories.
+137	2	CORE	Limited	Bookmark any browseable location.
+138	2	CORE	Local	Pin important files as well as folders without moving them.
+139	2	ADVANCED	Open	Named collections containing references to files from multiple locations.
+140	2	ADVANCED	Open	Collections survive rename/move when the underlying platform exposes stable identity.
+141	2	IFS	Deferred	InfiltratorFS object identity used to make collections resilient to pathname changes.
+142	2	CORE	Limited	Broken references are identified honestly rather than silently retargeted.
+150	3	FOUNDATION	Local	Virtualised list view.
+151	3	CORE	Local	Detailed list/table view with configurable columns.
+152	3	CORE	Local	Icon/grid view.
+153	3	CORE	Local	Compact view for dense directories.
+154	3	ADVANCED	Local	Gallery/media-oriented view where content warrants it.
+155	3	CORE	Local	View choice remembered globally and optionally per location.
+156	3	CORE	Local	Zoom/density control appropriate to the current view.
+157	3	CORE	Limited	Responsive layout that remains usable at narrow window widths.
+161	3	CORE	Local	Sort by name.
+162	3	CORE	Local	Sort by type.
+163	3	CORE	Local	Sort by size.
+164	3	CORE	Local	Sort by modified time.
+165	3	CORE	Local	Sort by created time when the filesystem exposes it.
+166	3	CORE	Local	Sort ascending/descending.
+167	3	CORE	Local	Directories-first option.
+168	3	CORE	Local	Natural numeric filename ordering.
+169	3	CORE	Open	Locale-aware human name ordering where appropriate, with deterministic non-locale ordering for protocol/identifier fields where required.
+170	3	ADVANCED	Open	Group by date/type/size or other useful metadata.
+171	3	ADVANCED	Limited	Stable sorting while asynchronous metadata arrives, avoiding gratuitous item jumping.
+175	3	CORE	Local	Show/hide hidden files.
+176	3	CORE	Limited	Clear distinction between hidden, system/special and ordinary entries where the platform supports those concepts.
+177	3	CORE	Local	Optional display of file extensions without falsifying the real filename.
+178	3	CORE	Local	Symlink/shortcut/link state visually identifiable.
+179	3	CORE	Local	Broken link state visually identifiable.
+180	3	CORE	Limited	Mount points and special namespace locations identifiable without visual noise.
+184	3	CORE	Local	Asynchronous thumbnails.
+185	3	CORE	Limited	Thumbnail generation never blocks browsing.
+186	3	CORE	Local	Thumbnail cache with invalidation based on file identity/version metadata rather than filename alone where possible.
+187	3	CORE	Limited	Configurable thumbnail size and remote-file policy.
+188	3	CORE	Limited	Image thumbnails.
+189	3	CORE	Platform	Video thumbnails when a qualified provider is available.
+190	3	CORE	Platform	PDF/document first-page thumbnails when a qualified provider is available.
+191	3	ADVANCED	Open	Audio artwork/waveform or media metadata where useful.
+192	3	ADVANCED	Limited	Fast preview / Quick Look style action without launching a full application.
+193	3	ADVANCED	Local	Preview pane that is opt-in and collapsible.
+194	3	CORE	Limited	Preview failure must not affect file-manager stability.
+195	3	CORE	Limited	Preview providers execute with bounded resource policy and no mutation authority.
+201	4	FOUNDATION	Local	Single selection.
+202	4	CORE	Local	Multi-selection.
+203	4	CORE	Local	Range selection.
+204	4	CORE	Local	Keyboard selection.
+205	4	CORE	Local	Select all / select none / invert selection.
+206	4	ADVANCED	Limited	Selection by pattern/type/date/size.
+207	4	CORE	Local	Rubber-band selection in icon/grid view.
+208	4	CORE	Local	Drag selection without accidental file activation.
+209	4	CORE	Local	Drag and drop inside a directory.
+210	4	CORE	Limited	Drag and drop between locations/windows/tabs/panes.
+211	4	CORE	Local	Drag to sidebar destination.
+212	4	CORE	Limited	Modifier semantics for copy/move/link are explicit and platform-consistent.
+213	4	CORE	Local	Drop target communicates the operation before commit.
+214	4	CORE	Local	No destructive operation is triggered merely by hover.
+220	5	CORE	Local	Create folder.
+221	5	CORE	Local	Create empty file where appropriate.
+222	5	CORE	Local	Create from templates.
+223	5	CORE	Limited	Immediate inline rename after creation.
+224	5	CORE	Limited	Validate names against the actual destination filesystem/provider rather than a hard-coded legacy filename rule.
+225	5	CORE	Limited	Preserve full supported Unicode namespace.
+226	5	CORE	Limited	Explain destination-specific naming restrictions when a provider rejects a name.
+227	5	ADVANCED	Local	Create common links/shortcuts from the UI where meaningful.
+228	5	ADVANCED	Local	Create sparse file only as an explicit advanced action, never accidentally.
+234	6	CORE	Local	Inline rename.
+235	6	CORE	Local	Keyboard rename.
+236	6	CORE	Local	Preserve extension selection behaviour intelligently without hiding the real name.
+237	6	CORE	Local	Collision detection before commit where the provider can supply it.
+238	6	CORE	Limited	Case-only rename handled correctly on case-insensitive/case-preserving filesystems.
+239	6	CORE	Limited	Unicode and normalisation edge cases handled without silently changing user data.
+240	6	CORE	Limited	Rename failure leaves the original object intact and clearly selected.
+241	6	ADVANCED	Local	Batch rename with preview.
+242	6	ADVANCED	Limited	Batch rename templates: prefix/suffix, numbering, replace, case, metadata/date substitutions.
+243	6	ADVANCED	Local	Batch rename conflict preview before any mutation.
+244	6	IFS	Deferred	Persistent object identity allows history/bookmarks/collections to follow a renamed object.
+252	7	CORE	Local	Copy.
+253	7	CORE	Local	Move.
+254	7	CORE	Local	Duplicate in place.
+255	7	CORE	Local	Cut/copy/paste clipboard workflow.
+256	7	CORE	Local	Drag/drop copy/move.
+257	7	CORE	Local	Same-filesystem rename/move takes the strongest atomic path available.
+258	7	CORE	Limited	Browsing remains available when a provider lacks atomic no-replace; affected mutations fail closed with a typed unsupported-capability result and leave source, visible destination and hidden staging paths unchanged. Provider-specific atomic equivalents remain future work.
+259	7	CORE	Limited	Cross-filesystem move is implemented as verified copy plus source removal with explicit partial-failure state.
+260	7	CORE	Local	Regular files, symbolic links and directory trees remain private until fully copied and metadata-preserved, then publish atomically without replacing an existing destination.
+261	7	CORE	Limited	Failure, cancellation, cleanup and rollback results carry structured exact paths for every retained owned or quarantined object; visible messages surface the same recovery evidence.
+262	7	CORE	Limited	Preserve timestamps when policy and destination allow.
+263	7	CORE	Limited	Preserve permissions/ownership when policy and authority allow.
+264	7	CORE	Limited	Preserve ACLs and extended attributes where supported.
+265	7	CORE	Local	Preserve sparse files rather than expanding holes unnecessarily.
+266	7	CORE	Local	Preserve symbolic links as links by default during normal filesystem copying rather than accidentally dereferencing them.
+267	7	ADVANCED	Local	Preserve hard-link relationships during tree copy when feasible.
+268	7	CORE	Limited	Copying an unsupported metadata class reports the degradation rather than silently claiming perfect preservation.
+272	7	CORE	Local	Create symbolic link where supported.
+273	7	ADVANCED	Local	Create hard link where supported and semantically safe.
+274	7	ADVANCED	Local	Reflink/clone copy when exposed by the filesystem/provider.
+275	7	IFS	Deferred	InfiltratorFS reflink-aware duplicate/copy path.
+276	7	CORE	Local	Reflink is an optimisation/capability, not a different user-visible file type.
+277	7	CORE	Local	Safe fallback to ordinary copy when clone/reflink is unavailable.
+281	7	CORE	Local	Replace.
+282	7	CORE	Local	Skip.
+283	7	CORE	Local	Keep both / automatic non-destructive rename.
+284	7	CORE	Local	Apply choice to remaining compatible conflicts.
+285	7	CORE	Local	Compare source and destination metadata before choosing.
+286	7	ADVANCED	Open	Side-by-side preview for ambiguous conflicts.
+287	7	CORE	Limited	Directory merge with clear distinction from directory replacement.
+288	7	CORE	Local	Never equate matching filename with matching object/content.
+294	8	FOUNDATION	Local	Browse Trash.
+295	8	CORE	Local	Move to Trash/recycle facility when supported.
+296	8	CORE	Local	Restore from Trash to original location when known.
+297	8	CORE	Local	Resolve restore collisions explicitly.
+298	8	CORE	Limited	Empty Trash.
+299	8	CORE	Local	Permanent delete as a distinct explicit action.
+300	8	CORE	Local	Permanent deletion clearly distinguishes recoverable Trash from non-Trash removal.
+301	8	CORE	Local	Files does not advertise cryptographic/secure erase guarantees that storage hardware or CoW filesystems cannot actually provide.
+302	8	CORE	Limited	Deletion progress and partial failures are explicit.
+303	8	CORE	Limited	Removal of large trees is cancellable at safe boundaries.
+304	8	ADVANCED	Limited	Undo recent Trash operations while references remain valid.
+305	8	IFS	Deferred	Historical retained versions may permit stronger recovery after content replacement or deletion when the filesystem exposes a qualified recovery interface.
+321	9	CORE	Local	One operation model for UI, keyboard, drag/drop and future automation paths.
+322	9	CORE	Limited	Preflight source/destination existence and capability checks.
+323	9	CORE	Local	Explicit operation plan before destructive mutation.
+324	9	CORE	Local	Stable operation identity.
+325	9	CORE	Limited	Accurate byte/item progress where knowable.
+326	9	CORE	Limited	Indeterminate progress where total work is genuinely unknowable.
+327	9	CORE	Local	Pause where the underlying operation can pause safely.
+328	9	CORE	Local	Resume where supported.
+329	9	CORE	Limited	Cancellation with clearly defined safe points.
+330	9	CORE	Limited	Retry failed sub-operations without restarting unaffected completed work when safe.
+331	9	CORE	Local	Operation queue visible without becoming permanent UI clutter.
+332	9	CORE	Limited	Concurrent operations bounded by device/network characteristics rather than arbitrary unbounded parallelism.
+333	9	CORE	Open	Per-device/per-destination scheduling to avoid destructive seek thrash or network overload.
+334	9	CORE	Local	Partial-output naming/state prevents incomplete files from masquerading as successfully completed originals where the provider permits staging.
+335	9	CORE	Limited	Durability stage distinct from bytes-written stage.
+336	9	CORE	Limited	Post-operation verification appropriate to operation type.
+337	9	CORE	Local	Operation log/journal sufficient to explain incomplete work after interruption.
+338	9	CORE	Local	Crash recovery does not invent success.
+339	9	CORE	Limited	Hot-unplug/network-disconnect states remain recoverable or explicitly failed.
+340	9	ADVANCED	Open	Resumable large local/remote copies when source/destination/provider identity proves continuation is safe.
+341	9	ADVANCED	Local	Optional content verification/checksum for high-assurance copies.
+342	9	ADVANCED	Limited	Undo/redo framework for operations whose inverse is safe and still valid.
+343	9	IFS	Deferred	Exploit stronger InfiltratorFS transaction/history capabilities when exposed, without bypassing the operation engine.
+351	10	CORE	Local	Filename search.
+352	10	CORE	Local	Partial-name search.
+353	10	CORE	Local	Exact-name search.
+354	10	CORE	Local	Case-sensitive/insensitive options where meaningful.
+355	10	CORE	Local	Search current folder.
+356	10	CORE	Local	Search recursively beneath current folder.
+357	10	CORE	Limited	Search selected locations.
+358	10	CORE	Open	Search all indexed user locations.
+359	10	CORE	Limited	Metadata filters: type, size, dates, owner, tags/collections, location.
+360	10	CORE	Limited	Content search for indexable text/document formats.
+361	10	CORE	Local	Search-as-you-type without turning every keystroke into unbounded filesystem work.
+362	10	CORE	Local	Search results remain real references to filesystem objects.
+363	10	CORE	Local	Reveal result in containing folder.
+364	10	CORE	Local	Search result explains path/location.
+365	10	ADVANCED	Local	Saved searches / smart collections.
+366	10	ADVANCED	Limited	Duplicate/content-hash search.
+370	10	RESEARCH	Research	Natural-language query over locally indexed filenames, metadata and supported content.
+371	10	RESEARCH	Research	Semantic similarity search.
+372	10	RESEARCH	Research	Query such as “the transmission capture I was working on last month” using explainable context.
+373	10	RESEARCH	Research	Result explanation: why this object matched.
+374	10	RESEARCH	Research	Semantic search can be disabled completely.
+375	10	RESEARCH	Research	Semantic index is local-first by default.
+376	10	RESEARCH	Research	Semantic model/index is derived and rebuildable.
+377	10	RESEARCH	Research	Semantic data never becomes namespace authority.
+378	10	RESEARCH	Research	No LLM or embedding subsystem may silently rename, move, overwrite or delete a file.
+379	10	ADVANCED	Open	Optional external model/provider only through explicit privacy policy and user control; ordinary Files remains complete without it.
+383	10	RESEARCH	Research	Activity windows: files opened/modified together.
+384	10	RESEARCH	Research	Project/application associations.
+385	10	RESEARCH	Research	Related files based on content, chronology and explicit user relationships.
+386	10	RESEARCH	Research	“Continue working” surface based on transparent activity evidence rather than opaque recommendation.
+387	10	IFS	Deferred	Stable object identity keeps context attached across rename/move.
+388	10	CORE	Limited	Derived context can always be cleared/rebuilt without harming files.
+394	11	CORE	Local	Recent files.
+395	11	CORE	Local	Recent folders/locations.
+396	11	CORE	Local	Clear recent-history controls.
+397	11	ADVANCED	Limited	Recently modified by time range.
+398	11	ADVANCED	Open	Recently downloaded/received where origin metadata exists.
+399	11	RESEARCH	Research	Activity clusters representing work sessions/projects without changing physical location.
+400	11	RESEARCH	Research	Resume a previous activity by reopening its relevant locations/files.
+401	11	CORE	Local	Private/sensitive locations can be excluded from activity/index history.
+409	12	CORE	Local	Real filename and display name.
+410	12	CORE	Local	Path/URI/location.
+411	12	CORE	Limited	Type/content type.
+412	12	CORE	Local	Logical size.
+413	12	CORE	Local	Allocated size when available.
+414	12	CORE	Local	Modified time.
+415	12	CORE	Local	Created/birth time when available.
+416	12	CORE	Limited	Access time only when available/useful, without forcing reads that perturb it.
+417	12	CORE	Local	Owner/group.
+418	12	CORE	Local	POSIX permissions where relevant.
+419	12	CORE	Limited	ACL summary and editor where platform support is qualified.
+420	12	CORE	Limited	Extended attributes / named metadata where useful and safe to expose.
+421	12	CORE	Local	Symbolic-link target and link status.
+422	12	CORE	Limited	Filesystem/volume/provider.
+423	12	ADVANCED	Local	Content hashes/checksums on demand.
+424	12	ADVANCED	Limited	MIME/media/document metadata through bounded providers.
+425	12	ADVANCED	Limited	Image dimensions/EXIF summary.
+426	12	ADVANCED	Open	Audio/video duration and codec summary.
+430	12	CORE	Local	Item count when enumeration is complete.
+431	12	CORE	Local	Recursive size is an explicit asynchronous calculation, never implied to be instant.
+432	12	CORE	Local	Recursive size calculation cancellable.
+433	12	ADVANCED	Local	Logical versus allocated tree size.
+434	12	ADVANCED	Open	Shared/reflink-aware physical-cost information where the filesystem exposes it accurately.
+438	12	IFS	Deferred	Persistent 128-bit object identity when exposed through a stable user-space interface.
+439	12	IFS	Deferred	Historical generation/version count.
+440	12	IFS	Deferred	Integrity/checksum state where a qualified read-only interface exists.
+441	12	IFS	Deferred	Shared/reflink state where meaningful and accurately reportable.
+442	12	IFS	Deferred	Storage/protection intent where supported.
+443	12	IFS	Deferred	Never expose private on-disk implementation structures as if they were stable application API.
+449	13	ADVANCED	Platform	File history surface when the backing filesystem/provider exposes previous versions.
+450	13	ADVANCED	Platform	Preview historical version read-only.
+451	13	ADVANCED	Platform	Compare metadata between versions.
+452	13	ADVANCED	Platform	Restore selected historical version through the deterministic operation engine.
+453	13	IFS	Deferred	Native InfiltratorFS retained generations become the preferred history provider when qualified.
+454	13	CORE	Local	History UI is absent or honestly unavailable when no provider exists; Files does not fabricate `.bak` semantics.
+455	13	ADVANCED	Platform	Snapshot/version navigation can reveal the historical location/name if that information is available.
+456	13	CORE	Platform	Restore never overwrites the current object without an explicit collision/replace plan.
+462	14	CORE	Local	Discover mounted volumes.
+463	14	CORE	Open	Discover mountable removable devices.
+464	14	CORE	Open	Mount.
+465	14	CORE	Open	Unmount.
+466	14	CORE	Open	Eject/power-off where supported.
+467	14	CORE	Open	Clear busy-device explanation when unmount/eject fails.
+468	14	CORE	Local	Capacity/free-space display.
+469	14	CORE	Local	Filesystem type/name when reliably available.
+470	14	CORE	Limited	Volume label.
+471	14	CORE	Local	Read-only state.
+472	14	CORE	Limited	Hotplug update without restart.
+473	14	CORE	Limited	Device removal during active operation produces explicit recoverable failure state.
+474	14	ADVANCED	Open	Safely disconnect workflow waits for Files-owned operations and relevant flush completion before signalling success.
+475	14	DELEGATED	Delegated	Formatting, partitioning and filesystem creation belong to the disk/filesystem-management product, not Files.
+476	14	DELEGATED	Delegated	Defragmentation belongs to Defragmenter.
+477	14	DELEGATED	Delegated	Deep filesystem repair/scrub administration belongs to the filesystem/maintenance product even if Files links to it contextually.
+483	15	CORE	Limited	Browse remote locations through the platform/provider layer.
+484	15	CORE	Limited	SMB/CIFS where supported by the platform stack.
+485	15	CORE	Limited	SFTP/SSH file access where supported.
+486	15	CORE	Limited	WebDAV where supported.
+487	15	ADVANCED	Limited	NFS browsing/mount integration where appropriate.
+488	15	ADVANCED	Open	FTP only where a platform provider supports it, with clear security limitations; do not make insecure FTP a first-class recommended path.
+489	15	CORE	Limited	Saved network locations/bookmarks.
+490	15	CORE	Platform	Credential requests use the operating system's qualified secret/credential service rather than Files storing plaintext passwords.
+491	15	CORE	Open	Connection failure and authentication failure distinguished.
+492	15	CORE	Limited	Remote latency cannot block UI.
+493	15	CORE	Limited	Operations expose network disconnect/retry state.
+494	15	ADVANCED	Open	Resume remote transfers only when provider/source/destination semantics prove continuation safe.
+495	15	ADVANCED	Open	Offline/cached metadata only where a provider can make freshness explicit.
+501	16	CORE	Limited	MTP device browsing when supported.
+502	16	ADVANCED	Platform	PTP/camera import integration where supported.
+503	16	CORE	Limited	Device appears only when present.
+504	16	CORE	Limited	Copy/import uses the same operation model and reports device disconnect distinctly.
+505	16	ADVANCED	Open	Import rules can organise copies without modifying originals unless explicitly requested.
+506	16	DELEGATED	Delegated	Device synchronisation suites remain separate products/services.
+512	17	CORE	Limited	Extract common archives through a qualified provider/tool.
+513	17	CORE	Limited	Create common archives.
+514	17	CORE	Limited	Open/browse archive without forcing extraction when the provider supports safe virtual browsing.
+515	17	CORE	Open	Drag/copy files into/out of archive where supported.
+516	17	CORE	Open	Archive password prompts do not persist secrets accidentally.
+517	17	CORE	Local	Path traversal and unsafe archive entries are blocked during extraction.
+518	17	ADVANCED	Local	Preview archive contents and aggregate size before extraction.
+519	17	ADVANCED	Limited	Verify archive checksums/signatures where the format/provider supports them.
+520	17	CORE	Local	Archive engine failure cannot corrupt ordinary file-manager state.
+526	18	FOUNDATION	Limited	Open file with default application.
+527	18	CORE	Limited	Open With chooser.
+528	18	CORE	Limited	Set/change default application through the operating-system association mechanism.
+529	18	CORE	Limited	Open executable/script with clear execute-versus-view semantics.
+530	18	CORE	Limited	Do not infer trust solely from filename extension.
+531	18	CORE	Local	Open containing folder from external URI/request.
+532	18	CORE	Local	Command-line invocation with files/locations.
+533	18	ADVANCED	Local	Open selected folder in terminal.
+534	18	ADVANCED	Local	Open terminal at current location.
+535	18	ADVANCED	Platform	Share/send integration through OS portal/service when available.
+536	18	CORE	Limited	External application launch failure is surfaced without destabilising Files.
+542	19	CORE	Local	Read permission summary.
+543	19	CORE	Local	Edit ordinary permissions when authorised.
+544	19	ADVANCED	Open	ACL editor where platform semantics warrant it.
+545	19	CORE	Open	Ownership changes require explicit authority and platform policy.
+546	19	CORE	Platform	Privileged operations use a narrow privilege broker/elevation path; Files itself should not run permanently as root/administrator.
+547	19	CORE	Local	No “open whole file manager as root” architecture as the normal administrative model.
+548	19	CORE	Limited	Permission errors identify the object/action that failed.
+549	19	CORE	Platform	Privilege elevation is scoped to the requested operation and auditable.
+555	20	CORE	Local	Copy file references to clipboard.
+556	20	CORE	Local	Cut/move clipboard semantics.
+557	20	CORE	Local	Paste into compatible destination.
+558	20	CORE	Local	Copy pathname/URI as text.
+559	20	CORE	Limited	Paste file lists from compatible applications.
+560	20	CORE	Local	Clipboard data does not become an authority source after referenced objects change; operation preflight revalidates them.
+561	20	ADVANCED	Local	Copy metadata/details as text where useful.
+567	21	ADVANCED	Limited	Calculate common cryptographic hashes on demand.
+568	21	ADVANCED	Limited	Compare selected files by size/hash/content through a bounded worker.
+569	21	ADVANCED	Local	Verify downloaded/provided checksum text.
+570	21	IFS	Deferred	Surface filesystem-provided integrity state when qualified.
+571	21	CORE	Local	Distinguish an application-calculated content hash from filesystem integrity metadata.
+572	21	DELEGATED	Delegated	Full filesystem scrub/repair remains outside Files.
+578	22	ADVANCED	Local	User tags/labels without changing pathname.
+579	22	ADVANCED	Local	Search/filter by tag.
+580	22	ADVANCED	Local	Tag multiple selected objects.
+581	22	ADVANCED	Limited	Use native filesystem metadata when a portable, stable contract exists; otherwise keep derived catalogue data clearly separate from filesystem truth.
+582	22	IFS	Deferred	Persistent identity lets Files associate derived labels robustly across rename/move.
+583	22	CORE	Local	Derived tag database is rebuildable/exportable and never required to open ordinary files.
+589	23	ADVANCED	Open	Bounded extension/provider interface rather than arbitrary UI injection.
+590	23	ADVANCED	Limited	Preview providers.
+591	23	ADVANCED	Limited	Metadata providers.
+592	23	ADVANCED	Open	Search/index providers.
+593	23	ADVANCED	Open	Share/action providers.
+594	23	ADVANCED	Open	Filesystem capability providers.
+595	23	ADVANCED	Open	User-defined context actions with explicit command preview/arguments.
+596	23	ADVANCED	Open	Dynamic provider loading uses Common's qualified dynamic-library binding contract where applicable.
+597	23	CORE	Limited	Provider crash/failure does not become authoritative application state.
+598	23	CORE	Open	Extensions cannot silently redefine core operation semantics.
+599	23	CORE	Open	Extension API versioning and capability declaration.
+600	23	CORE	Open	Disable problematic providers without losing ordinary browsing.
+608	24	IFS	Deferred	Capability discovery rather than filesystem-name branching.
+609	24	IFS	Deferred	Persistent object ID used for stable references when exposed.
+610	24	IFS	Deferred	Follow object through rename/relocation in recents, collections and contextual indexes.
+611	24	IFS	Deferred	Native retained-history/version browser.
+612	24	IFS	Deferred	Restore historical object version.
+613	24	IFS	Deferred	Reflink/clone-aware duplication.
+614	24	IFS	Deferred	Sparse-file preservation and honest allocated/logical-size presentation.
+615	24	IFS	Deferred	Integrity state presentation.
+616	24	IFS	Deferred	Optional storage-intent hints such as normal/temporary/performance/archive if InfiltratorFS exposes a stable application-intent contract.
+617	24	IFS	Deferred	Protection/redundancy class display/request only when a stable user-space contract exists.
+618	24	IFS	Deferred	Stronger operation recovery when filesystem transactions/history can support it.
+619	24	IFS	Deferred	Efficient identity-aware semantic/activity indexing.
+620	24	IFS	Deferred	No private parsing of checkpoints, allocation trees, extents or other on-disk internals.
+621	24	IFS	Deferred	Files never decides allocation/compression/placement policy; it communicates user/application intent and the filesystem owns policy.
+622	24	DELEGATED	Delegated	Scrub, repair, defrag, low-level allocation inspection and forensic administration stay with specialist tools.
+632	25	FOUNDATION	Local	Exact reviewed Common revision is pinned and reproducible.
+633	25	FOUNDATION	Local	Canonical System/Day/Night design palette from Common.
+634	25	FOUNDATION	Limited	Canonical structural metrics from Common.
+635	25	FOUNDATION	Open	Canonical MB Corpo typography identity/provenance from Common.
+636	25	CORE	Limited	Canonical file/disk quantity formatting from Common when its contract fits.
+637	25	CORE	Limited	Common checked arithmetic for byte counts, sizes, progress and buffer calculations.
+638	25	CORE	Limited	Common deterministic string/ASCII primitives for protocol/config identifiers.
+639	25	CORE	Local	Common strict UTF-8 validation/encoding where product-neutral validation is required.
+640	25	CORE	Open	Common localisation engine for product strings once localisation is introduced.
+641	25	CORE	Limited	Common project identity/build-profile contract.
+642	25	CORE	Local	Common monotonic timing primitives for operation/UI scheduling where appropriate.
+643	25	CORE	Open	Common XDG/home/path primitives in non-UI POSIX code.
+644	25	CORE	Open	Common exact POSIX I/O and durable publication/removal for Files-owned state/journals/config where its contract fits.
+645	25	ADVANCED	Open	Common dynamic-library binder for optional native providers.
+646	25	CORE	Limited	Common system-wide temporal presentation policy should inform displayed timestamps rather than Files inventing an independent clock/calendar preference vocabulary.
+647	25	CORE	Local	Files-specific semantics remain in Files; InfiltratorFS-specific semantics remain in InfiltratorFS. Common is not a dumping ground.
+653	26	CORE	Limited	System/Day/Night theme policy using Common contract.
+654	26	CORE	Open	Canonical typography; product-specific geometry/icons remain Files-owned.
+655	26	CORE	Local	Default view.
+656	26	CORE	Limited	Default sort/group behaviour.
+657	26	CORE	Local	Show hidden files preference.
+658	26	CORE	Local	Thumbnail policy and remote-thumbnail limits.
+659	26	CORE	Local	Single/double click activation policy only if supported without introducing ambiguous accidental activation.
+660	26	CORE	Local	Sidebar visibility/width.
+661	26	ADVANCED	Local	Preview pane preference.
+662	26	ADVANCED	Local	Per-folder view memory.
+663	26	CORE	Local	Search/index privacy exclusions.
+664	26	RESEARCH	Research	Semantic retrieval enable/disable/model/privacy controls.
+665	26	CORE	Limited	Preferences persist atomically and survive malformed-state recovery with safe defaults.
+666	26	CORE	Local	Settings that belong system-wide remain owned by System Settings/Common rather than duplicated privately.
+672	27	CORE	Limited	Complete keyboard navigation.
+673	27	CORE	Limited	Predictable Tab/Shift-Tab focus traversal.
+674	27	CORE	Local	Arrow-key browsing.
+675	27	CORE	Local	Enter/Open and F2/Rename style conventional shortcuts where appropriate.
+676	27	CORE	Local	Standard copy/cut/paste shortcuts.
+677	27	CORE	Local	Back/forward keyboard and mouse-button navigation.
+678	27	CORE	Open	Accessible names/roles/states for controls and file rows.
+679	27	CORE	Open	Screen-reader usable directory listing and operation state.
+680	27	CORE	Open	Respect platform text scaling.
+681	27	CORE	Local	Respect reduced-motion preference.
+682	27	CORE	Limited	High-contrast/readability qualification.
+683	27	CORE	Limited	Focus indicator always visible when keyboard navigation requires it.
+684	27	CORE	Limited	Minimum usable hit target sizes.
+685	27	ADVANCED	Open	Touch-friendly interaction where InfiltratorOS hardware profile requires it.
+686	27	CORE	Local	Drag/drop always has a keyboard-accessible equivalent.
+692	28	CORE	Limited	Full UTF-8 filename handling on the portable model boundary.
+693	28	CORE	Limited	Do not arbitrarily truncate names below provider/filesystem limits.
+694	28	CORE	Limited	Bidirectional text rendered safely and understandably.
+695	28	CORE	Limited	Filename display must not hide control/spoofing hazards that could make different names visually indistinguishable.
+696	28	CORE	Open	Localised UI strings through Common's i18n contract when localisation ships.
+697	28	CORE	Limited	Locale-sensitive human presentation separated from deterministic protocol/config comparisons.
+698	28	CORE	Local	Byte-exact underlying name retained even when display escaping is necessary.
+704	29	CORE	Local	No silent execution of downloaded/untrusted executable content.
+705	29	CORE	Limited	Clear execute/open/view distinction.
+706	29	CORE	Limited	Respect platform quarantine/origin metadata where available.
+707	29	CORE	Local	Archive extraction path traversal protection.
+708	29	CORE	Open	Remote credentials delegated to qualified credential storage.
+709	29	CORE	Local	No plaintext password persistence by Files.
+710	29	CORE	Open	Privilege is scoped and temporary.
+711	29	CORE	Open	Provider/plugin ABI validates inputs and version.
+712	29	CORE	Limited	Untrusted preview/metadata parsers are isolated or bounded where practical.
+713	29	CORE	Limited	Search/semantic indexes respect file permissions and excluded locations.
+714	29	CORE	Limited	Search results cannot reveal content from objects the current user cannot access.
+715	29	CORE	Local	Operation confirmation is risk-based, not blanket dialog spam.
+716	29	CORE	Limited	Permanent delete, privilege escalation and destructive replace are unmistakable.
+717	29	CORE	Local	The product never claims stronger deletion/integrity/privacy guarantees than it can prove.
+723	30	FOUNDATION	Local	Virtualised list widgets.
+724	30	FOUNDATION	Local	Asynchronous directory enumeration.
+725	30	CORE	Limited	Large directories remain interactive.
+726	30	CORE	Limited	Metadata fetched progressively and in bounded batches.
+727	30	CORE	Local	Thumbnail work prioritised by viewport/visibility.
+728	30	CORE	Limited	Background work cancellation.
+729	30	CORE	Local	Directory monitoring coalesces storms rather than repainting per raw event.
+730	30	CORE	Limited	No O(n²) behaviour in ordinary large-directory selection/sort/update paths.
+731	30	CORE	Limited	Memory use bounded for million-entry and large-tree operations.
+732	30	CORE	Open	Search indexes incremental and rebuildable.
+733	30	CORE	Limited	Remote/network concurrency bounded.
+734	30	CORE	Limited	Copy engine adapts buffering/concurrency based on source/destination characteristics after measurement rather than hard-coded folklore.
+735	30	ADVANCED	Limited	Native-build optimisation consistent with InfiltratorOS release policy where measured beneficial.
+736	30	ADVANCED	Limited	PGO/LTO release qualification where workload evidence justifies it.
+737	30	CORE	Local	Performance regressions have reproducible benchmarks rather than subjective “feels slow” acceptance.
+743	31	CORE	Local	Unit tests for toolkit-neutral models.
+744	31	CORE	Local	Operation-engine tests independent of GUI.
+745	31	CORE	Limited	Provider contract tests.
+746	31	CORE	Limited	Filesystem matrix: InfiltratorFS plus representative ext4/XFS/Btrfs/FAT/exFAT/NTFS and network/provider paths where available.
+747	31	CORE	Local	Unicode/path-length/name-boundary tests.
+748	31	CORE	Local	Permission-denied tests.
+749	31	CORE	Local	Read-only destination tests.
+750	31	CORE	Local	Full-disk/no-space tests.
+751	31	CORE	Local	Source disappears mid-operation.
+752	31	CORE	Local	Destination disappears mid-operation.
+753	31	CORE	Platform	Removable device unplug during read/write.
+754	31	CORE	Platform	Network disconnect during enumeration/copy.
+755	31	CORE	Limited	Application termination during staged copy/move.
+756	31	CORE	Limited	Power-loss/durability-oriented qualification for Files-owned journals/state where relevant.
+757	31	CORE	Limited	Symlink race/path substitution tests around privileged or destructive operations.
+758	31	CORE	Local	Huge-file and huge-directory tests.
+759	31	CORE	Local	Sparse-file tests.
+760	31	CORE	Local	Reflink/shared-extent tests where supported.
+761	31	IFS	Deferred	Persistent-ID and history restore qualification against InfiltratorFS.
+762	31	CORE	Platform	Accessibility regression checks.
+763	31	CORE	Limited	Day/Night/System theme readability checks.
+764	31	CORE	Local	No release marked successful solely because it launches.
+770	32	CORE	Local	Installed as the default file manager only after qualification proves the replacement works.
+771	32	CORE	Local	Desktop launcher/application metadata.
+772	32	CORE	Limited	File/folder open handling.
+773	32	CORE	Platform	System Settings integration for system-owned preferences rather than duplicate controls.
+774	32	CORE	Limited	Common design/temporal policy integration.
+775	32	CORE	Limited	Removable-media and mount-service integration.
+776	32	CORE	Open	Notifications only for meaningful long-running/background operation state; avoid notification spam.
+777	32	ADVANCED	Open	System-wide search integration using Files' exact/semantic index through a narrow query interface.
+778	32	ADVANCED	Platform	Open/save chooser integration is a separate contract; Files should not assume the main window is an appropriate file chooser.
+779	32	DELEGATED	Delegated	Desktop shell/panel/window-manager behaviour belongs to the shell/window system.
+780	32	DELEGATED	Delegated	Desktop icon management should only move into Files if InfiltratorOS explicitly chooses Files as that provider after separate design work.
+786	33	CORE	Limited	Failed operation explains what failed, on which object, and what remains complete/incomplete.
+787	33	CORE	Local	“Unknown” is a valid state; do not synthesize misleading values.
+788	33	CORE	Limited	Operation details available without forcing every user to read them.
+789	33	ADVANCED	Limited	Copyable technical evidence for support/debugging: operation ID, provider, source/destination URIs, error class, completed counts, not secrets.
+790	33	ADVANCED	Open	Optional diagnostic log with bounded retention and privacy controls.
+791	33	CORE	Limited	UI messages use human wording while preserving machine-classifiable error state internally.
+799	34	DELEGATED	Delegated	filesystem formatting;
+800	34	DELEGATED	Delegated	partition-table editing;
+801	34	DELEGATED	Delegated	defragmentation;
+802	34	DELEGATED	Delegated	deep scrub/repair administration;
+803	34	DELEGATED	Delegated	filesystem implementation policy such as block placement/compression decisions;
+804	34	DELEGATED	Delegated	full backup product;
+805	34	DELEGATED	Delegated	antivirus engine;
+806	34	DELEGATED	Delegated	cloud synchronisation engine;
+807	34	DELEGATED	Delegated	terminal emulator;
+808	34	DELEGATED	Delegated	text/media/document editor;
+809	34	DELEGATED	Delegated	desktop environment control centre;
+810	34	DELEGATED	Delegated	opaque AI agent allowed to mutate the namespace autonomously;
+811	34	DELEGATED	Delegated	proprietary metadata database required to access ordinary files.

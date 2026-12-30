@@ -20,6 +20,9 @@ constexpr Choice actions_list[] = {
     {meta('h'), "Hash or calculate folder size   Alt+H"},
     {meta('v'), "Verify SHA-256                  Alt+V"},
     {meta('4'), "Detail columns                  Alt+4"},
+    {meta('5'), "Folder opening behaviour        Alt+5"},
+    {meta('p'), "Toggle preview pane             Alt+P"},
+    {ctrl('9'), "Gallery                         Ctrl+9"},
     {meta('3'), "Thumbnail policy                Alt+3"},
     {meta('n'), "Create from template            Alt+N"},
     {meta('m'), "Batch rename                    Alt+M"},
@@ -91,6 +94,7 @@ constexpr View help =
 void Browser::menu() {
     action_count = menu_pos = 0;
     body.reset();
+    static_assert(sizeof(actions_list) / sizeof(Choice) <= sizeof(actions) / sizeof(actions[0]));
     for (const auto &option : actions_list) {
         actions[action_count++] = option.action;
         body.add(option.text).ch('\n');
@@ -703,8 +707,8 @@ void Browser::input_event(Event event) {
         schedule();
         return;
     }
-    if (k >= ctrl('1') && k <= ctrl('3')) {
-        p.mode = ViewMode(k - ctrl('1'));
+    if ((k >= ctrl('1') && k <= ctrl('3')) || k == ctrl('9')) {
+        p.mode = k == ctrl('9') ? ViewMode::Gallery : ViewMode(k - ctrl('1'));
         state.set_view(path(), p.mode);
         schedule();
         return;
@@ -737,6 +741,21 @@ void Browser::input_event(Event event) {
         state.single_click = !state.single_click;
         notice(state.single_click ? "Single click enabled" : "Double click enabled");
         schedule();
+        return;
+    }
+    if (k == meta('5')) {
+        state.open_policy = (state.open_policy + 1) % 3;
+        notice(state.open_policy == 1   ? "Open folders in new tabs"
+               : state.open_policy == 2 ? "Open folders in new windows"
+                                        : "Open folders in this pane");
+        schedule();
+        return;
+    }
+    if (k == meta('p')) {
+        state.preview_pane = !state.preview_pane;
+        schedule();
+        notice(state.preview_pane ? "Preview pane enabled where space permits"
+                                  : "Preview pane hidden");
         return;
     }
     if (k == meta('4')) {

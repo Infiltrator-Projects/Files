@@ -1,19 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "browser.hpp"
+#include <infiltratr/core.h>
 namespace files {
 using P = Paint;
 Line summary(U64 bytes) {
     constexpr View units[] = {" B", " KiB", " MiB", " GiB", " TiB", " PiB", " EiB"};
-    unsigned unit = 0;
-    U64 rem = 0;
-    while (bytes >= 1024 && unit < 6) {
-        rem = bytes % 1024;
-        bytes /= 1024;
-        ++unit;
-    }
+    constexpr InfiltratrScaleOptions rules = INFILTRATR_SCALE_OPTIONS_INIT;
+    size_t unit{};
+    long double scaled{};
+    if (!infiltratr_scale_quantity(static_cast<long double>(bytes), &rules, 7, &scaled, &unit))
+        return Line("Unavailable");
+    // Keep the unit policy in Common and emit digits without a libc locale.
+    bool fraction = unit && scaled < rules.integer_threshold;
+    long double value = fraction ? scaled * 10 : scaled;
+    unsigned rounded = static_cast<unsigned>(value);
+    auto remainder = value - rounded;
+    if (remainder > 0.5L || (remainder == 0.5L && (rounded & 1))) ++rounded;
     Line result;
-    result.number(bytes);
-    if (bytes < 100 && unit) result.ch('.').number(rem * 10 / 1024);
+    if (fraction)
+        result.number(rounded / 10).ch('.').number(rounded % 10);
+    else
+        result.number(rounded);
     result.add(units[unit]);
     return result;
 }
@@ -69,9 +76,11 @@ void Browser::draw_list(unsigned side, int left, int width) {
         s.draw(left + 3, 8, msg, l.error ? P::Warning : P::Muted, pane_hit + int(side), width - 5);
         return;
     }
-    int cols =
-        p.mode == ViewMode::Details ? 1 : max(1, width / (p.mode == ViewMode::Icons ? 22 : 32));
-    int lines = p.mode == ViewMode::Icons ? 3 + int(state.density) : int(state.density);
+    bool gallery = p.mode == ViewMode::Gallery;
+    bool tiles = p.mode == ViewMode::Icons || gallery;
+    int cols = p.mode == ViewMode::Details ? 1 : max(1, width / (gallery ? 38 : tiles ? 22 : 32));
+    int lines = tiles ? min(s.h - 8 - int(draft), (gallery ? 8 : 3) + int(state.density))
+                      : int(state.density);
     int rows = max(1, (s.h - 9 - int(draft)) / lines);
     if (active) {
         page = rows * cols;
@@ -111,7 +120,7 @@ void Browser::draw_list(unsigned side, int left, int width) {
         bool rename = active && dialog == Dialog::Rename && work.op == Op::Rename &&
                       work.count == 1 && os::same(f, work.items[0].id) &&
                       l.full(i).view() == work.items[0].path.view();
-        if (p.mode == ViewMode::Icons) {
+        if (tiles) {
             s.draw(x + 2, y + 1,
                    os::folder(f) ? "[ Folder ]"
                    : os::link(f) ? "[ Link ]"
@@ -298,12 +307,41 @@ void Browser::paint() {
                       state.recent[i], recent_hit + int(i));
         }
     }
+    int right = s.w;
+    // Paint the selected preview first so a gallery of visible thumbnails
+    // cannot keep the current item waiting. Metadata comes from enumeration.
+    if (state.preview_pane && s.h >= 18 && s.w - margin >= (tab().split ? 110 : 75)) {
+        int width = min(48, (s.w - margin) / (tab().split ? 4 : 3));
+        right -= width;
+        int left = right + 2;
+        for (int i = 4; i < s.h - 2; ++i)
+            s.bar(right, i, width, P::Panel);
+        s.draw(left, 4, "PREVIEW", P::Hint);
+        s.draw(s.w - 5, 4, "[x]", P::Bar, meta('p'));
+        auto &selection = list();
+        if (selection.size) {
+            auto n = selection.cursor;
+            auto entry = selection.full(n);
+            const auto &id = selection.item(n).id;
+            s.draw(left, 6, printable_path(base(entry)), P::Heading, 0, width - 4);
+            s.draw(left, 7, type_name(id, entry), P::Panel, 0, width - 4);
+            s.draw(left, 8, presentation.show(long(id.st_mtime)), P::Muted, 0, width - 4);
+            if (os::regular(id)) {
+                s.draw(left, 9, summary(id.st_size), P::Panel, 0, width - 4);
+                if (dialog == Dialog::None && image_allowed(entry)) {
+                    if (auto image = images.lookup({entry, id}))
+                        s.picture(left, 11, width - 4, s.h - 15, image);
+                }
+            }
+            s.draw(left, s.h - 4, "F3 Quick look", P::Accent, F3, width - 4);
+        }
+    }
     if (tab().split) {
-        int width = (s.w - margin) / 2;
+        int width = (right - margin) / 2;
         draw_list(0, margin, width - 1);
-        draw_list(1, margin + width, s.w - margin - width);
+        draw_list(1, margin + width, right - margin - width);
     } else
-        draw_list(0, margin, s.w - margin);
+        draw_list(0, margin, right - margin);
     s.bar(0, s.h - 2, s.w, P::Panel);
     auto &l = list();
     Line details;

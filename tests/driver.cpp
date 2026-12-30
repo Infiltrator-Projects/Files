@@ -38,6 +38,9 @@ int interaction(int argc, char **argv) {
     auto &app = *::new (memory.p) Browser{};
     app.init(argc, argv, 2, false);
     settle(app);
+    expect(summary(1023).view() == "1023 B" && summary(1536).view() == "1.5 KiB" &&
+               summary(1048576).view() == "1.0 MiB" && summary(~U64(0)).view() == "16.0 EiB",
+           "Common scale and rounding");
     Presentation seasonal;
     seasonal.civil = true;
     seasonal.future = "AEST-10AEDT,M10.1.0,M4.1.0/3";
@@ -117,6 +120,15 @@ int interaction(int argc, char **argv) {
     press(F7);
     enter(app, "alpha");
     expect(app.list().select("alpha"), "new folder selected");
+    press(meta('5'));
+    unsigned before = app.state.count;
+    press(Enter);
+    expect(app.state.count == before + 1 && app.path() == join(location, "alpha").view(),
+           "folder opening policy");
+    press(ctrl('w'));
+    press(meta('5'));
+    press(meta('5'));
+    expect(app.list().select("alpha"), "original tab retained");
     press(Enter);
     expect(app.path() == join(location, "alpha").view(), "open");
     press(meta(Left));
@@ -157,7 +169,7 @@ int interaction(int argc, char **argv) {
     press(ctrl('3'));
     press(ctrl('1'));
     expect(app.list().select("item10"), "sorted selection");
-    for (int mode : {ctrl('1'), ctrl('2'), ctrl('3')}) {
+    for (int mode : {ctrl('1'), ctrl('2'), ctrl('3'), ctrl('9')}) {
         press(mode);
         expect(app.list().select("item10"), "selection for inline editor");
         press(F2);
@@ -271,6 +283,10 @@ int interaction(int argc, char **argv) {
     press(Esc);
     press(F1);
     press(Esc);
+    press(meta('5'));
+    press(meta('p'));
+    press(ctrl('9'));
+    expect(app.screen.grid[4][app.screen.w - 5].hit == meta('p'), "preview close control");
     app.save_view();
     expect(app.state.store(), "atomic session");
     os::Map other(sizeof(Workspace));
@@ -278,7 +294,8 @@ int interaction(int argc, char **argv) {
     auto &restored = *::new (other.p) Workspace{};
     expect(restored.restore() && restored.tab().split && restored.tab().active == 1 &&
                restored.pinned == 1 && restored.pane().history.path() == app.path() &&
-               restored.image_policy == 2 &&
+               restored.image_policy == 2 && restored.open_policy == 1 && restored.preview_pane &&
+               restored.pane().mode == ViewMode::Gallery &&
                restored.fields.config().view() == "owner:13,mode:7,size:12,date:24",
            "session round trip");
     press(TabKey);
