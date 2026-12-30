@@ -41,7 +41,7 @@ def measure(root, programs):
     copies = {"copy": payload, "bulk": bulk, "tree": tree}
     for name in programs:
         (root / name / "destination").mkdir(parents=True)
-    for iteration in range(7):
+    for iteration in range(13):
         for case in cases:
             order = tuple(programs)
             for name in (order if iteration % 2 else reversed(order)):
@@ -80,12 +80,19 @@ def measure(root, programs):
                     samples[case, name].append(elapsed)
                     cpu[case, name].append(1000*(after.ru_utime-before.ru_utime+
                                                   after.ru_stime-before.ru_stime))
-    print("Warm medians, six alternating runs, including process start. "
+    print("Warm medians, twelve alternating runs, including process start. "
           "Search covers 2001 files. Copy covers 16 MiB, bulk 64 MiB, tree 48 files in 4 folders.")
     for (case, name), timings in samples.items():
         print(f"Timing {case:7} {name:8} {statistics.median(timings):.2f} ms "
               f"(range {min(timings):.2f} to {max(timings):.2f}, "
               f"median process CPU {statistics.median(cpu[case, name]):.2f} ms)")
+
+    for case in cases:
+        ratios = [trial / baseline for baseline, trial in
+                  zip(samples[case, "main"], samples[case, "rewrite"])]
+        wins = sum(value < 1 for value in ratios)
+        print(f"Paired {case:7} rewrite faster in {wins}/{len(ratios)}, "
+              f"median matched time change {100*(statistics.median(ratios)-1):+.1f}%")
 
 
 if __name__ == "__main__":

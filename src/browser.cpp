@@ -178,7 +178,8 @@ void Browser::go(View location, View select_name) {
     p.scope.count = 0;
     p.filter.reset();
     p.recursive = false;
-    p.mode = state.view(stable_path);
+    auto uri = volumes.uri(stable_path);
+    p.mode = state.view(uri.empty() ? stable_path.view() : uri.view());
     if (!focus.empty()) h.visits[h.pos].refocus(focus);
     state.remember(stable_path);
     status.reset();
@@ -190,18 +191,20 @@ void Browser::step(int delta) {
     pane().selection.reset();
     pane().scope.count = 0;
     pane().filter.reset();
-    pane().mode = state.view(path());
+    auto uri = volumes.uri(path());
+    pane().mode = state.view(uri.empty() ? path() : uri.view());
     pane().recursive = false;
     status.reset();
     refresh();
 }
-void Browser::new_tab(View target) {
+void Browser::new_tab(View target, View focus) {
     Path p(target);
     save_view();
     if (!state.add(p)) {
         notice("This window has reached 128 tabs.");
         return;
     }
+    if (!focus.empty()) pane().history.visits[0].refocus(focus);
     refresh(true);
 }
 void Browser::close_tab() {
@@ -413,6 +416,7 @@ void Browser::request_window(View location, bool transfer) {
     }
     if (transfer) save_view();
     target_window.assign(location);
+    target_focus.reset();
     transfer_tab = transfer;
 }
 void Browser::activate() {
@@ -809,8 +813,9 @@ void Browser::complete() {
         format_step(which);
         return;
     }
-    if (input.empty() && which != Dialog::Indexed && which != Dialog::Tags &&
-        which != Dialog::Filter && which != Dialog::Search && which != Dialog::OpenWith) {
+    if (input.empty() && which != Dialog::Label && which != Dialog::Indexed &&
+        which != Dialog::Tags && which != Dialog::Filter && which != Dialog::Search &&
+        which != Dialog::OpenWith) {
         notice("Enter a valid value.");
         return;
     }
@@ -984,7 +989,11 @@ void Browser::complete() {
         return;
     }
     if (which == Dialog::Label) {
-        if (input.used > 255 || edited_pin >= state.pinned) {
+        unsigned chars = 0;
+        for (char c : input.view())
+            if ((Byte(c) & 192) != 128) ++chars;
+        if (!input.good || !valid_utf8(input) || input.used > 512 || chars > 128 ||
+            edited_pin >= state.pinned) {
             notice("Invalid bookmark label.");
             return;
         }

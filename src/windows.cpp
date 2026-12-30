@@ -98,6 +98,8 @@ struct Windows {
                 sender.notice("Cannot open this folder in a window.");
                 return;
             }
+            if (!move && !sender.target_focus.empty())
+                s.pane().history.visits[0].refocus(sender.target_focus);
             receiver->init(0, nullptr, 0, false);
         }
         if (move) {
@@ -222,7 +224,7 @@ struct Windows {
             auto &to = peer->app.state;
             if (pins != from.pins_changed) {
                 // Do not apply an in-progress label edit to a different pin.
-                if (peer->app.dialog == Dialog::Label) {
+                if (peer->app.dialog == Dialog::Label || peer->app.dialog == Dialog::Bookmark) {
                     auto &which = peer->app.edited_pin;
                     unsigned found = 0;
                     while (found < from.pinned && which < to.pinned &&

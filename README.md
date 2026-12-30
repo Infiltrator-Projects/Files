@@ -2,7 +2,7 @@
 
 This branch is an experimental C++20 file manager for Linux amd64. It keeps the original project's history and product catalogue. The [qualification report](QUALIFICATION.md) records the comparison with the released line and the [implementation review](REWRITE.md) explains the design. The [Core guide](CORE.md) covers the original 27 missing functions and the [follow-up review](tests/core-review.tsv) records the evidence and remaining limits for 142 requirements.
 
-The static Linux executable has no ELF interpreter, shared library imports, third-party libraries or Debian package dependencies. The build compiles the pinned first-party [Common sources](https://github.com/Infiltrator-Projects/Libraries/tree/40229eeab44333eb49039826aca43e6e70e5259b) into Files. A graphical window uses an existing local X11 or XWayland display. Text mode and command-line operations work without a display server. Opening a document or terminal explicitly starts an installed application. Files performs file operations, previews and archive processing itself. Optional host services provide device authorisation, remote mounts, notifications and graphical accessibility through direct D-Bus requests. Those functions need their respective services.
+The static Linux executable has no ELF interpreter, shared library imports, third-party libraries or Debian package dependencies. The build compiles the pinned first-party [Common sources](https://github.com/Infiltrator-Projects/Libraries/tree/40229eeab44333eb49039826aca43e6e70e5259b) into Files. The graphical window speaks Wayland and X11 directly. It also works under XWayland. Text mode and command-line operations work without a display server. Opening a document or terminal explicitly starts an installed application. Files performs file operations, previews and archive processing itself. Optional host services provide device authorisation, remote mounts, notifications and graphical accessibility through direct D-Bus requests. Those functions need their respective services.
 
 Installed first-party clocks and calendars are optional. Files checks the Common system preference and the protected resource directories before using a selected package. It can format dates and times without any packages installed. Use `--timestamp SECONDS` to inspect the result for a Unix time.
 
@@ -21,7 +21,7 @@ Run from the build directory to leave an installed copy alone. Both packages ins
 
 ## Use Files
 
-Open folders, files or local `file:///` URIs as arguments. Files reveals a file in its parent. With no arguments it restores its last saved workspace. On first use it can import the local tabs, histories, view modes and selected names from the previous version. It leaves the previous configuration untouched. With no usable session it opens Computer. `--terminal` starts the keyboard interface. `--accessible PATH` emits plain focus and operation updates. `--accessibility-tree PATH` prints named controls and rows. `--snapshot PATH` prints a text rendering. `--help` lists the command-line operations.
+Open folders, files or local `file:///` URIs as arguments. Files reveals a file in its parent. With no arguments it restores its last saved workspace. On first use it can import local and supported remote tabs, histories, selection names, window size, maximisation, bookmarks, folder views and appearance settings from the previous version. An offline remote tab waits for Enter to reconnect. It leaves the previous configuration untouched. With no usable session it opens Computer. `--terminal` starts the keyboard interface. `--accessible PATH` emits plain focus and operation updates. `--accessibility-tree PATH` prints named controls and rows. `--snapshot PATH` prints a text rendering. `--help` lists the command-line operations.
 
 These shortcuts refer to the graphical window. F12 lists actions. Terminal support varies with the keys your terminal sends.
 
@@ -31,7 +31,7 @@ These shortcuts refer to the graphical window. F12 lists actions. Terminal suppo
 | Back, forward, parent, location, refresh | Alt+Left, Alt+Right, Backspace, Ctrl+L, F5 |
 | New tab, close, reopen, duplicate | Ctrl+T, Ctrl+W, Ctrl+Shift+T, Ctrl+Shift+D |
 | Switch or reorder tabs | Ctrl+Tab or Ctrl+PageUp or PageDown, add Shift to the page keys to reorder |
-| New window here, selected folder in new window, move tab between windows | Alt+W, Ctrl+Shift+W, Alt+Shift+W |
+| New window here, selected folder in new window, move tab between windows | Ctrl+N or Alt+W, Ctrl+Shift+W, Alt+Shift+W |
 | Split or join, move focus between panes and controls | F9, Tab and Shift+Tab |
 | Details, icons, compact, gallery | Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+9 |
 | Sort by name, size, modified time, type or creation time | Ctrl+4 through Ctrl+8 |
@@ -41,8 +41,9 @@ These shortcuts refer to the graphical window. F12 lists actions. Terminal suppo
 | Preview pane, quick look, properties, theme, System Settings | Alt+P, F3, Alt+Enter, F10, Shift+F10 |
 | Bookmark folder, pin item, edit label, clear Recent | Ctrl+D, Alt+B, Alt+D, Alt+R |
 | Mark, extend, mark all, select by pattern, invert | Insert, Shift+arrows, Ctrl+A, Alt+S, Alt+I |
-| New folder, empty file, sparse file, template | F7, Ctrl+N, Ctrl+S, Alt+N |
+| New folder, empty file, sparse file, template | F7, Ctrl+Alt+N, Ctrl+S, Alt+N |
 | Inline rename, batch rename preview, tags | F2, Alt+M, Alt+T |
+| Export or import the tag catalogue | Alt+Shift+T or Alt+Shift+I |
 | Copy, cut, paste, duplicate, move to folder | Ctrl+C, Ctrl+X, Ctrl+V, Alt+C, F6 |
 | Copy paths or URIs as text | Ctrl+Shift+C or Ctrl+Alt+C |
 | Transfers, pause or resume, cancel active work | Ctrl+Shift+P, Space, Esc |
@@ -55,13 +56,20 @@ These shortcuts refer to the graphical window. F12 lists actions. Terminal suppo
 | Compare two marked files, calculate hash or tree size, verify hash | F11, Alt+H, Alt+V |
 | Open with, terminal here, terminal in selected folder | Ctrl+O, Alt+E, Alt+Shift+E |
 | Choose a device, then mount, unmount, eject or power off | Alt+J, then M, U, E or P |
+| Format Volume | Alt+Shift+J or Alt+J then F |
 | Help, exit window | F1, Ctrl+Q |
+
+The sidebar holds up to 128 bookmarks. Scroll to reach later entries. Right-click a bookmark to open it in a new tab or window, rename its label, move it up or down, or remove it. Drag a bookmark to reorder it. Drag a tab onto another Files window in the same session to move it there.
 
 Alt+5 cycles between the current pane, a new tab and a new window. Alt+Shift+W sends the tab to the next available window in this Files session. With two or more tabs it can also create a new window. The transfer keeps pane histories and view state. File operations stay in their originating window.
 
 Within one Files session, Ctrl requests a copy, Shift requests a move and Ctrl+Shift requests a symbolic link. Between independent processes Files offers an X11 file list for copying only. The receiving Files window prompts before copying into the active folder. Escape cancels the transfer.
 
+The clipboard accepts 256 KB of text or file references. Larger selections remain usable within the originating window. Tag export accepts a new file path or Ctrl+C. Import accepts a file path or Ctrl+V. Type REPLACE to confirm replacement of the entire catalogue.
+
 Open With uses Ctrl+Enter to save a default after a successful launch. When Files recognises a program, Enter or V previews it. The R action is offered only when the ownership, location, permissions and origin checks permit execution.
+
+Format Volume lists available first-party Common v2 modules from `/System/Filesystems`. Select a mounted volume at its root or enter the path of an unmounted partition. Check the device, size and variant. The final confirmation asks you to type ERASE followed by the partition name. Formatting destroys the contents of the selected partition. See [device operations](CORE.md#file-and-device-operations) for validation, authorisation and verification details.
 
 Ctrl+L or `--connect URI` accepts supported SMB, SFTP and secure WebDAV locations without embedded credentials. If a provider requests authentication, the sign-in action or `--sign-in URI` opens the desktop interface. The desktop manages authentication. Use `--providers` to inspect the versioned thumbnail registry. The [operating guide](CORE.md) covers provider registration, device actions, password prompts for traditional encrypted ZIP input, desktop fonts and locale settings.
 

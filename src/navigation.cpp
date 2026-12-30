@@ -58,10 +58,16 @@ struct Resolved {
     long error{};
 };
 } // namespace
-void Browser::jump(View target, const Workspace::BookmarkIdentity *identity, bool in_tab) {
+void Browser::jump(View target, const Workspace::BookmarkIdentity *identity, bool in_tab,
+                   bool in_window) {
     probe.cancel();
     if (valid_remote(target)) {
-        open_location(target);
+        if (in_window)
+            request_window(target);
+        else if (in_tab)
+            new_tab(target);
+        else
+            open_location(target);
         return;
     }
     if (target.empty() || !target.starts_with('/') || target.size() >= 4096) {
@@ -74,6 +80,7 @@ void Browser::jump(View target, const Workspace::BookmarkIdentity *identity, boo
     }
     probe.target.assign(target);
     probe.in_tab = in_tab;
+    probe.in_window = in_window;
     probe.mode = Read::Location;
     auto &answer = *::new (probe.result.data) Resolved{};
     probe.begun = now();
@@ -233,8 +240,15 @@ void Browser::finish_jump() {
                    : "This location is unavailable. Its reference has been kept.");
         return;
     }
-    if (probe.in_tab && folder(answer.id)) {
-        new_tab(probe.target);
+    if (probe.in_tab || probe.in_window) {
+        View target = probe.target;
+        auto directory_name = folder(answer.id) ? target : parent(target);
+        auto focus = folder(answer.id) ? View{} : base(target);
+        if (probe.in_window) {
+            request_window(directory_name);
+            if (!target_window.empty()) target_focus.assign(focus);
+        } else
+            new_tab(directory_name, focus);
         return;
     }
     if (folder(answer.id))

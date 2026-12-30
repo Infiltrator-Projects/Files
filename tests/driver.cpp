@@ -656,10 +656,71 @@ int interaction(int argc, char **argv) {
            "retargeted bookmark refused");
     app.pin("smb://server/share/a%20b", false);
     {
+        int old_hit = app.screen.grid[1][2].hit;
+        app.screen.grid[1][2].hit = pin_hit;
+        app.input_event({Click, 2, 1, 3});
+        expect(app.dialog == Dialog::Bookmark && app.action_count == 6, "bookmark context menu");
+        app.menu_pos = 4;
+        app.input_event({Enter});
+        expect(app.state.bookmarks[0].view() == "smb://server/share/a%20b", "move bookmark down");
+        app.input_event({Click, 2, 1, 3});
+        app.menu_pos = 4;
+        app.input_event({Enter});
+        expect(app.state.bookmarks[1].view() == "smb://server/share/a%20b",
+               "restore bookmark order");
+        app.screen.grid[1][2].hit = old_hit;
+    }
+    {
         auto parent = join(os::config_home(), "infiltrator");
         auto folder = join(parent, "files");
         expect(os::private_dir(parent) && os::private_dir(folder), "main preferences");
         auto legacy = join(folder, "session.ini");
+        auto install_config = [&](View name, View text) {
+            auto f = os::open(join(folder, name), O_CREAT | O_TRUNC | O_WRONLY);
+            expect(f && os::print(text, f.n), "write presentation fixture");
+        };
+        install_config("preferences.ini", "[Appearance]\nshow-hidden=true\nsingle-click="
+                                          "true\nfolder-new-tab=true\nicon-size=96\nview=2\n");
+        install_config("bookmarks.ini",
+                       "[Bookmarks]\nversion=1\ncount=2\n\n[Bookmark "
+                       "0]\nuri=file:///tmp/a%20b\nlabel=\\sMy\\\\Files\n\n[Bookmark "
+                       "1]\nuri=sftp://server/folder\nlabel=Remote\n");
+        install_config(
+            "folder-views.ini",
+            "[Folder Views]\nversion=1\ncount=2\n\n[Folder "
+            "0]\nuri=file:///tmp/a%20b\nview=3\n\n[Folder 1]\nuri=sftp://server/folder\nview=1\n");
+        {
+            WorkspaceCandidate early;
+            auto &saved = *early.value;
+            expect(import_presentation(saved) && saved.pinned == 2 &&
+                       saved.bookmarks[0].view() == "/tmp/a b" &&
+                       saved.labels[0].view() == " My\\Files" &&
+                       saved.labels[1].view() == "Remote" && saved.options.hidden &&
+                       saved.single_click && saved.open_policy == 1 && saved.thumbnail == 2 &&
+                       saved.default_view == ViewMode::Icons &&
+                       saved.view("/tmp/a b") == ViewMode::Compact &&
+                       saved.view("sftp://server/folder") == ViewMode::Details,
+                   "independent presentation import");
+            install_config(
+                "bookmarks.ini",
+                "[Bookmarks]\nversion=1\ncount=2\n\n[Bookmark 0]\nuri=file:///tmp\nlabel=change\n");
+            import_presentation(saved);
+            expect(saved.pinned == 2 && saved.labels[1].view() == "Remote" &&
+                       saved.labels[0].view() == " My\\Files",
+                   "no partial bookmark replacement");
+            for (auto name : {"bookmarks.ini", "folder-views.ini", "preferences.ini"})
+                expect(!os::sys(__NR_unlinkat, AT_FDCWD, join(folder, name).c(), 0),
+                       "remove temporary presentation files");
+            install_config("bookmarks", "file:///tmp\nsmb://server/share\n");
+            expect(import_presentation(saved) && saved.pinned == 2 &&
+                       saved.bookmarks[0].view() == "/tmp" &&
+                       saved.bookmarks[1].view() == "smb://server/share",
+                   "legacy bookmark line import");
+            expect(!os::sys(__NR_unlinkat, AT_FDCWD, join(folder, "bookmarks").c(), 0),
+                   "remove temporary legacy pins");
+            std::puts("Passed main bookmarks, remote and local folder views, appearance and atomic "
+                      "import");
+        }
         auto fixture = os::open(legacy, O_WRONLY | O_CREAT | O_EXCL);
         constexpr View record =
             "[Session]\nversion=1\ntabs=2\nactive=1\nwidth=900\nheight=600\nmaximized=false\n\n"
@@ -731,6 +792,9 @@ int interaction(int argc, char **argv) {
             old.labels[i].assign("name-").number(i);
             old.set_view(where, ViewMode(i % 4));
         }
+        expect(!old.set_view("/tmp/extra", ViewMode::Icons) &&
+                   old.view("/tmp/pin-1") == ViewMode::Icons && old.remembered == 128,
+               "full view list preserves existing preferences");
         old.pinned = 128;
         old.maximized = true;
         expect(old.tabs[1].pane().history.go("smb://server/share/a%20b"), "remote session tab");

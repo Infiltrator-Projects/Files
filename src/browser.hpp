@@ -38,6 +38,7 @@ enum class Dialog {
     SignIn,
     Program,
     Menu,
+    Bookmark,
     CopyTo,
     MoveTo,
     Label,
@@ -133,6 +134,7 @@ struct Browser {
     void clear_trash();
     bool secondary{}, transfer_tab{};
     Path target_window;
+    Name target_focus;
     void request_window(View location, bool transfer = false);
     enum class Read { Location, Open, Choose, Preview, Properties, Link, Access, Defaults, Paste };
     void open_file(bool choose);
@@ -147,13 +149,13 @@ struct Browser {
     unsigned closed_count{};
     void pin(View target, bool edit);
     void jump(View target, const Workspace::BookmarkIdentity *identity = nullptr,
-              bool in_tab = false);
+              bool in_tab = false, bool in_window = false);
     struct Probe {
         Shared result, paste;
         Path target;
         long pid{};
         U64 begun{};
-        bool in_tab{};
+        bool in_tab{}, in_window{};
         Read mode{};
         void cancel() {
             os::retire_reader(pid);
@@ -215,7 +217,7 @@ struct Browser {
     void save_view();
     void go(View path, View select = {});
     void step(int delta);
-    void new_tab(View path);
+    void new_tab(View path, View focus = {});
     void close_tab();
     void poll();
     void input_event(Event event);

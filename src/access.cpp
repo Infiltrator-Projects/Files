@@ -127,7 +127,7 @@ void Tree::read(Browser &app) {
         bool edit = app.dialog <= Dialog::Soft || app.dialog == Dialog::CopyTo ||
                     app.dialog == Dialog::MoveTo ||
                     (app.dialog >= Dialog::Label && app.dialog != Dialog::BatchConfirm &&
-                     app.dialog != Dialog::OpenWith);
+                     app.dialog != Dialog::OpenWith && app.dialog != Dialog::FormatChoices);
         if (edit) {
             bool hidden = app.dialog == Dialog::Password;
             auto &entry = add(hidden ? Role::Password : Role::Entry, 2, printable_path(app.title));
@@ -137,7 +137,8 @@ void Tree::read(Browser &app) {
             dialog.focused = false;
             focus = count - 1;
         } else if (!app.body.empty() && app.dialog != Dialog::Menu &&
-                   app.dialog != Dialog::OpenWith) {
+                   app.dialog != Dialog::OpenWith && app.dialog != Dialog::FormatChoices &&
+                   app.dialog != Dialog::Bookmark) {
             auto body = app.body.view();
             for (int j = 0; j < app.scroll && !body.empty(); ++j) field(body, '\n');
             while (!body.empty() && count < 40) {

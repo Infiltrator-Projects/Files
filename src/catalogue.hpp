@@ -191,7 +191,7 @@ struct Workspace {
     Tab tabs[limit];
     unsigned count{}, active{};
     Path bookmarks[128], recent[24];
-    Name labels[128];
+    Text<513> labels[128];
     unsigned width = 22, density = 1;
     bool single_click = false, preview_pane = false;
     unsigned open_policy{};
@@ -203,7 +203,7 @@ struct Workspace {
     unsigned remembered{};
     ViewMode default_view{};
     ViewMode view(View folder) const;
-    void set_view(View folder, ViewMode mode);
+    bool set_view(View folder, ViewMode mode);
     void swap_pins(unsigned a, unsigned b);
     // Ephemeral change counters for the in-process window router.
     unsigned pins_changed{}, views_changed{};
@@ -230,6 +230,7 @@ struct WorkspaceCandidate {
         if (value) value->~Workspace();
     }
 };
+bool import_presentation(Workspace &out);
 bool import_previous(Workspace &out);
 bool glob(View name, View pattern, bool sensitive = false);
 } // namespace files

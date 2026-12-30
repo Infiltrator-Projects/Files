@@ -471,7 +471,15 @@ void Browser::input_event(Event event) {
             retry_transfer();
             return;
         }
-        if (dialog == Dialog::Menu || dialog == Dialog::FormatChoices) {
+        if (dialog == Dialog::Menu || dialog == Dialog::Bookmark ||
+            dialog == Dialog::FormatChoices) {
+            if (key == Click && (hit == Esc || hit == Enter)) {
+                if (hit == Esc) {
+                    dismiss();
+                    return;
+                }
+                k = Enter;
+            }
             if (key == Click && hit >= menu_hit && hit < menu_hit + int(action_count)) {
                 menu_pos = unsigned(hit - menu_hit);
                 k = Enter;
@@ -485,6 +493,20 @@ void Browser::input_event(Event event) {
                 return;
             }
             if (k != Enter) return;
+            if (dialog == Dialog::Bookmark) {
+                dialog = Dialog::None;
+                unsigned i = edited_pin;
+                if (i >= state.pinned) return;
+                if (menu_pos < 2)
+                    jump(state.bookmarks[i], &state.pinned_ids[i], menu_pos == 0, menu_pos == 1);
+                else if (menu_pos == 2 || menu_pos == 5)
+                    pin(state.bookmarks[i], menu_pos == 2);
+                else if ((menu_pos == 3 && i) || (menu_pos == 4 && i + 1 < state.pinned)) {
+                    state.swap_pins(i, menu_pos == 3 ? i - 1 : i + 1);
+                    schedule();
+                }
+                return;
+            }
             if (dialog == Dialog::FormatChoices) {
                 format_step(dialog);
                 return;
@@ -599,7 +621,8 @@ void Browser::input_event(Event event) {
             side_scroll = max(0, min(side_end, side_scroll + (hit == WheelUp ? -3 : 3)));
             return;
         }
-        if (event.button == 3 && hit < row_hit) {
+        if (event.button == 3 && hit < row_hit &&
+            (hit < pin_hit || hit >= pin_hit + int(state.pinned))) {
             menu();
             return;
         }
@@ -678,11 +701,20 @@ void Browser::input_event(Event event) {
                 from_y = event.y;
                 return;
             }
+            if (event.button == 3) {
+                edited_pin = i;
+                title.assign(tr("Bookmark options"));
+                body.reset();
+                for (auto option : {"Open in new tab", "Open in new window", "Rename label",
+                                    "Move up", "Move down", "Remove bookmark"})
+                    body.add(tr(option)).ch('\n');
+                menu_pos = scroll = 0;
+                action_count = 6;
+                dialog = Dialog::Bookmark;
+                return;
+            }
             if (event.button == 2) {
-                if (valid_remote(state.bookmarks[i]))
-                    open_location(state.bookmarks[i]);
-                else
-                    jump(state.bookmarks[i], &state.pinned_ids[i], true);
+                jump(state.bookmarks[i], &state.pinned_ids[i], true);
                 return;
             }
             if (ctrl_down) {
@@ -947,7 +979,9 @@ void Browser::input_event(Event event) {
     }
     if ((k >= ctrl('1') && k <= ctrl('3')) || k == ctrl('9')) {
         p.mode = k == ctrl('9') ? ViewMode::Gallery : ViewMode(k - ctrl('1'));
-        state.set_view(path(), p.mode);
+        auto uri = volumes.uri(path());
+        if (!state.set_view(uri.empty() ? path() : uri.view(), p.mode))
+            notice("Folder view list full. This view applies to the open pane only.");
         schedule();
         return;
     }

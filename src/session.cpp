@@ -10,14 +10,16 @@ ViewMode Workspace::view(View path) const {
         if (views[i].folder.view() == path) return views[i].mode;
     return default_view;
 }
-void Workspace::set_view(View path, ViewMode mode) {
-    ++views_changed;
+bool Workspace::set_view(View path, ViewMode mode) {
     unsigned i = 0;
     while (i < remembered && views[i].folder.view() != path) ++i;
-    if (i == remembered && remembered < 128) ++remembered;
+    if (i == remembered && remembered == 128) return false;
+    ++views_changed;
+    if (i == remembered) ++remembered;
     for (i = min(i, 127u); i; i--) views[i] = views[i - 1];
     views[0].folder.assign(path);
     views[0].mode = mode;
+    return true;
 }
 void Workspace::swap_pins(unsigned a, unsigned b) {
     if (a >= pinned || b >= pinned || a == b) return;
@@ -150,7 +152,7 @@ bool Workspace::store(const Volumes *mounts) const {
         }
         unsigned kept = 0;
         for (unsigned i = 0; i < remembered; ++i)
-            if (policy.permits(views[i].folder)) ++kept;
+            if (valid_remote(views[i].folder) || policy.permits(views[i].folder)) ++kept;
         r.reset();
         r.add("Layout\t")
             .number(width)
@@ -169,7 +171,7 @@ bool Workspace::store(const Volumes *mounts) const {
             if (!save(r)) return false;
         }
         for (unsigned i = 0; i < remembered; ++i)
-            if (policy.permits(views[i].folder)) {
+            if (valid_remote(views[i].folder) || policy.permits(views[i].folder)) {
                 r.reset();
                 r.number(unsigned(views[i].mode)).ch('\t');
                 encode(r, views[i].folder);
@@ -242,7 +244,11 @@ bool Workspace::store(const Volumes *mounts) const {
 }
 bool Workspace::restore() {
     auto fd = os::open(join(state(), "workspace-v2"));
-    if (fd.n == -ENOENT) return import_previous(*this);
+    if (fd.n == -ENOENT) {
+        bool session = import_previous(*this);
+        bool settings = import_presentation(*this);
+        return session || settings;
+    }
     can_save = false;
     Info st{};
     if (!fd || !inspect(fd.n, st) || !regular(st) || !owned(st) || (st.st_mode & 077) ||
@@ -318,7 +324,10 @@ bool Workspace::parse_session(View raw) {
         for (unsigned i = 0; i < amount; ++i) {
             unsigned v;
             line = field(raw, '\n');
-            if (!take_number(line, v, 3) || !read_path(line, views[i].folder)) return false;
+            if (!take_number(line, v, 3) ||
+                (!read_path(line, views[i].folder) &&
+                 !(decode(views[i].folder, line) && valid_remote(views[i].folder))))
+                return false;
             views[i].mode = ViewMode(v);
         }
         if (!raw.empty()) {

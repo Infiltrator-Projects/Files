@@ -157,16 +157,18 @@ void Browser::draw_list(unsigned side, int left, int width) {
 void Browser::draw_dialog() {
     auto &s = screen;
     int w = min(104, s.w - 6), x = (s.w - w) / 2;
-    bool choices =
-        dialog == Dialog::Menu || dialog == Dialog::OpenWith || dialog == Dialog::FormatChoices;
+    bool choices = dialog == Dialog::Menu || dialog == Dialog::Bookmark ||
+                   dialog == Dialog::OpenWith || dialog == Dialog::FormatChoices;
     bool edit = dialog >= Dialog::PathEntry && dialog <= Dialog::Soft;
     edit |= dialog == Dialog::CopyTo || dialog == Dialog::MoveTo ||
             (dialog >= Dialog::Label && !choices && dialog != Dialog::BatchConfirm);
     bool confirm = dialog == Dialog::Erase || dialog == Dialog::Trash || dialog == Dialog::Transfer;
     int h = edit ? 7
-                 : min(s.h - 4, confirm                  ? 12
-                                : dialog == Dialog::Menu ? int(action_count) + 5
-                                                         : 32);
+                 : min(s.h - 4, confirm ? 12
+                                : (dialog == Dialog::Menu || dialog == Dialog::Bookmark ||
+                                   dialog == Dialog::FormatChoices)
+                                    ? int(action_count) + 5
+                                    : 32);
     int y = (dialog == Dialog::Filter || dialog == Dialog::Search) ? 0 : (s.h - h) / 2;
     for (int i = 0; i < h; i++) s.bar(x, y + i, w, i ? P::Panel : P::Bar);
     s.draw(x + 2, y, title, P::Bar, 0, w - 9);
