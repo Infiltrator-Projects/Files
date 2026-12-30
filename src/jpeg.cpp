@@ -128,7 +128,7 @@ struct Component {
         return true;
     }
 };
-struct Decoder {
+struct JpegDecoder {
     Stream stream;
     Component planes[3]{};
     Huffman codes[2][4]{};
@@ -411,8 +411,8 @@ struct Decoder {
 };
 } // namespace
 bool jpeg_thumbnail(const Byte *bytes, size_t length, Raster &out) {
-    if (!bytes || length < 4 || length > 16 * 1024 * 1024) return false;
-    Decoder decoder{{bytes, bytes + length}};
+    if (!bytes || length < 4 || length > 32 * 1024 * 1024) return false;
+    JpegDecoder decoder{{bytes, bytes + length}};
     return decoder.decode(out);
 }
 } // namespace files

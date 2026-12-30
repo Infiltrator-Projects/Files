@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "browser.hpp"
+#include "access.hpp"
 #include <cstdio>
 #include <cstdlib>
 #include <new>
@@ -226,6 +227,19 @@ int interaction(int argc, char **argv) {
                    nested.choices[0].view() == "local-tools-view.desktop" &&
                    nested.association.view() == "application/x-fixture" && !nested.launch(0, false),
                "custom MIME globs and nested application discovery");
+        expect(custom.capture(join(cwd, "test.derived")), "derived fixture");
+        nested.discover(custom);
+        expect(nested.count == 1 && nested.has_default &&
+                   nested.choices[0].view() == "local-tools-view.desktop" &&
+                   !nested.launch(0, false),
+               "MIME aliases and transitive inherited default across cycles");
+        expect(custom.capture(join(cwd, "test.special")), "specific fixture");
+        nested.discover(custom);
+        expect(nested.count == 2 && !nested.has_default &&
+                   nested.choices[0].view() == "specific.desktop" &&
+                   nested.choices[1].view() == "local-tools-view.desktop" &&
+                   !nested.launch(0, false),
+               "exact application precedes parent default");
     }
     auto choice = apps.choices[0];
     apps.choices[0].assign("missing-app.desktop");
@@ -334,6 +348,14 @@ int interaction(int argc, char **argv) {
     app.paint();
     std::puts("Passed System/Day/Night contrast, narrow layouts and reverse traversal");
     app.work.items[0].id = {};
+    {
+        EntryText sample;
+        sample.set(3, "aé🌎b", 7, 1);
+        expect(sample.node == 3 && sample.count == 4 && sample.caret == 3 && sample.anchor == 1 &&
+                   sample.slice(1, 3) == "é🌎" && sample.character(1) == 233 &&
+                   sample.character(2) == 0x1f30e,
+               "AT-SPI offsets in characters, including supplementary planes");
+    }
     app.prompt(Dialog::Rename, "Rename", "name.txt");
     app.input_event({Typed, 0, 0, 0, 0xe9});
     expect(app.input.view() == "é.txt", "preserve extension");

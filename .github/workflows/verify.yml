@@ -193,6 +193,8 @@ jobs:
           sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config libgtk-4-dev libarchive-dev xvfb xauth dbus-x11 7zip zstd
           cmake -S build/reference -B build/original -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build/original --parallel 3
+      - name: Compare preview pixels with the desktop loader used by main
+        run: FILES_COMPARE_PREVIEWS=1 python3 tests/previews.py build/portable/files
       - name: Compare identical cases through the two operation engines
         run: bash tests/compare.sh build/reference build/original build/portable/files
       - name: Measure desktop first map and process memory on an isolated display

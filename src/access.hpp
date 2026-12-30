@@ -26,7 +26,20 @@ struct Accessible {
     Line detail;
     U32 states() const;
 };
+struct EntryText {
+    Path value;
+    U16 offsets[sizeof value.data]{};
+    unsigned node{}, count{}, caret{}, anchor{};
+    void set(unsigned id, View input, size_t position, size_t mark);
+    View slice(unsigned start, unsigned end) const {
+        if (start > end || end > count) return {};
+        return part(value, offsets[start], offsets[end] - offsets[start]);
+    }
+    U32 character(unsigned index) const;
+};
 struct Tree {
+    EntryText entry_text;
+
     static constexpr unsigned max_nodes = 768;
     Accessible nodes[max_nodes];
     unsigned count{}, focus{}, message{};

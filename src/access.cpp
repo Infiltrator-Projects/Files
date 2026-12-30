@@ -80,7 +80,29 @@ void describe_node(Text<4096> &line, const Accessible &node) {
     line.ch('\n');
 }
 } // namespace
+void EntryText::set(unsigned id, View input, size_t position, size_t mark) {
+    if (!valid_utf8(input) || !value.assign(input).good) return;
+    node = id;
+    // AT-SPI indexes characters, while the editor stores byte positions.
+    count = caret = anchor = 0;
+    for (unsigned i = 0; i < input.size(); ++i) {
+        if ((Byte(input[i]) & 192) == 128) continue;
+        offsets[count++] = U16(i);
+        caret += i < position;
+        anchor += i < mark;
+    }
+    offsets[count] = U16(input.size());
+}
+U32 EntryText::character(unsigned index) const {
+    if (index >= count) return 0;
+    auto bytes = slice(index, index + 1);
+    if (bytes.size() == 1) return Byte(bytes[0]);
+    U32 cp = Byte(bytes[0]) & ((1u << (7 - bytes.size())) - 1);
+    for (size_t i = 1; i < bytes.size(); ++i) cp = cp * 64 + (Byte(bytes[i]) & 63);
+    return cp;
+}
 void Tree::read(Browser &app) {
+    entry_text = {};
     count = 0;
     focus = 1;
     auto &s = app.screen;
@@ -131,8 +153,14 @@ void Tree::read(Browser &app) {
         if (edit) {
             bool hidden = app.dialog == Dialog::Password;
             auto &entry = add(hidden ? Role::Password : Role::Entry, 2, printable_path(app.title));
-            if (!hidden && app.dialog != Dialog::PathEntry)
-                entry.detail.add(part(printable_path(app.input).view(), 0, 490));
+            if (!hidden && app.dialog != Dialog::PathEntry) {
+                entry_text.set(count - 1, app.input, app.caret, app.anchor);
+                auto escaped = printable_path(app.input);
+                auto length = min(size_t(490), escaped.used);
+                while (length && length < escaped.used && (Byte(escaped.data[length]) & 192) == 128)
+                    --length;
+                entry.detail.add(part(escaped.view(), 0, length));
+            }
             entry.focused = true;
             dialog.focused = false;
             focus = count - 1;

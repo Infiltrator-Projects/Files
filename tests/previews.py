@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Tiny binary format fixtures, generated independently of the reader."""
 from pathlib import Path
+import os
 import struct
 import subprocess
 import sys
@@ -9,6 +10,37 @@ import zlib
 import zipfile
 
 exe = Path(sys.argv[1]).resolve(strict=True)
+
+# When building the original, also check the same image loader and scale
+# request as ThumbnailCache. Only this test process loads desktop libraries.
+matched=set()
+def compare_desktop(path, left, right):
+    if not os.environ.get('FILES_COMPARE_PREVIEWS'):
+        return
+    import ctypes as c
+    gdk=c.CDLL('libgdk_pixbuf-2.0.so.0')
+    load=gdk.gdk_pixbuf_new_from_file_at_scale
+    load.restype=c.c_void_p
+    load.argtypes=[c.c_char_p,c.c_int,c.c_int,c.c_int,c.c_void_p]
+    img=load(os.fsencode(path),192,144,1,None)
+    if not img:
+        print('Original loader declined', path.suffix)
+        return
+    def info(field,kind=c.c_int):
+        method=getattr(gdk,'gdk_pixbuf_get_'+field)
+        method.restype=kind
+        method.argtypes=[c.c_void_p]
+        return method(img)
+    try:
+        w,h=info('width'),info('height')
+        raw=info('pixels',c.c_void_p)
+        for x,expected in [(w//4,left),(3*w//4,right)]:
+            sample=c.string_at(raw+(h//2)*info('rowstride')+min(w-1,x)*info('n_channels'),3)
+            assert all(abs(a-b)<=2 for a,b in zip(sample,expected)),(path.suffix,w,h,sample,expected)
+        matched.add(path.suffix)
+        print('Matched original loader', path.suffix)
+    finally:
+        gdk.g_object_unref(c.c_void_p(img))
 
 def chunk(tag, data):
     return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data))
@@ -69,8 +101,20 @@ with tempfile.TemporaryDirectory() as root:
     icon_bitmap=struct.pack('<IiiHHII16x',40,2,2,1,32,0,8)+red[::-1]+b'\xff'+blue[::-1]+b'\xff'
     indexed_bmp=(struct.pack('<2sI4xI', b'BM',66,62)+struct.pack('<IiiHHII16x',40,2,1,1,1,0,4)+
                   red[::-1]+b'\0'+blue[::-1]+b'\0\x40\0\0\0')
+    cur = struct.pack('<HHHBBBBHHII',0,2,1,2,1,0,0,0,0,len(icon_bitmap),22)+icon_bitmap
+    def block(tag, data):
+        return tag+struct.pack('<I',len(data))+data+b'\0'*(len(data)%2)
+    ani = block(b'RIFF', b'ACON'+block(b'anih',struct.pack('<9I',36,1,1,2,1,32,1,12,1))+
+                block(b'JUNK',b'!')+block(b'LIST',b'fram'+block(b'icon',cur)))
+    def atom(tag, data, mac=False):
+        size=struct.pack('>I',len(data)+8)
+        return (tag+size if mac else size+tag)+data
+    qtif=atom(b'idsc',bytes(86))+atom(b'idat',samples[0])
+    xpm=b'/* XPM */\nstatic const char *pix[]={\n"2 1 2 2",\n"  \tc #f00",\n"aa m black c blue",\n"  aa"};\n'
+    xpm2=b'! XPM2\n2 1 2 1\n+ c red\n- c #00000000ffff\n+-\n'
     codes = ''.join(f'{v:09b}' for v in [256,*red,*blue,257])
-    for suffix, data in [('bmp', indexed_bmp),('tiff',tiff(1,red+blue,'>')),
+    for suffix, data in [('cur',cur),('ani',ani),('qtif',qtif),('xpm',xpm),('xpm',xpm2),
+                         ('bmp', indexed_bmp),('tiff',tiff(1,red+blue,'>')),
                          ('tif',tiff(32773,b'\x05'+red+blue)),('tiff',tiff(8,zlib.compress(red+blue))),
                          ('tif',tiff(5,int(codes,2).to_bytes(len(codes)//8,'big'))),
                          ('ico',ico(samples[0],32)),('ico',ico(icon_bitmap,32)),('tga',tga),
@@ -80,9 +124,36 @@ with tempfile.TemporaryDirectory() as root:
         path.write_bytes(data)
         actual=subprocess.check_output([exe,'--thumbnail',path],timeout=8)
         assert actual==b'P6\n192 96\n255\n'+(red*96+blue*96)*96, suffix
+        compare_desktop(path,red,blue)
         path.write_bytes(data[:len(data)//2])
         assert subprocess.run([exe,'--thumbnail',path],capture_output=True,timeout=8).returncode==1
-    print('Passed TIFF strips, packed BMP, embedded icons, TGA RLE, ASCII and binary PNM')
+    square=png(128,128,2,(b'\0'+red*64+blue*64)*128)
+    icns=atom(b'icns',atom(b'ic07',square,True),True)
+    path=Path(root,'sample.icns')
+    path.write_bytes(icns)
+    compare_desktop(path,red,blue)
+    assert subprocess.check_output([exe,'--thumbnail',path],timeout=8)==b'P6\n144 144\n255\n'+(red*72+blue*72)*144
+    xbm=b'#define x_width 2\n#define x_height 1\nstatic unsigned char x_bits[] = { 0x01 };\n'
+    path=Path(root,'sample.xbm')
+    path.write_bytes(xbm)
+    compare_desktop(path,bytes(3),b'\xff'*3)
+    assert subprocess.check_output([exe,'--thumbnail',path],timeout=8)==b'P6\n192 96\n255\n'+(b'\0'*288+b'\xff'*288)*96
+    for suffix,data in [('xbm',xbm[:-5]),('icns',icns[:-1]),('xpm',xpm.replace(b'  aa',b'  ab')),
+                        ('ani',ani[:-1]),('qtif',qtif[:-1])]:
+        path=Path(root,'broken.'+suffix)
+        path.write_bytes(data)
+        assert subprocess.run([exe,'--thumbnail',path],capture_output=True,timeout=8).returncode==1
+    path=Path(root,'boundary.bmp')
+    for size in (32*1024*1024,32*1024*1024+1):
+        with path.open('wb') as out:
+            out.write(b'BM'+struct.pack('<I',size)+bitmap[6:])
+            out.truncate(size)
+        p=subprocess.run([exe,'--thumbnail',path],capture_output=True,timeout=8)
+        assert p.returncode==(size&1)
+        if not (size&1): assert p.stdout==b'P6\n192 96\n255\n'+(red*96+blue*96)*96
+    if os.environ.get("FILES_COMPARE_PREVIEWS"):
+        assert {".bmp",".xpm",".tif",".ico",".ppm"} <= matched, matched
+    print('Passed TIFF, BMP through 32 MB, ICO, CUR, ANI, ICNS, QTIF, XPM, XBM, TGA and PNM')
     for data in (samples[0][:-2], samples[0][:-1]+b'x',
                  png(2,1,3,b'\0\0\1',chunk(b'PLTE',red)),
                  png(2,1,2,b'\5'+red+blue),png(65536,1000,2,b'\0')):

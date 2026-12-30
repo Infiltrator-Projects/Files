@@ -27,7 +27,7 @@ struct Decoded : ImagePlane {
                dib(p + 14, n - 14, le(p + 10) - 14, false);
     }
     bool icon(const Byte *p, size_t n) {
-        if (n < 22 || le(p) != 65536) return false;
+        if (n < 22 || (le(p) != 65536 && le(p) != 131072)) return false;
         unsigned total = p[4] + 256u * p[5];
         if (!total || total > 256 || 6 + 16 * total > n) return false;
         size_t offset = 0, size = 0, score = 0;
@@ -353,14 +353,81 @@ bool same_version(const Info &a, const Info &b) {
 }
 } // namespace
 bool image_name(View path) { return preview_provider(path) != Decoder::None; }
-bool Raster::decode(const Byte *bytes, size_t length, bool targa) {
-    if (bytes && length >= 2 && bytes[0] == 255 && bytes[1] == 216)
-        return jpeg_thumbnail(bytes, length, *this);
+namespace {
+// Extract only the first cursor frame. The RIFF length excludes each pad byte.
+bool cursor_frame(View list, View &frame, bool frames = false) {
+    while (!list.empty()) {
+        if (list.size() < 8) return false;
+        size_t n = le(reinterpret_cast<const Byte *>(list.data() + 4));
+        if (n + (n & 1) > list.size() - 8) return false;
+        auto body = part(list, 8, n);
+        if (frames && list.starts_with("icon") && frame.empty()) frame = body;
+        if (!frames && list.starts_with("LIST") && body.starts_with("fram") &&
+            !cursor_frame(part(body, 4), frame, true))
+            return false;
+        list.remove_prefix(8 + n + (n & 1));
+    }
+    return true;
+}
+bool embedded(View s, Decoder type, View &frame) {
+    if (s.size() < 12) return false;
+    auto bytes = [](View v) { return reinterpret_cast<const Byte *>(v.data()); };
+    if (type == Decoder::Ani) {
+        return s.starts_with("RIFF") && le(bytes(s) + 4) == s.size() - 8 &&
+               part(s, 8, 4) == "ACON" && cursor_frame(part(s, 12), frame) && frame.size() >= 22;
+    }
+    bool mac = type == Decoder::Icns;
+    if (mac) {
+        if (!s.starts_with("icns") || be(bytes(s) + 4) != s.size()) return false;
+        s.remove_prefix(8);
+    }
+    U64 score = 0;
+    while (!s.empty()) {
+        if (s.size() < 8) return false;
+        size_t n = be(bytes(s) + (mac ? 4 : 0));
+        if (!n && !mac) n = s.size();
+        if (n < 8 || n > s.size()) return false;
+        auto tag = part(s, mac ? 0 : 4, 4), body = part(s, 8, n - 8);
+        if (mac && tag.starts_with("ic") && body.size() >= 33 &&
+            body.starts_with("\x89PNG\r\n\032\n")) {
+            auto w = be(bytes(body) + 16), h = be(bytes(body) + 20);
+            U64 area = U64(w) * h;
+            if (w == h && w <= 16384 && area <= 16000000 && area > score) {
+                frame = body;
+                score = area;
+            }
+        }
+        if (!mac && tag == "idat" && frame.empty() &&
+            (body.starts_with("\x89PNG\r\n\032\n") || body.starts_with("\xff\xd8")))
+            frame = body;
+        s.remove_prefix(n);
+    }
+    return !frame.empty();
+}
+} // namespace
+bool Raster::decode(const Byte *bytes, size_t length, Decoder decoder) {
+    if (!bytes || length > 32 * 1024 * 1024) return false;
+    View source(reinterpret_cast<const char *>(bytes), length);
     Decoded in;
-    if (!bytes || length > 16 * 1024 * 1024 ||
-        (targa ? !in.tga(bytes, length)
-               : (!in.bmp(bytes, length) && !in.gif(bytes, length) && !in.png(bytes, length) &&
-                  !in.icon(bytes, length) && !in.pnm(bytes, length) && !in.tiff(bytes, length))))
+    if (decoder == Decoder::Ani || decoder == Decoder::Qtif || decoder == Decoder::Icns) {
+        View frame;
+        if (!embedded(source, decoder, frame)) return false;
+        bytes = reinterpret_cast<const Byte *>(frame.data());
+        length = frame.size();
+        decoder = decoder == Decoder::Ani ? Decoder::Icon : Decoder::None;
+    }
+    if (decoder == Decoder::Xpm) {
+        if (!in.xpm(source)) return false;
+    } else if (decoder == Decoder::Xbm) {
+        if (!in.xbm(source)) return false;
+    } else if (decoder == Decoder::Icon) {
+        if (!in.icon(bytes, length)) return false;
+    } else if (decoder == Decoder::Tga) {
+        if (!in.tga(bytes, length)) return false;
+    } else if (length >= 2 && bytes[0] == 255 && bytes[1] == 216) {
+        return jpeg_thumbnail(bytes, length, *this);
+    } else if (!in.bmp(bytes, length) && !in.gif(bytes, length) && !in.png(bytes, length) &&
+               !in.icon(bytes, length) && !in.pnm(bytes, length) && !in.tiff(bytes, length))
         return false;
     if (in.width * max_h >= in.height * max_w) {
         width = max_w;
@@ -377,10 +444,14 @@ bool Raster::decode(const Byte *bytes, size_t length, bool targa) {
     return true;
 }
 const Raster *Images::lookup(const Source &file) {
-    if (!regular(file.id) || file.id.st_size < 7 || file.id.st_size > 16 * 1024 * 1024)
+    if (!regular(file.id) || file.id.st_size < 7 || file.id.st_size > 32 * 1024 * 1024)
         return nullptr;
     auto provider = preview_provider(file.path);
     if (provider == Decoder::None) return nullptr;
+    if (file.id.st_size > 16 * 1024 * 1024 &&
+        (provider == Decoder::Office || provider == Decoder::OpenDocument ||
+         provider == Decoder::Motion || provider == Decoder::Pdf))
+        return nullptr;
     if (!items) {
         if (!data.get(slots * sizeof(Item))) return nullptr;
         items = ::new (data.p) Item[slots];
@@ -430,13 +501,13 @@ const Raster *Images::lookup(const Source &file) {
         auto bytes = contents.p;
         if ((provider == Decoder::Pnm && bytes[0] != 'P') ||
             (provider == Decoder::Tiff && (bytes[0] != 'I' && bytes[0] != 'M')) ||
-            (provider == Decoder::Icon && le(bytes) != 65536) ||
+            (provider == Decoder::Icon && le(bytes) != 65536 && le(bytes) != 131072) ||
             (provider == Decoder::Gif && (bytes[0] != 'G' || bytes[1] != 'I')) ||
             (provider == Decoder::Bitmap && (bytes[0] != 'B' || bytes[1] != 'M')) ||
             (provider == Decoder::Jpeg && (bytes[0] != 0xff || bytes[1] != 0xd8)) ||
             (provider == Decoder::Png && (bytes[0] != 0x89 || bytes[1] != 'P')))
             quit(1);
-        quit(out.decode(contents.p, contents.size, provider == Decoder::Tga) ? 0 : 1);
+        quit(out.decode(contents.p, contents.size, provider) ? 0 : 1);
     }
     return nullptr;
 }

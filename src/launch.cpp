@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "launch.hpp"
+#include "language.hpp"
 #include "bus.hpp"
 namespace files {
 using namespace os;
@@ -25,7 +26,7 @@ View mime_type(View name) {
         {"txt log cpp c h hpp ini conf csv sh py rs", "text/plain"},
         {"md", "text/markdown"},
         {"png", "image/png"},
-        {"jpg jpeg", "image/jpeg"},
+        {"jpg jpeg jpe jfif", "image/jpeg"},
         {"gif", "image/gif"},
         {"svg", "image/svg+xml"},
         {"webp", "image/webp"},
@@ -37,6 +38,12 @@ View mime_type(View name) {
         {"pnm", "image/x-portable-anymap"},
         {"tga", "image/x-tga"},
         {"ico", "image/vnd.microsoft.icon"},
+        {"cur", "image/x-win-bitmap"},
+        {"ani", "application/x-navi-animation"},
+        {"icns", "image/x-icns"},
+        {"qtif qif", "image/x-quicktime"},
+        {"xpm", "image/x-xpixmap"},
+        {"xbm", "image/x-xbitmap"},
         {"pdf", "application/pdf"},
         {"json", "application/json"},
         {"htm html", "text/html"},
@@ -118,6 +125,19 @@ long identify(int fd, const Source &file, FilePolicy &policy, bool sample) {
         t = "image/tiff";
     else if (raw.starts_with(View("\0\0\1\0", 4)) && n >= 22)
         t = "image/vnd.microsoft.icon";
+    else if (raw.starts_with(View("\0\0\2\0", 4)) && n >= 22)
+        t = "image/x-win-bitmap";
+    else if (raw.starts_with("RIFF") && part(raw, 8, 4) == "ACON")
+        t = "application/x-navi-animation";
+    else if (raw.starts_with("icns") && n >= 16)
+        t = "image/x-icns";
+    else if (part(raw, 4, 4) == "idsc" || part(raw, 4, 4) == "idat")
+        t = "image/x-quicktime";
+    else if (raw.starts_with("/* XPM") || raw.starts_with("! XPM2"))
+        t = "image/x-xpixmap";
+    else if (raw.starts_with("#define") && raw.find("_width") != View::npos &&
+             raw.find("_height") != View::npos)
+        t = "image/x-xbitmap";
     else if (n >= 3 && raw[0] == 'P' && raw[1] >= '1' && raw[1] <= '6' &&
              View(" \t\r\n").find(raw[2]) != View::npos)
         t = (raw[1] == '1' || raw[1] == '4')   ? "image/x-portable-bitmap"
@@ -354,6 +374,17 @@ long desktop_file(View root, View id, Document &entry, Path &source, unsigned &b
     }
     return -ENOENT;
 }
+bool valid_type(View type) {
+    auto slash = type.find('/');
+    if (type.size() > 255 || slash == 0 || slash == type.npos || slash + 1 == type.size() ||
+        type.rfind('/') != slash)
+        return false;
+    for (char c : type)
+        if (!digit(c) && !(lower(c) >= 'a' && lower(c) <= 'z') &&
+            View("/-.+_").find(c) == View::npos)
+            return false;
+    return true;
+}
 // Only supply file associations for unknown formats. A matching glob must
 // never undo an executable, quarantine or content/extension conflict.
 Name association_for(const DesktopPaths &paths, View file, const FilePolicy &policy) {
@@ -374,17 +405,10 @@ Name association_for(const DesktopPaths &paths, View file, const FilePolicy &pol
                 weight > 100 || weight < best)
                 continue;
             auto type = field(row, ':'), pattern = field(row, ':');
-            size_t slash = type.find('/');
-            if (type.empty() || type.size() > 255 || slash == 0 || slash == type.npos ||
-                slash + 1 == type.size() || type.rfind('/') != slash || pattern.empty() ||
+            if (!valid_type(type) || pattern.empty() ||
                 (weight == best && pattern.size() <= length))
                 continue;
             bool good = true;
-            for (char c : type)
-                if (!digit(c) && !(lower(c) >= 'a' && lower(c) <= 'z') &&
-                    View("/-.+_").find(c) == View::npos)
-                    good = false;
-            if (!good) continue;
             bool suffix = pattern.starts_with("*.");
             View text = suffix ? part(pattern, 1) : pattern;
             if (text.size() > file.size() || (!suffix && file.size() != text.size())) continue;
@@ -402,7 +426,80 @@ Name association_for(const DesktopPaths &paths, View file, const FilePolicy &pol
     }
     return result;
 }
-bool registered(Document &entry, View mime) {
+// Keep exact types and aliases together. Discover parents breadth-first and
+// visit each name once, even with cycles or overlapping data directories.
+struct MimeFamily {
+    static constexpr unsigned limit = 16;
+    Name types[limit];
+    unsigned rank[limit]{}, size{};
+    bool add(View type, unsigned level) {
+        if (size == limit || !valid_type(type)) return false;
+        for (unsigned i = 0; i < size; ++i)
+            if (types[i].view() == type) return false;
+        rank[size] = level;
+        types[size++].assign(type);
+        return true;
+    }
+    MimeFamily(const DesktopPaths &paths, View type, bool parents) {
+        add(type, 0);
+        if (!size) return;
+        Document aliases[17], inheritance[17];
+        unsigned n = 0;
+        for (unsigned i = paths.first_application; i < paths.count && n < 17; ++i, ++n) {
+            auto root = join(parent(paths.dirs[i]), "mime");
+            aliases[n].load(join(root, "aliases"));
+            if (parents) inheritance[n].load(join(root, "subclasses"));
+        }
+        auto each = [&](const Document &doc, auto visit) {
+            for (View lines = doc.data; !lines.empty() && size < limit;) {
+                auto row = field(lines, '\n');
+                if (row.empty() || row[0] == '#') continue;
+                auto from = field(row, ' ');
+                if (!row.empty()) visit(from, row);
+            }
+        };
+        for (unsigned start = 0, level = 0; start < size && size < limit; ++level) {
+            for (unsigned i = start; i < size; ++i) {
+                for (unsigned j = 0; j < n; ++j)
+                    each(aliases[j], [&](View from, View to) {
+                        if (types[i].view() == from)
+                            add(to, level);
+                        else if (types[i].view() == to)
+                            add(from, level);
+                    });
+            }
+            if (!parents) break;
+            unsigned end = size;
+            for (unsigned i = start; i < end; ++i) {
+                for (unsigned j = 0; j < n; ++j)
+                    each(inheritance[j], [&](View from, View to) {
+                        if (from == types[i].view()) add(to, level + 1);
+                    });
+                if (types[i].view().starts_with("text/")) add("text/plain", level + 1);
+            }
+            start = end;
+        }
+    }
+};
+View display_name(const Document &entry) {
+    auto locale = message_locale();
+    auto base_locale = part(locale, 0, locale.find('@'));
+    auto modifier = part(locale, locale.find('@'));
+    auto territory = part(base_locale, 0, base_locale.find('.'));
+    auto language = part(territory, 0, territory.find('_'));
+    for (auto suffix : {modifier, View{}}) {
+        for (auto region : {territory, language}) {
+            if (region.empty()) continue;
+            Name key("Name[");
+            key.add(region).add(suffix).ch(']');
+            auto name = entry.value("[Desktop Entry]", key);
+            if (!name.empty()) return name;
+        }
+        if (modifier.empty()) break;
+    }
+    return entry.value("[Desktop Entry]", "Name");
+}
+bool registered(Document &entry) {
     auto get = [&](View key) { return entry.value("[Desktop Entry]", key); };
     if (get("Type") != "Application" || get("Hidden") == "true" ||
         (get("Exec").empty() && get("DBusActivatable") != "true"))
@@ -430,11 +527,7 @@ bool registered(Document &entry, View mime) {
         }
         if (!present) return false;
     }
-    if (mime.empty()) return true;
-    auto types = get("MimeType");
-    while (!types.empty())
-        if (field(types, ';') == mime) return true;
-    return false;
+    return true;
 }
 long activate(View desktop_id_value, View uri) {
     using namespace desktop_bus;
@@ -497,45 +590,64 @@ void Applications::discover(const Source &target) {
     if (error || policy.program || policy.origin || policy.unknown) return;
     DesktopPaths paths;
     association = association_for(paths, base(file.path), policy);
-    auto mime = association.view();
-    Name excluded[64], alternatives[32];
-    unsigned blocked = 0, extra = 0;
-    auto collect = [&](View data, Name *items, unsigned &used, unsigned limit) {
-        while (!data.empty() && used < limit) {
-            auto id = field(data, ';');
-            if (!desktop_id(id)) continue;
-            auto contains = [&](Name *names, unsigned amount) {
-                for (unsigned n = 0; n < amount; ++n)
-                    if (names[n].view() == id) return true;
-                return false;
-            };
-            if (contains(excluded, blocked) || contains(items, used)) continue;
-            items[used++].assign(id);
+    MimeFamily family(paths, association, !policy.mismatch);
+    if (!family.size) return;
+    struct Group {
+        Name excluded[64], defaults[32], alternatives[32];
+        unsigned blocked{}, preferred{}, extra{};
+        bool contains(const Name *names, unsigned amount, View id) const {
+            for (unsigned k = 0; k < amount; ++k)
+                if (names[k].view() == id) return true;
+            return false;
+        }
+        void collect(View data, Name *items, unsigned &used, unsigned limit) {
+            while (!data.empty() && used < limit) {
+                auto id = field(data, ';');
+                if (!desktop_id(id) || contains(excluded, blocked, id) || contains(items, used, id))
+                    continue;
+                items[used++].assign(id);
+            }
+        }
+        void prefer(View ids) { collect(ids, defaults, preferred, 32); }
+        void remove(View ids) { collect(ids, excluded, blocked, 64); }
+        void offer(View ids) { collect(ids, alternatives, extra, 32); }
+    };
+    Map buffer(sizeof(Group) * family.size);
+    if (!buffer.p) {
+        error = -ENOMEM;
+        return;
+    }
+    auto groups = ::new (buffer.p) Group[family.size]{};
+    auto read = [&](View path, bool profile, bool cache) {
+        Document list;
+        if (list.load(path)) return;
+        for (unsigned k = 0; k < family.size; ++k) {
+            auto &g = groups[family.rank[k]];
+            auto mime = family.types[k].view();
+            if (cache)
+                g.offer(list.value("[MIME Cache]", mime));
+            else {
+                g.prefer(list.value("[Default Applications]", mime));
+                if (!profile) {
+                    g.remove(list.value("[Removed Associations]", mime));
+                    g.offer(list.value("[Added Associations]", mime));
+                }
+            }
         }
     };
-    for (unsigned i = 0; i < paths.count && blocked < 64; ++i) {
+    for (unsigned i = 0; i < paths.count; ++i) {
         const auto &dir = paths.dirs[i];
-        for (unsigned j = 0; j < paths.desktop_count; ++j) {
-            Document profile;
-            if (!profile.load(join(dir, paths.desktops[j])))
-                collect(profile.value("[Default Applications]", mime), choices, count, 32);
-        }
-        Document file_list;
-        if (!file_list.load(join(dir, "mimeapps.list"))) {
-            collect(file_list.value("[Default Applications]", mime), choices, count, 32);
-            collect(file_list.value("[Removed Associations]", mime), excluded, blocked, 64);
-            collect(file_list.value("[Added Associations]", mime), alternatives, extra, 32);
-        }
-        if (i >= paths.first_application && blocked < 64) {
-            Document cache;
-            if (!cache.load(join(dir, "mimeinfo.cache")))
-                collect(cache.value("[MIME Cache]", mime), alternatives, extra, 32);
-            // Installed desktop entries need not have a generated MIME cache.
+        for (unsigned j = 0; j < paths.desktop_count; ++j)
+            read(join(dir, paths.desktops[j]), true, false);
+        read(join(dir, "mimeapps.list"), false, false);
+        if (i >= paths.first_application) {
+            read(join(dir, "mimeinfo.cache"), false, true);
+            // Scan each directory once even for a deep MIME hierarchy.
             unsigned seen = 0;
             auto scan = [&](auto &&self, View root, View prefix, unsigned depth) -> void {
                 Directory entries(directory(root));
                 View name;
-                while (entries.fd && extra < 32 && seen++ < 4096 && entries.next(name)) {
+                while (entries.fd && seen++ < 4096 && entries.next(name)) {
                     Name id(prefix);
                     id.add(name);
                     if (!id.good) continue;
@@ -551,8 +663,13 @@ void Applications::discover(const Source &target) {
                     }
                     if (!desktop_id(id)) continue;
                     Document entry;
-                    if (!entry.load(path) && registered(entry, mime))
-                        collect(id, alternatives, extra, 32);
+                    if (entry.load(path)) continue;
+                    auto types = entry.value("[Desktop Entry]", "MimeType");
+                    while (!types.empty()) {
+                        auto type = field(types, ';');
+                        for (unsigned k = 0; k < family.size; ++k)
+                            if (type == family.types[k].view()) groups[family.rank[k]].offer(id);
+                    }
                 }
             };
             scan(scan, dir, {}, 0);
@@ -564,19 +681,22 @@ void Applications::discover(const Source &target) {
             Path path;
             unsigned budget = 64;
             auto rc = desktop_file(paths.dirs[j], id, entry, path, budget);
-            if (rc != -ENOENT) return !rc && registered(entry, {});
+            if (rc != -ENOENT) return !rc && registered(entry);
         }
         return false;
     };
-    unsigned valid = 0;
-    for (unsigned i = 0; i < count; i++)
-        if (available(choices[i])) choices[valid++] = choices[i];
-    count = valid;
-    has_default = count != 0;
-    for (unsigned i = 0; i < extra && count < 32; ++i) {
-        unsigned j = 0;
-        while (j < count && choices[j].view() != alternatives[i].view()) ++j;
-        if (j == count && available(alternatives[i])) choices[count++] = alternatives[i];
+    for (unsigned level = 0; level <= family.rank[family.size - 1] && count < 32; ++level) {
+        auto &g = groups[level];
+        auto accept = [&](const Name &id, bool preferred) {
+            if (count >= 32 || g.contains(choices, count, id)) return;
+            for (unsigned prior = 0; prior < level; ++prior)
+                if (g.contains(groups[prior].excluded, groups[prior].blocked, id)) return;
+            if (!available(id)) return;
+            if (!count) has_default = preferred;
+            choices[count++] = id;
+        };
+        for (unsigned i = 0; i < g.preferred; ++i) accept(g.defaults[i], true);
+        for (unsigned i = 0; i < g.extra; ++i) accept(g.alternatives[i], false);
     }
 }
 long Applications::launch(unsigned index, bool remember) const {
@@ -596,7 +716,7 @@ long Applications::launch(unsigned index, bool remember) const {
     }
     if (!found) return -ENOENT;
     auto value = [&](View field_name) { return desktop.value("[Desktop Entry]", field_name); };
-    if (!registered(desktop, {})) return -EOPNOTSUPP;
+    if (!registered(desktop)) return -EOPNOTSUPP;
     auto fd = os::open(file.path);
     if (!fd) return fd.n;
     FilePolicy latest;
@@ -670,7 +790,7 @@ long Applications::launch(unsigned index, bool remember) const {
                     if (code == '%')
                         expanded.ch('%');
                     else if (code == 'c')
-                        expanded.add(value("Name"));
+                        expanded.add(display_name(desktop));
                     else if (code == 'k')
                         expanded.add(source);
                     else if ((code == 'f' || code == 'u') && !inserted) {

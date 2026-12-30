@@ -17,7 +17,12 @@ enum class Decoder : Byte {
     Tiff,
     Pnm,
     Tga,
-    Icon
+    Icon,
+    Xpm,
+    Xbm,
+    Ani,
+    Icns,
+    Qtif
 };
 Decoder preview_provider(View path);
 void reload_providers();

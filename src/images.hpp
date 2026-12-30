@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "catalogue.hpp"
+#include "providers.hpp"
 namespace files {
 U32 crc32_bytes(const Byte *bytes, size_t length);
 bool inflate_zlib(const Byte *bytes, size_t length, Byte *output, size_t bytes_out);
@@ -8,7 +9,7 @@ struct Raster {
     static constexpr unsigned max_w = 192, max_h = 144;
     unsigned width{}, height{};
     U32 pixels[max_w * max_h]{};
-    bool decode(const Byte *bytes, size_t length, bool targa = false);
+    bool decode(const Byte *bytes, size_t length, Decoder decoder = Decoder::None);
 };
 bool jpeg_thumbnail(const Byte *bytes, size_t length, Raster &out);
 bool document_cover(os::Map &contents, os::Map &picture, bool office);

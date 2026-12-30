@@ -30,6 +30,12 @@ printf '50:application/x-fixture:*.sample\n60:application/x-exact:*.sample:cs\n'
 printf '[Desktop Entry]\nName=Example\nType=Application\nExec=/usr/bin/true %%k %%f\nMimeType=application/x-fixture;\n' >"$root/site-data/applications/local-tools/view.desktop"
 printf 'application/x-fixture=local-tools-view.desktop;\n' >>"$root/site-config/x-cinnamon-mimeapps.list"
 printf '\0fixture' > custom.SAMPLE
+printf '50:application/x-old:*.derived\n50:application/x-specific:*.special\n' >>"$root/site-data/mime/globs2"
+printf 'application/x-old application/x-child\n' >"$root/site-data/mime/aliases"
+printf 'application/x-child application/x-middle\napplication/x-middle application/x-fixture\napplication/x-middle application/x-old\napplication/x-specific application/x-fixture\n' >"$root/site-data/mime/subclasses"
+printf '[Desktop Entry]\nName=Specific\nType=Application\nExec=/usr/bin/true %%f\nMimeType=application/x-specific;\n' >"$root/site-data/applications/specific.desktop"
+printf '\0data' >test.derived
+printf '\0data' >test.special
 printf sample >inspect.txt
 printf '#!/bin/sh\nexit 0\n' >different.txt
 mkdir -p devices/usb0/usb0p1 devices/fixed devices/empty aliases

@@ -155,10 +155,34 @@ def desktop(directory, env):
         key("Down")
         beta = named(children(group), "beta")
         assert int(call(beta, "GetState")[0]) & (1 << 12)
+        selection="org.a11y.atspi.Selection"
+        props="org.freedesktop.DBus.Properties"
+        assert selection in call(group,"GetInterfaces")
+        assert call(group,"Get","ss",(selection,"NSelectedChildren"),props)==1
+        assert call(group,"IsChildSelected","i",(1,),selection)
+        assert name(call(group,"GetSelectedChild","i",(0,),selection))=="beta"
         key("F7")
         dialog = eventually(lambda: named(children(frame), "New folder"))
         assert role(dialog) == "dialog" and role(children(dialog)[0]) == "entry"
+        entry=children(dialog)[0]
+        txt="org.a11y.atspi.Text"
+        assert txt in call(entry,"GetInterfaces")
+        key("a")
+        key("b")
+        assert call(entry,"GetText","ii",(0,-1),txt)=="ab"
+        assert call(entry,"GetCharacterAtOffset","i",(1,),txt)==ord("b")
+        assert call(entry,"GetStringAtOffset","iu",(1,1),txt)==("ab",0,2)
+        assert call(entry,"Get","ss",(txt,"CharacterCount"),props)==2
+        key("shift+Left")
+        assert call(entry,"Get","ss",(txt,"CaretOffset"),props)==1
+        assert call(entry,"GetNSelections",interface=txt)==1
+        assert call(entry,"GetSelection","i",(0,),txt)==(1,2)
         key("Escape")
+        key("ctrl+l")
+        address_entry=next(n for d in children(frame) if role(d)=="dialog" for n in children(d) if role(n)=="entry")
+        assert txt not in call(address_entry,"GetInterfaces")
+        key("Escape")
+        print("Passed AT-SPI text, caret, text and file selections, and private location exclusion")
         key("ctrl+q")
         assert p.wait(timeout=4) == 0
         print("Passed live AT-SPI registry, application, controls, focused rows, dialog and status at 150%")

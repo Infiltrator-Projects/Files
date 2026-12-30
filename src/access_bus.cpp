@@ -8,7 +8,8 @@ using namespace desktop_bus;
 constexpr View root = "/org/a11y/atspi/accessible/root", prefix = "/org/a11y/atspi/accessible/n",
                null_ref = "/org/a11y/atspi/null";
 constexpr View accessible = "org.a11y.atspi.Accessible", application = "org.a11y.atspi.Application",
-               properties = "org.freedesktop.DBus.Properties";
+               properties = "org.freedesktop.DBus.Properties", text_iface = "org.a11y.atspi.Text",
+               selection_iface = "org.a11y.atspi.Selection";
 Line object(int i) {
     Line p;
     if (i <= 0)
@@ -49,10 +50,12 @@ struct Bridge {
         m.str(parent_bus);
         m.str(parent_object);
     }
-    void interfaces(Message &m, int id) {
+    void interfaces(Message &m, const Tree &t, int id) {
         Array list(m, 4);
         m.str(accessible);
         if (!id) m.str(application);
+        if (id && t.entry_text.node == unsigned(id)) m.str(text_iface);
+        if (t.nodes[id].role == Role::List) m.str(selection_iface);
     }
     static void states(Message &m, const Accessible &node) {
         m.word(8);
@@ -94,6 +97,17 @@ struct Bridge {
                 m.str(object(id));
             } else
                 return false;
+        } else if (id && t.entry_text.node == unsigned(id) && iface == text_iface) {
+            if (name != "CharacterCount" && name != "CaretOffset") return false;
+            m.sig("i");
+            m.word(name == "CharacterCount" ? t.entry_text.count : t.entry_text.caret);
+        } else if (node.role == Role::List && iface == selection_iface &&
+                   name == "NSelectedChildren") {
+            unsigned total = 0;
+            for (unsigned i = 1; i < t.count; ++i)
+                if (t.nodes[i].parent == id && t.nodes[i].selected) ++total;
+            m.sig("i");
+            m.word(total);
         } else if (!id && iface == application) {
             if (name == "Id") {
                 m.sig("i");
@@ -140,7 +154,7 @@ struct Bridge {
                     parent(out, int(i), n);
                     out.word(index_in_parent(t, int(i)));
                     out.word(children(t, int(i)));
-                    interfaces(out, int(i));
+                    interfaces(out, t, int(i));
                     out.str(n.name);
                     out.word(unsigned(n.role));
                     out.str(n.detail);
@@ -177,9 +191,9 @@ struct Bridge {
             if (member == "GetAll" && body.done()) {
                 {
                     Array entries(out);
-                    for (auto key :
-                         {"Name", "Description", "Parent", "ChildCount", "Locale", "AccessibleId",
-                          "Id", "ToolkitName", "Version", "AtspiVersion"}) {
+                    for (auto key : {"Name", "Description", "Parent", "ChildCount", "Locale",
+                                     "AccessibleId", "Id", "ToolkitName", "Version", "AtspiVersion",
+                                     "NSelectedChildren", "CharacterCount", "CaretOffset"}) {
                         auto saved = out.used;
                         out.align(8);
                         out.str(key);
@@ -198,6 +212,86 @@ struct Bridge {
                 out.str("");
                 return reply("s");
             }
+        }
+        if (iface == selection_iface && n.role == Role::List && request.signature == "i") {
+            auto which = body.take<U32>();
+            if (!body.done()) return fail();
+            int child = -1;
+            for (unsigned i = 1; i < t.count; ++i)
+                if (t.nodes[i].parent == id &&
+                    (member != "GetSelectedChild" || t.nodes[i].selected) && !which--) {
+                    child = int(i);
+                    break;
+                }
+            if (member == "GetSelectedChild") {
+                reference(out, child);
+                return reply("(so)");
+            }
+            if (member == "IsChildSelected") {
+                out.word(child >= 0 && t.nodes[child].selected);
+                return reply("b");
+            }
+            return fail();
+        }
+        if (iface == text_iface && id && t.entry_text.node == unsigned(id)) {
+            const auto &f = t.entry_text;
+            if (member == "GetNSelections" && body.done()) {
+                out.word(f.caret != f.anchor);
+                return reply("i");
+            }
+            if (request.signature != "i" && request.signature != "ii" && request.signature != "iu")
+                return fail();
+            auto start = body.take<U32>();
+            if (member == "GetSelection" && body.done() && !start && f.caret != f.anchor) {
+                out.word(min(f.caret, f.anchor));
+                out.word(max(f.caret, f.anchor));
+                return reply("ii");
+            }
+            if (member == "GetCharacterAtOffset" && body.done()) {
+                out.word(f.character(start));
+                return reply("i");
+            }
+            if (member == "GetText" && request.signature == "ii") {
+                auto end = body.take<U32>();
+                if (!body.done()) return fail();
+                out.str(f.slice(start, min(end, f.count)));
+                return reply("s");
+            }
+            if (member == "GetStringAtOffset" && request.signature == "iu") {
+                auto unit = body.take<U32>();
+                if (!body.done() || unit > 4) return fail();
+                unsigned end = start;
+                if (start >= f.count)
+                    start = end = f.count;
+                else if (!unit)
+                    ++end;
+                else if (unit == 1) {
+                    auto word = [&](unsigned pos) {
+                        auto c = f.character(pos);
+                        return c >= 128 || digit(char(c)) || c == '_' ||
+                               (lower(char(c)) >= 'a' && lower(char(c)) <= 'z');
+                    };
+                    auto match = word(start);
+                    while (start && word(start - 1) == match) --start;
+                    while (end < f.count && word(end) == match) ++end;
+                } else if (unit == 2) {
+                    auto stop = [&](unsigned pos) {
+                        auto c = f.character(pos);
+                        return c == '.' || c == '?' || c == '!';
+                    };
+                    while (start && !stop(start - 1)) --start;
+                    while (end < f.count && !stop(end)) ++end;
+                    if (end < f.count) ++end;
+                } else {
+                    start = 0;
+                    end = f.count;
+                }
+                out.str(f.slice(start, end));
+                out.word(start);
+                out.word(end);
+                return reply("sii");
+            }
+            return fail();
         }
         if (iface != accessible) return fail();
         if (member == "GetChildAtIndex" && request.signature == "i") {
@@ -242,7 +336,7 @@ struct Bridge {
             return reply("au");
         }
         if (member == "GetInterfaces") {
-            interfaces(out, id);
+            interfaces(out, t, id);
             return reply("as");
         }
         if (member == "GetAttributes") {
@@ -298,11 +392,12 @@ struct Bridge {
         }
         return -ETIMEDOUT;
     }
-    void event(unsigned i, View name, View detail, U32 active, View value, bool window = false) {
+    void event(unsigned i, View name, View detail, U32 active, View value, bool window = false,
+               U32 length = 0) {
         Message args;
         args.str(detail);
         args.word(active);
-        args.word(0);
+        args.word(length);
         args.sig("s");
         args.str(value);
         args.dict();
@@ -320,6 +415,7 @@ void Access::serve(long parent) {
     unsigned seen = 0, focus = 0;
     bool active = false;
     Text<1024> previous, status;
+    EntryText last_field;
     U64 last_update = 0;
     while (parent == sys(__NR_getppid)) {
         auto begin = __atomic_load_n(&pub->sequence, __ATOMIC_ACQUIRE);
@@ -346,6 +442,35 @@ void Access::serve(long parent) {
                 bridge.event(focus, "PropertyChange", "accessible-name", 0, current.name);
                 bridge.event(focus, "StateChanged", "focused", 1, "");
             }
+            const auto &current_field = tree.entry_text;
+            if (current_field.node && current_field.node == focus) {
+                if (last_field.node != focus) last_field = {};
+                unsigned first = 0;
+                while (first < last_field.count && first < current_field.count &&
+                       last_field.character(first) == current_field.character(first))
+                    ++first;
+                auto a = last_field.count, b = current_field.count;
+                while (a > first && b > first &&
+                       last_field.character(a - 1) == current_field.character(b - 1)) {
+                    --a;
+                    --b;
+                }
+                if (a > first)
+                    bridge.event(focus, "TextChanged", "delete", first, last_field.slice(first, a),
+                                 false, a - first);
+                if (b > first)
+                    bridge.event(focus, "TextChanged", "insert", first,
+                                 current_field.slice(first, b), false, b - first);
+                if (last_field.node != focus || last_field.caret != current_field.caret)
+                    bridge.event(focus, "TextCaretMoved", "", current_field.caret, "");
+                if ((last_field.caret != last_field.anchor ||
+                     current_field.caret != current_field.anchor) &&
+                    (last_field.anchor != current_field.anchor ||
+                     last_field.caret != current_field.caret))
+                    bridge.event(focus, "TextSelectionChanged", "", 0, "");
+                last_field = current_field;
+            } else
+                last_field = {};
             auto &message = tree.nodes[tree.message];
             if (status.view() != message.name.view() &&
                 (!message.busy || now() - last_update > 1000)) {
