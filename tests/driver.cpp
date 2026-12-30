@@ -27,8 +27,7 @@ void settle(Browser &app) {
     app.paint();
 }
 void enter(Browser &app, View value) {
-    for (auto c : value)
-        app.input_event({Byte(c)});
+    for (auto c : value) app.input_event({Byte(c)});
     app.input_event({Enter});
     settle(app);
 }
@@ -169,6 +168,17 @@ int interaction(int argc, char **argv) {
     press(ctrl('n'));
     enter(app, "item2");
     expect(app.list().name(1) == "item2", "natural numeric filename order");
+    expect(app.list().select("alpha"), "choose search scope");
+    press(Insert);
+    press(meta('f'));
+    enter(app, "item");
+    expect(app.pane().scope.count == 1 && app.list().size == 0, "exclude siblings in scope");
+    press(F4);
+    press(Esc);
+    press(F5);
+    expect(!app.list().size && app.pane().scope.count == 1, "cancel retains scope");
+    press(Esc);
+    expect(!app.pane().scope.count && app.list().size == 3, "restore all");
     press(ctrl('f'));
     app.input_event({'2'});
     app.filter_deadline = 1;

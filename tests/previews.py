@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import zlib
+import zipfile
 
 exe = Path(sys.argv[1]).resolve(strict=True)
 
@@ -100,3 +101,39 @@ with tempfile.TemporaryDirectory() as tmp:
         result = subprocess.run([exe,'--thumbnail',target],capture_output=True, timeout=8)
         assert result.returncode == 1 and not result.stdout
     print("Passed baseline JPEG, grayscale, restart markers and malformed input checks")
+
+    def riff(tag, payload):
+        return tag + struct.pack("<I", len(payload)) + payload + b'\0' * (len(payload)%2)
+
+    def video(codec, frame):
+        header = riff(b"strh", codec + bytes(48))
+        tracks = riff(b"LIST", b"hdrl" + riff(b"LIST", b"strl" + header))
+        return riff(b"RIFF", b"AVI " + tracks + riff(b"LIST", b"movi" + frame))
+
+    def render(path, ok=True):
+        p = subprocess.run([exe, "--thumbnail", path], timeout=8, capture_output=True)
+        assert p.returncode == (0 if ok else 1), (path, p.returncode, p.stderr)
+        if not ok:
+            assert not p.stdout
+        return p.stdout
+
+    movie = Path(tmp, "clip.avi")
+    chunk0 = riff(b"00dc", sample)
+    good = video(b"vidsMJPG", chunk0 + riff(b"00dc", jpeg([(0,)],1)))
+    movie.write_bytes(good)
+    assert render(movie) == actual.stdout
+    for invalid in (good[:-4], video(b"vidsDIVX",chunk0), video(b"vidsMJPG", riff(b"01dc", sample)),
+                    video(b"vidsMJPG",chunk0[:20]), sample):
+        movie.write_bytes(invalid)
+        render(movie, False)
+    print("Passed MJPEG stream, first frame, different stream, length and codec checks")
+    for suffix, member, picture, result in (
+            ("odt","Thumbnails/thumbnail.png",samples[0],b'P6\n192 96\n255\n'+(red*96+blue*96)*96),
+            ("pptx","docProps/thumbnail.jpeg",sample,actual.stdout)):
+        document = Path(tmp, "fixture."+suffix)
+        for key, data, ok in [(member, picture, True), ("../cover",picture,False),
+                              (member, b"malformed",False), (member,b"a"*1048577,False)]:
+            with zipfile.ZipFile(document,"w",compression=zipfile.ZIP_DEFLATED) as z:
+                z.writestr(key, data)
+            assert render(document,ok) == (result if ok else b'')
+    print("Passed embedded ODF and Office previews, expansion limits and bad packages")

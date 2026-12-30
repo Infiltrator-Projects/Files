@@ -6,6 +6,8 @@
 #include "labels.hpp"
 #include "index.hpp"
 #include <linux/stat.h>
+#include <linux/inotify.h>
+#include "launch.hpp"
 namespace files {
 using namespace os;
 bool glob(View text, View pattern, bool sensitive) {
@@ -21,16 +23,14 @@ bool glob(View text, View pattern, bool sensitive) {
              (sensitive ? text[i] == pattern[j] : lower(text[i]) == lower(pattern[j])))) {
             ++i;
             if (pattern[j++] == '?')
-                while (i < text.size() && (Byte(text[i]) & 192) == 128)
-                    ++i;
+                while (i < text.size() && (Byte(text[i]) & 192) == 128) ++i;
             continue;
         }
         if (star == View::npos) return false;
         i = ++resume;
         j = star + 1;
     }
-    while (j < pattern.size() && pattern[j] == '*')
-        ++j;
+    while (j < pattern.size() && pattern[j] == '*') ++j;
     return j == pattern.size();
 }
 namespace {
@@ -43,6 +43,8 @@ struct Query {
     bool recursive = false;
     enum Mode {
         Contains,
+        Location,
+        Mime,
         Exact,
         Pattern,
         Content,
@@ -63,7 +65,16 @@ struct Query {
             q.remove_prefix(5);
             needle = q;
         }
-        if (q.starts_with("tag:")) {
+        if (q.starts_with("in:")) {
+            mode = Location;
+            needle.remove_prefix(3);
+        } else if (q.starts_with("type:")) {
+            mode = Mime;
+            needle.remove_prefix(5);
+        } else if (q.starts_with("collection:")) {
+            mode = Tag;
+            needle.remove_prefix(11);
+        } else if (q.starts_with("tag:")) {
             mode = Tag;
             needle.remove_prefix(4);
         } else if (q.starts_with("dup:")) {
@@ -94,8 +105,14 @@ struct Query {
     }
     bool accepts(int dir, View name, const Info &s, unsigned &skipped) const {
         switch (mode) {
+        case Location:
         case Tag:
             return true;
+        case Mime:
+            return match(folder(s) ? View("inode/directory")
+                         : link(s) ? View("inode/symlink")
+                                   : mime_type(name),
+                         needle, sensitive);
         case Exact:
             return needle.size() == name.size() && match(name, needle, sensitive);
         case Pattern:
@@ -117,19 +134,38 @@ struct Query {
             return regular(s) && U64(s.st_size) < bound;
         case Content: {
             if (!regular(s)) return false;
-            if (s.st_size < 0 || s.st_size > 1048576) {
+            bool writer = name.ends_with(".docx");
+            bool packaged = writer || name.ends_with(".odt") || name.ends_with(".ods");
+            if (s.st_size < 0 || s.st_size > (packaged ? 16 : 1) * 1048576) {
                 ++skipped;
                 return false;
             }
-            auto fd = openat(dir, name.data());
+            auto fd = openat(dir, name.data(), O_RDONLY | O_NOATIME);
+            if (!fd && (fd.n == -EPERM || fd.n == -EINVAL)) fd = openat(dir, name.data());
             Info id{};
-            Map memory(size_t(s.st_size) + 1);
-            if (!fd || !memory.p || !inspect(fd.n, id) || !stable(s, id) ||
-                !pread(fd.n, memory.p, size_t(s.st_size), 0)) {
+            Map memory;
+            if (!fd || !inspect(fd.n, id) || !stable(s, id)) {
                 ++skipped;
                 return false;
             }
-            View body(reinterpret_cast<char *>(memory.p), size_t(s.st_size));
+            if (packaged) {
+                if (read_document(fd.n, writer ? "word/document.xml" : "content.xml", memory)) {
+                    ++skipped;
+                    return false;
+                }
+            } else if (!memory.get(size_t(s.st_size) + 1) ||
+                       !pread(fd.n, memory.p, size_t(s.st_size), 0)) {
+                ++skipped;
+                return false;
+            }
+            auto buffer = reinterpret_cast<char *>(memory.p);
+            View body = packaged ? View(buffer) : View(buffer, size_t(s.st_size));
+            Info current{};
+            if (info(dir, name.data(), current) || !stable(current, s) ||
+                sys(__NR_faccessat2, dir, name.data(), 4, AT_EACCESS | AT_SYMLINK_NOFOLLOW)) {
+                ++skipped;
+                return false;
+            }
             if (!inspect(fd.n, id) || !stable(s, id) || s.st_ctime != id.st_ctime ||
                 s.st_ctime_nsec != id.st_ctime_nsec || body.find('\0') != body.npos ||
                 !valid_utf8(body)) {
@@ -165,8 +201,13 @@ bool descend(Catalogue &c, Directory &d, const Query &q, const Options &options,
             ++c.skipped;
             continue;
         }
+        // A search must not disclose matches or snippets from inaccessible
+        // items. Normal browsing still lists directory entries by name.
+        if (q.privacy && sys(__NR_faccessat2, d.fd.n, raw.data(), folder(s) ? 5 : 4,
+                             AT_EACCESS | AT_SYMLINK_NOFOLLOW))
+            continue;
         bool tag_ok = true;
-        if (q.privacy && (q.privacy->count || q.mode == Query::Tag)) {
+        if (q.privacy && (q.privacy->count || q.mode == Query::Tag || q.mode == Query::Location)) {
             Path absolute(q.scope);
             if (q.scope != "/") absolute.ch('/');
             absolute.add(relative);
@@ -175,6 +216,7 @@ bool descend(Catalogue &c, Directory &d, const Query &q, const Options &options,
                 continue;
             }
             if (!q.privacy->permits(absolute)) continue;
+            if (q.mode == Query::Location) tag_ok = match(parent(absolute), q.needle, q.sensitive);
             if (q.mode == Query::Tag) tag_ok = q.labels.has(absolute, q.needle, q.sensitive);
         }
         if (tag_ok && q.accepts(d.fd.n, raw, s, c.skipped)) {
@@ -200,7 +242,7 @@ bool descend(Catalogue &c, Directory &d, const Query &q, const Options &options,
                 row.birth_known = true;
                 row.birth = detail.stx_btime.tv_sec;
             }
-            if (q.mode != Query::Duplicates && !(c.count % 256))
+            if (q.mode != Query::Duplicates && (c.count == 1 || !(c.count % 64)))
                 __atomic_store_n(&c.published, c.count, __ATOMIC_RELEASE);
         }
         if (q.recursive && folder(s) && volume == s.st_dev) {
@@ -226,7 +268,8 @@ bool descend(Catalogue &c, Directory &d, const Query &q, const Options &options,
     return true;
 }
 } // namespace
-void Catalogue::scan(View root, View query, const Options &options, bool recursive) {
+void Catalogue::scan(View root, View query, const Options &options, bool recursive,
+                     const SelectionScope *scope) {
     count = used = visited = skipped = 0;
     error = 0;
     Directory d(directory(root));
@@ -236,6 +279,7 @@ void Catalogue::scan(View root, View query, const Options &options, bool recursi
     else if (!inspect(d.fd.n, s))
         error = -EIO;
     else {
+        directory_id = s;
         bool indexed = recursive && root == "/" && query.starts_with("all:");
         Query q(indexed ? part(query, 4) : query, recursive);
         if (recursive || !query.empty()) {
@@ -258,14 +302,20 @@ void Catalogue::scan(View root, View query, const Options &options, bool recursi
                      [](void *data, int fd, View name, View absolute, const Info &id) -> long {
                          auto &[list, test] = *static_cast<Results *>(data);
                          ++list.visited;
+                         if (test.mode == Query::Location &&
+                             !match(parent(absolute), test.needle, test.sensitive))
+                             return 0;
                          if (test.mode == Query::Tag &&
                              !test.labels.has(absolute, test.needle, test.sensitive))
                              return 0;
                          if (!test.accepts(fd, name, id, list.skipped)) return 0;
                          auto rel = part(absolute, 1);
                          if (list.count == (test.mode == Query::Duplicates ? 4096U : 500U) ||
-                             rel.size() >= list.space - list.used)
-                             return -E2BIG;
+                             rel.size() >= list.space - list.used) {
+                             // Finish removing stale records even when the display fills.
+                             ++list.skipped;
+                             return 0;
+                         }
                          list.rows[list.count++] = {id, list.used, U16(rel.size()), false};
                          __builtin_memcpy(list.names + list.used, rel.data(), rel.size());
                          list.used += unsigned(rel.size());
@@ -276,7 +326,21 @@ void Catalogue::scan(View root, View query, const Options &options, bool recursi
                 if (q.mode == Query::Duplicates) duplicates(d.fd.n);
             } else if (!policy.permits_directory(d.fd.n, root))
                 error = -EACCES;
-            else
+            else if (scope && recursive && scope->count) {
+                for (unsigned i = 0; i < scope->count; ++i) {
+                    auto leafname = scope->folders[i].view();
+                    auto path = join(root, leafname);
+                    if (path.empty() || !policy.permits(path)) continue;
+                    Directory sub(openat(d.fd.n, scope->folders[i].c(), O_RDONLY | O_DIRECTORY));
+                    Info here{};
+                    if (!sub.fd || !inspect(sub.fd.n, here) || !same(here, scope->ids[i]) ||
+                        !policy.permits_directory(sub.fd.n, path)) {
+                        ++skipped;
+                        continue;
+                    }
+                    if (!descend(*this, sub, q, options, leafname, here.st_dev, 0)) break;
+                }
+            } else
                 descend(*this, d, q, options, {}, s.st_dev, 0);
         } else
             descend(*this, d, q, options, {}, s.st_dev, 0);
@@ -285,8 +349,7 @@ void Catalogue::scan(View root, View query, const Options &options, bool recursi
     __atomic_store_n(&ready, 1, __ATOMIC_RELEASE);
 }
 void Catalogue::sort(unsigned *indices, unsigned n, const Options &opts) const {
-    for (unsigned i = 0; i < n; i++)
-        indices[i] = i;
+    for (unsigned i = 0; i < n; i++) indices[i] = i;
     const auto order = current_alphabet();
     auto less = [&](unsigned x, unsigned y) {
         const auto &a = rows[x].id;
@@ -327,8 +390,7 @@ void Catalogue::sort(unsigned *indices, unsigned n, const Options &opts) const {
         }
         indices[i] = value;
     };
-    for (unsigned i = n / 2; i;)
-        sink(--i, n);
+    for (unsigned i = n / 2; i;) sink(--i, n);
     while (n > 1) {
         --n;
         auto save = indices[0];
@@ -350,13 +412,11 @@ void List::mark_matching(View expression) {
 }
 unsigned List::marked() const {
     unsigned n = 0;
-    for (unsigned i = 0; i < size; i++)
-        n += item(i).marked;
+    for (unsigned i = 0; i < size; i++) n += item(i).marked;
     return n;
 }
 void List::clear() {
-    for (unsigned i = 0; i < size; i++)
-        item(i).marked = false;
+    for (unsigned i = 0; i < size; i++) item(i).marked = false;
 }
 bool List::select(View raw) {
     for (unsigned i = 0; i < size; i++)
@@ -384,18 +444,15 @@ void List::move(int pos, bool extend) {
     }
 }
 void List::cancel() {
-    if (child > 0) {
-        if (!__atomic_load_n(&catalogue->ready, __ATOMIC_ACQUIRE)) sys(__NR_kill, child, 9);
-        while (sys(__NR_wait4, child, 0, 0, 0) == -EINTR) {
-        }
-    }
+    retire_reader(child);
     child = 0;
     loading = false;
     size = 0;
     catalogue = nullptr;
     shared.release();
 }
-bool List::start(View root, View query, const Options &options, bool recursive) {
+bool List::start(View root, View query, const Options &options, bool recursive, int monitor,
+                 const SelectionScope *scope) {
     saved = 0;
     if (location.view() == root)
         for (unsigned i = 0; i < size && saved < batch_limit; i++)
@@ -408,6 +465,10 @@ bool List::start(View root, View query, const Options &options, bool recursive) 
     cursor = anchor = 0;
     error = 0;
     partial = false;
+    if (!reap_readers()) {
+        error = -EBUSY;
+        return false;
+    }
     if (!shared.allocate(sizeof(Catalogue))) {
         error = -ENOMEM;
         return false;
@@ -417,7 +478,12 @@ bool List::start(View root, View query, const Options &options, bool recursive) 
     loading = true;
     child = sys(__NR_fork);
     if (child == 0) {
-        catalogue->scan(root, query, options, recursive);
+        if (monitor >= 0)
+            sys(__NR_inotify_add_watch, monitor, location.c(),
+                IN_ATTRIB | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_CLOSE_WRITE |
+                    IN_DELETE_SELF | IN_MOVE_SELF);
+        catalogue->scan(root, query, options, recursive, scope);
+        catalogue->sort(catalogue->sorted, catalogue->count, options);
         quit(0);
     }
     if (child < 0) {
@@ -427,7 +493,7 @@ bool List::start(View root, View query, const Options &options, bool recursive) 
     }
     return true;
 }
-bool List::collect(const Options &options) {
+bool List::collect(const Options &) {
     if (!loading) return false;
     int status = 0;
     auto done = sys(__NR_wait4, child, &status, 1, 0);
@@ -452,21 +518,19 @@ bool List::collect(const Options &options) {
     cursor = anchor = 0;
     error = catalogue->error;
     partial = catalogue->skipped != 0 || error != 0;
-    catalogue->sort(order, size, options);
+    __builtin_memcpy(order, catalogue->sorted, size * sizeof(unsigned));
     if (!focus.empty()) select(focus);
     if (saved) {
         // Resolve a saved selection with an open-addressed name index.
         unsigned table[1024]{};
         auto hash = [](View v) {
             U32 n = 0;
-            for (char b : v)
-                n = n * 16777619u + Byte(b);
+            for (char b : v) n = n * 16777619u + Byte(b);
             return n % 1024;
         };
         for (unsigned j = 0; j < saved; j++) {
             auto slot = hash(restore[j]);
-            while (table[slot])
-                slot = (slot + 1) % 1024;
+            while (table[slot]) slot = (slot + 1) % 1024;
             table[slot] = j + 1;
         }
         for (unsigned i = 0; i < size; i++) {
@@ -487,8 +551,7 @@ void History::go(View path) {
     if (length && this->path() == path) return;
     if (length) length = pos + 1;
     if (length == 32) {
-        for (unsigned i = 1; i < 32; i++)
-            visits[i - 1] = visits[i];
+        for (unsigned i = 1; i < 32; i++) visits[i - 1] = visits[i];
         --length;
     }
     pos = length++;

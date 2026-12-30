@@ -32,6 +32,8 @@ template <class... Args> inline long sys(long n, Args... args) { return call(n, 
     __builtin_unreachable();
 }
 extern char **environment;
+bool reap_readers();
+void retire_reader(long pid);
 inline View env(View key) {
     for (auto p = environment; p && *p; ++p) {
         View s(*p);
@@ -177,8 +179,7 @@ struct Directory {
             cursor += n;
             auto text = reinterpret_cast<const char *>(p + 19);
             long count = 0;
-            while (count < n - 19 && text[count])
-                ++count;
+            while (count < n - 19 && text[count]) ++count;
             if (count == n - 19) {
                 error = -EIO;
                 return false;

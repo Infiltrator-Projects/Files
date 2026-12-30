@@ -58,13 +58,12 @@ struct Index {
     IndexVisitor visitor;
     const Privacy &policy;
     Path private_path = state();
-    static constexpr unsigned slots = 65536;
+    static constexpr unsigned slots = 262144;
     Map blocks{slots * sizeof(Block)};
     unsigned visited{};
     Block *lookup(View key) {
         unsigned h = 0;
-        for (auto c : key)
-            h = h * 131 + Byte(c);
+        for (auto c : key) h = h * 131 + Byte(c);
         auto table = reinterpret_cast<Block *>(blocks.p);
         for (unsigned i = 0; i < slots; ++i) {
             auto &b = table[(h + i) % slots];
@@ -96,28 +95,47 @@ struct Index {
         header.add(stamp(id)).ch('\t');
         encode(header, path);
         auto block = lookup(header);
+        size_t marker = output.used + 2;
         output.add(header).ch('\n');
         auto begin = output.used;
         bool reusable = block && !block->header.empty();
-        if (reusable) {
-            output.add(block->names);
-            ++stats.reused;
-        } else {
-            ++stats.scanned;
-            View name;
-            while (d.next(name)) {
-                if (name.starts_with('.')) continue;
-                Path child = join(path, name);
-                if (child.empty()) return -ENAMETOOLONG;
-                if (!policy.permits(child) || beneath(child, private_path)) continue;
-                output.add("F\t");
-                encode(output, name);
-                output.ch('\n');
-                if (!output.good) return -E2BIG;
-            }
-            if (d.error) return d.error;
-        }
+        // Revoking file permission does not change the parent timestamp.
+        // Recheck cached names before copying them to the new generation.
+        // The invalidated stamp forces a fresh listing after an access change.
         if (!output.good) return -E2BIG;
+        View cached = reusable ? block->names : View{};
+        if (reusable)
+            ++stats.reused;
+        else
+            ++stats.scanned;
+        for (;;) {
+            Name name;
+            if (reusable) {
+                if (cached.empty()) break;
+                if (!decode(name, part(field(cached, '\n'), 2)) || !leaf(name)) return -EBADMSG;
+            } else {
+                View raw;
+                if (!d.next(raw)) break;
+                if (raw.starts_with('.')) continue;
+                name.assign(raw);
+            }
+            Path child = join(path, name);
+            if (child.empty()) return -ENAMETOOLONG;
+            if (!policy.permits(child) || beneath(child, private_path)) continue;
+            Info entry{};
+            if (info(d.fd.n, name.c(), entry) ||
+                sys(__NR_faccessat2, d.fd.n, name.c(), folder(entry) ? 5 : 4,
+                    AT_EACCESS | AT_SYMLINK_NOFOLLOW)) {
+                output.data[marker] = '!';
+                continue;
+            }
+            if (entry.st_dev != id.st_dev || (!folder(entry) && !regular(entry))) continue;
+            output.add("F\t");
+            encode(output, name);
+            output.ch('\n');
+            if (!output.good) return -E2BIG;
+        }
+        if (d.error) return d.error;
         auto names = part(output.view(), begin);
         while (!names.empty()) {
             if (++visited > Catalogue::capacity) return -E2BIG;
@@ -187,6 +205,14 @@ long index_root(View path, bool add, bool toggle) {
     anchored.number(roots.file.dir.n).ch('/').add(cache);
     if (auto rc = infiltratr_unlink_durable(anchored.c(), true)) return -rc;
     return roots.file.save(settings, next);
+}
+long clear_index() {
+    RecordFile guard;
+    guard.capacity = limit;
+    if (auto rc = guard.read(cache, true, true)) return rc;
+    Line anchored("/proc/self/fd/");
+    anchored.number(guard.dir.n).ch('/').add(cache);
+    return -infiltratr_unlink_durable(anchored.c(), true);
 }
 long index_refresh(bool rebuild, IndexStats &stats, IndexVisitor visitor) {
     RecordFile storage;

@@ -97,6 +97,7 @@ void Browser::save_view() {
 void Browser::refresh(bool switch_tab) {
     down = 0;
     dragging = band = deferred = false;
+    images.stop();
     last_click = 0;
     monitor.reset(int(sys(__NR_inotify_init1, O_CLOEXEC | O_NONBLOCK)));
     for (unsigned i = 0; i < 2; ++i) {
@@ -111,11 +112,7 @@ void Browser::refresh(bool switch_tab) {
         if (switch_tab) l.location.reset();
         l.first = h.visits[h.pos].first;
         l.focus.assign(h.visits[h.pos].focus);
-        l.start(h.path(), p.filter, state.options, p.recursive);
-        if (monitor)
-            sys(__NR_inotify_add_watch, monitor.n, h.visits[h.pos].directory.c(),
-                IN_ATTRIB | IN_MOVED_FROM | IN_MOVED_TO | IN_CREATE | IN_DELETE | IN_CLOSE_WRITE |
-                    IN_DELETE_SELF | IN_MOVE_SELF);
+        l.start(h.path(), p.filter, state.options, p.recursive, monitor.n, &p.scope);
     }
     refresh_at = 0;
     redraw = true;
@@ -123,14 +120,14 @@ void Browser::refresh(bool switch_tab) {
 void Browser::go(View location, View select_name) {
     Path stable_path(location);
     Path focus(select_name);
-    Info s{};
-    if (stable_path.empty() || os::stat(stable_path, s) || !folder(s)) {
+    if (stable_path.empty() || !stable_path.view().starts_with('/')) {
         notice("This folder is unavailable.");
         return;
     }
     save_view();
     auto &p = pane();
     auto &h = p.history;
+    p.scope.count = 0;
     p.filter.reset();
     p.recursive = false;
     h.go(stable_path);
@@ -143,6 +140,7 @@ void Browser::go(View location, View select_name) {
 void Browser::step(int delta) {
     save_view();
     if (!pane().history.step(delta)) return;
+    pane().scope.count = 0;
     pane().filter.reset();
     pane().mode = state.view(path());
     pane().recursive = false;
@@ -174,6 +172,7 @@ void Browser::close_tab() {
     refresh(true);
 }
 void Browser::poll() {
+    reap_readers();
     if (images.collect()) redraw = true;
     if (dialog == Dialog::Devices && now() >= devices_due) {
         volumes.scan();
@@ -189,7 +188,7 @@ void Browser::poll() {
         filter_deadline = 0;
         if ((dialog == Dialog::Filter || dialog == Dialog::Search) && input.used <= 510) {
             if (!filtering) save_view();
-            list().start(path(), input, state.options, dialog == Dialog::Search);
+            list().start(path(), input, state.options, dialog == Dialog::Search, -1, &search_scope);
             filtering = true;
             redraw = true;
         }
@@ -283,7 +282,8 @@ void Browser::activate() {
     if (!l.size) return;
     auto selected = l.full(l.cursor);
     Info current{};
-    if (os::stat(selected, current) || !stable(current, l.item(l.cursor).id)) {
+    if (!folder(l.item(l.cursor).id) &&
+        (os::stat(selected, current) || !stable(current, l.item(l.cursor).id))) {
         notice("The selected item changed. Refreshing.");
         refresh();
         return;
@@ -318,6 +318,7 @@ void Browser::dismiss() {
 }
 void Browser::prompt(Dialog which, View heading, View initial) {
     dialog = which;
+    search_scope.count = 0;
     title.assign(tr(heading));
     input.assign(initial);
     caret = anchor = input.used;
@@ -362,7 +363,8 @@ bool Browser::gather(Request &r, Op op) {
     if (creating(op)) {
         Source &s = r.items[0];
         s.path.assign(path());
-        if (os::stat(s.path, s.id) || !folder(s.id)) {
+        if (!l.catalogue || l.loading || l.error || l.location.view() != path() ||
+            !folder(s.id = l.catalogue->directory_id)) {
             notice("Choose a folder.");
             return false;
         }
@@ -678,6 +680,7 @@ void Browser::complete() {
         return;
     }
     if (which == Dialog::Indexed) {
+        pane().scope.count = 0;
         Line query("all:");
         query.add(input);
         if (!query.good) {
@@ -727,6 +730,10 @@ void Browser::complete() {
         return;
     }
     if (which == Dialog::SaveSearch) {
+        if (pane().scope.count) {
+            notice("Choose one search root before saving.");
+            return;
+        }
         Searches saved;
         if (auto rc = saved.update(input, path(), pane().filter, pane().recursive,
                                    state.options.hidden, false))
@@ -808,6 +815,7 @@ void Browser::complete() {
         }
         if (!filtering) save_view();
         filtering = false;
+        pane().scope = search_scope;
         pane().recursive = which == Dialog::Search;
         pane().filter.assign(input);
         refresh();

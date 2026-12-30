@@ -86,7 +86,7 @@ int command(int argc, char **argv) {
               "  --file acl | default-acl PATH RULES\n"
               "  --archive-list ARCHIVE      Inspect ZIP, TAR or TAR.GZ\n"
               "  --thumbnail IMAGE           Write a PPM thumbnail to stdout\n"
-              "  --providers | --provider-add 1:preview:ID:SUFFIX:png|bmp|jpeg\n"
+              "  --providers | --provider-add 1:preview:ID:SUFFIX:png|bmp|jpeg|mjpeg|odf|ooxml\n"
               "  --provider-enable ID | --provider-disable ID | --provider-remove "
               "ID\n"
               "  --volumes                   List mounted storage\n"
@@ -95,6 +95,8 @@ int command(int argc, char **argv) {
               "embedded "
               "credentials\n"
               "  --devices                   Inspect removable media\n"
+              "  --find-in QUERY DIR...       Search selected folders\n"
+              "  --index-clear                Forget cached names and keep the roots\n"
               "  --find PATH NAME            Search below PATH\n"
               "  --index-add PATH | --index-remove PATH | --index-refresh | "
               "--index-rebuild\n"
@@ -118,6 +120,25 @@ int command(int argc, char **argv) {
               "DIRECTORY\n"
               "  zip|extract SOURCE DIRECTORY, delete --permanent PATH...\n");
         return 0;
+    }
+    if (arg(1) == "--index-clear" && argc == 2) {
+        if (auto rc = clear_index()) return error(describe(rc));
+        return 0;
+    }
+    if (arg(1) == "--find-in" && argc >= 4) {
+        if (argc > 35) return error("Choose up to 32 folders.");
+        int status = 0;
+        Path chosen[32];
+        for (int i = 3; i < argc; ++i) {
+            auto &root = chosen[i - 3];
+            root = path(i);
+            if (root.empty()) return error("Invalid location.");
+            for (int j = 3; j < i; ++j)
+                if (beneath(root, chosen[j - 3]) || beneath(chosen[j - 3], root))
+                    return error("Choose non-overlapping folders.");
+        }
+        for (int i = 3; i < argc; ++i) status |= listing(chosen[i - 3], arg(2), true, false);
+        return status;
     }
     if (arg(1) == "--indexed" && argc == 3) {
         Line query("all:");

@@ -64,6 +64,7 @@ struct Browser {
     Images images;
     int fields(int x, int y, int width, const Entry *entry, View kind, Paint style, int hit);
     U64 filter_deadline{}, devices_due{};
+    SelectionScope search_scope{};
     bool filtering{}, inline_editor{};
     void dismiss();
     Source preview_image;

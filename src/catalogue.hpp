@@ -38,14 +38,22 @@ struct Options {
     bool hidden = false, folders_first = true, reverse = false, extensions = true;
     Order sort = Order::Filename;
 };
+struct SelectionScope {
+    Name folders[32];
+    os::Info ids[32]{};
+    unsigned count{};
+};
 struct Catalogue {
     static constexpr unsigned capacity = 100000, space = 16 * 1024 * 1024;
     unsigned count, used, visited, ready, skipped, published;
     long error;
+    unsigned sorted[capacity];
+    os::Info directory_id;
     Entry rows[capacity];
     char names[space];
     View name(unsigned i) const { return {names + rows[i].offset, rows[i].length}; }
-    void scan(View root, View query, const Options &options, bool recursive);
+    void scan(View root, View query, const Options &options, bool recursive,
+              const SelectionScope *scope = nullptr);
     void duplicates(int root);
     void sort(unsigned *order, unsigned n, const Options &options) const;
 };
@@ -61,7 +69,8 @@ struct List {
     Name restore[batch_limit];
     os::Info marked_ids[batch_limit];
     unsigned saved{};
-    bool start(View root, View query, const Options &options, bool recursive);
+    bool start(View root, View query, const Options &options, bool recursive, int monitor = -1,
+               const SelectionScope *scope = nullptr);
     bool collect(const Options &options);
     void cancel();
     ~List() { cancel(); }
@@ -90,6 +99,7 @@ struct Pane {
     History history;
     ViewMode mode{};
     Line filter;
+    SelectionScope scope;
     bool recursive{};
 };
 struct Tab {

@@ -566,6 +566,7 @@ void Browser::input_event(Event event) {
             __atomic_store_n(&channel->stop, 1, __ATOMIC_RELEASE);
         else if (!p.filter.empty() || p.recursive) {
             p.filter.reset();
+            p.scope.count = 0;
             p.recursive = false;
             refresh();
         } else if (l.loading) {
@@ -883,6 +884,25 @@ void Browser::input_event(Event event) {
     }
     if (k == ctrl(Enter) && l.size && folder(l.item(l.cursor).id)) {
         new_tab(l.full(l.cursor));
+        return;
+    }
+    if (k == meta('f') && !l.loading && l.marked()) {
+        if (l.marked() > 32 || pane().recursive) {
+            notice("Select up to 32 folders in this location.");
+            return;
+        }
+        SelectionScope selection{};
+        for (unsigned i = 0; i < l.size; ++i)
+            if (l.item(i).marked) {
+                if (!folder(l.item(i).id)) {
+                    notice("Select folders only.");
+                    return;
+                }
+                selection.folders[selection.count].assign(l.name(i));
+                selection.ids[selection.count++] = l.item(i).id;
+            }
+        prompt(Dialog::Search, "Search selected folders");
+        search_scope = selection;
         return;
     }
     if (k == meta('f') && l.size && folder(l.item(l.cursor).id)) {

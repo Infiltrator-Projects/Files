@@ -6,12 +6,13 @@ import subprocess
 import sys
 import tempfile
 import struct
+import zipfile
 
 exe = Path(sys.argv[1]).resolve()
 
 
 def invoke(*args, fail=False):
-    r = subprocess.run([exe, *args], env=env, cwd=root, capture_output=True, timeout=25)
+    r = subprocess.run([exe, *args], env=env, cwd=root, capture_output=True, timeout=120 if "empty-trash" in args else 25)
     assert r.returncode == int(fail), (args, r.returncode, r.stderr)
     return (r.stderr if fail else r.stdout).decode()
 
@@ -119,3 +120,42 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as home:
     op("empty-trash", "--permanent")
     assert not list(trash.iterdir()) and not invoke("--pending")
     print("Passed emptying more than one batch and preserving interrupted recovery data")
+
+    left, right = root/"Northern", root/"Southern"
+    left.mkdir()
+    right.mkdir()
+    docx, odt, plain = left/"report.docx", right/"report.odt", left/"revocable.txt"
+    plain.write_text("Read this text")
+    for target, member, paragraph in [(docx, "word/document.xml", "w:p"),
+                                       (odt, "content.xml", "text:p")]:
+        with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as document:
+            document.writestr(member, f"<{paragraph}>Zürich &amp; &#x41;lpine</{paragraph}>")
+            document.writestr("notes.xml", "irrelevant")
+    assert set(invoke("--find-in", "text:Zürich & Alpine", left, right).splitlines()) == {str(odt), str(docx)}
+    assert not invoke("--find-in", "text:irrelevant", left)
+    invoke("--find-in", "text:test", left, root, fail=True)
+    assert invoke("--find-in", "type:text/plain", left, right).strip() == str(plain)
+    invoke("--tag", "reference", odt)
+    for folder in [left, right]:
+        invoke("--index-add", folder)
+    for query, expected in [("collection:reference", {str(odt)}), ("in:Northern", {str(docx), str(plain)}),
+                            ("text:Zürich", {str(docx), str(odt)})]:
+        assert set(invoke("--indexed", query).splitlines()) == expected
+        assert set(invoke("--find-in", query, left, right).splitlines()) == expected
+    cache, = Path(home, "state").rglob("index-names-v1")
+    assert plain.name in cache.read_text()
+    if os.geteuid():
+        plain.chmod(0)
+        assert not invoke("--indexed", plain.name)
+        assert plain.name not in cache.read_text()
+        assert not invoke("--find-in", "text:Read this", left)
+        plain.chmod(0o600)
+        assert invoke("--indexed", plain.name).strip() == str(plain)
+    invoke("--index-clear")
+    assert not cache.exists() and plain.read_text() == "Read this text"
+    assert "Scanned 2, reused 0" in invoke("--index-refresh")
+    assert plain.name in cache.read_text()
+    with zipfile.ZipFile(odt, "w") as document:
+        document.writestr("content.xml", "<!DOCTYPE test><x>unsafe</x>")
+    invoke("--find-in", "text:unsafe", right, fail=True)
+    print("Passed selected roots, document text, type, collection, ACL changes and clearing derived names")

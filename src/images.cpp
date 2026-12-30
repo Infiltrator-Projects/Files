@@ -147,6 +147,51 @@ bool isolate() {
     return !sys(__NR_close_range, 0, ~0U, 0) && !sys(__NR_prctl, 38, 1, 0, 0, 0) &&
            !sys(__NR_prctl, 22, SECCOMP_MODE_FILTER, &program, 0, 0);
 }
+// AVI 1.0, a baseline Motion JPEG stream. Require a declared video
+// stream and an exact stream-number match. Never scan payloads for magic.
+struct Avi {
+    const Byte *frame{};
+    size_t length{};
+    unsigned streams{}, chunks{}, stream = 100;
+    bool walk(const Byte *data, size_t n, View group, unsigned depth) {
+        if (depth > 5) return false;
+        while (n) {
+            if (n < 8 || ++chunks > 65536) return false;
+            View id(reinterpret_cast<const char *>(data), 4);
+            size_t size = le(data + 4), padded = size + (size & 1);
+            if (padded > n - 8) return false;
+            auto payload = data + 8;
+            if (id == "LIST") {
+                if (size < 4) return false;
+                View type(reinterpret_cast<const char *>(payload), 4);
+                bool valid = (group == "AVI " && (type == "hdrl" || type == "movi")) ||
+                             (group == "hdrl" && type == "strl") ||
+                             (group == "movi" && type == "rec ");
+                if (valid && !walk(payload + 4, size - 4, type, depth + 1)) return false;
+            } else if (id == "strh" && group == "strl") {
+                if (size < 56 || streams >= 100) return false;
+                View kind(reinterpret_cast<const char *>(payload), 8);
+                if ((kind == "vidsMJPG" || kind == "vidsmjpg") && stream == 100) stream = streams;
+                ++streams;
+            } else if ((group == "movi" || group == "rec ") && stream < 100 && !frame &&
+                       size >= 4 && id[0] == char('0' + stream / 10) &&
+                       id[1] == char('0' + stream % 10) &&
+                       (id.ends_with("dc") || id.ends_with("db"))) {
+                frame = payload;
+                length = size;
+            }
+            data += 8 + padded;
+            n -= 8 + padded;
+        }
+        return true;
+    }
+    bool render(Map &movie, Raster &output) {
+        auto p = movie.p;
+        return movie.size >= 12 && !__builtin_memcmp(p, "RIFF", 4) && le(p + 4) == movie.size - 8 &&
+               !__builtin_memcmp(p + 8, "AVI ", 4) && walk(p + 12, movie.size - 12, "AVI ", 0) &&
+               frame && jpeg_thumbnail(frame, length, output);
+    }
+};
 bool same_version(const Info &a, const Info &b) {
     return stable(a, b) && a.st_ctime == b.st_ctime && a.st_ctime_nsec == b.st_ctime_nsec;
 }
@@ -190,7 +235,8 @@ const Raster *Images::lookup(const Source &file) {
         }
         if (items[i].stamp < items[oldest].stamp) oldest = i;
     }
-    if (pid || items[oldest].stamp == frame || !pending.allocate(sizeof(Raster))) return nullptr;
+    if (pid || items[oldest].stamp == frame || !reap_readers() || !pending.allocate(sizeof(Raster)))
+        return nullptr;
     auto &out = *::new (pending.data) Raster{};
     cursor = oldest;
     auto &entry = items[cursor];
@@ -210,6 +256,16 @@ const Raster *Images::lookup(const Source &file) {
             !pread(f.n, contents.p, contents.size, 0) || !inspect(f.n, after) ||
             !same_version(before, after) || !isolate())
             quit(1);
+        if (provider == Decoder::Motion) quit(Avi{}.render(contents, out) ? 0 : 1);
+        if (provider == Decoder::OpenDocument || provider == Decoder::Office) {
+            Map image;
+            bool office = provider == Decoder::Office;
+            if (!document_cover(contents, image, office)) quit(1);
+            if (office ? (image.p[0] != 255 || image.p[1] != 216)
+                       : (image.p[0] != 137 || image.p[1] != 'P'))
+                quit(1);
+            quit(out.decode(image.p, image.size - 1) ? 0 : 1);
+        }
         auto bytes = contents.p;
         if ((provider == Decoder::Bitmap && (bytes[0] != 'B' || bytes[1] != 'M')) ||
             (provider == Decoder::Jpeg && (bytes[0] != 0xff || bytes[1] != 0xd8)) ||
@@ -224,7 +280,10 @@ bool Images::collect() {
     int status = 0;
     auto rc = sys(__NR_wait4, pid, &status, 1, 0);
     if (rc == 0) {
-        if (now() - started >= 3000) sys(__NR_kill, pid, 9);
+        if (now() - started >= 3000) {
+            stop();
+            return true;
+        }
         return false;
     }
     if (rc == -EINTR) return false;
@@ -240,9 +299,7 @@ bool Images::collect() {
 }
 void Images::stop() {
     if (pid) {
-        sys(__NR_kill, pid, 9);
-        while (sys(__NR_wait4, pid, 0, 0, 0) == -EINTR) {
-        }
+        retire_reader(pid);
         pid = 0;
     }
     pending.release();

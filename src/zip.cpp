@@ -9,26 +9,22 @@ constexpr unsigned max_entries = 50000;
 constexpr U16 u16(const Byte *s) { return U16(s[0] | (s[1] << 8)); }
 constexpr U32 u32(const Byte *s) { return U32(u16(s)) | (U32(u16(s + 2)) << 16); }
 void put(Byte *p, U32 n, int bytes = 4) {
-    for (int i = 0; i < bytes; i++, n >>= 8)
-        p[i] = Byte(n);
+    for (int i = 0; i < bytes; i++, n >>= 8) p[i] = Byte(n);
 }
 constexpr U32 crc_value(U32 v) {
-    for (int n = 0; n < 8; n++)
-        v = (v >> 1) ^ ((v & 1) ? 0xedb88320U : 0);
+    for (int n = 0; n < 8; n++) v = (v >> 1) ^ ((v & 1) ? 0xedb88320U : 0);
     return v;
 }
 struct Table {
     U32 entries[256];
     constexpr Table() {
-        for (unsigned i = 0; i < 256; i++)
-            entries[i] = crc_value(i);
+        for (unsigned i = 0; i < 256; i++) entries[i] = crc_value(i);
     }
 };
 constexpr Table crc{};
 U32 checksum(const Byte *p, size_t n) {
     U32 v = ~0U;
-    while (n--)
-        v = crc.entries[Byte(*p++ ^ v)] ^ (v >> 8);
+    while (n--) v = crc.entries[Byte(*p++ ^ v)] ^ (v >> 8);
     return ~v;
 }
 struct Bits {
@@ -41,8 +37,7 @@ struct Bits {
             return 0;
         }
         unsigned value = 0;
-        for (unsigned k = 0; k < n; k++, bit++)
-            value |= ((p[bit / 8] >> (bit % 8)) & 1U) << k;
+        for (unsigned k = 0; k < n; k++, bit++) value |= ((p[bit / 8] >> (bit % 8)) & 1U) << k;
         return value;
     }
 };
@@ -77,18 +72,15 @@ struct Code {
 bool codes(unsigned kind, Bits &bits, Code &literals, Code &distances) {
     unsigned lengths[320]{};
     if (kind == 1) {
-        for (unsigned i = 0; i < 288; i++)
-            lengths[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
-        for (unsigned i = 288; i < 320; i++)
-            lengths[i] = 5;
+        for (unsigned i = 0; i < 288; i++) lengths[i] = i < 144 ? 8 : i < 256 ? 9 : i < 280 ? 7 : 8;
+        for (unsigned i = 288; i < 320; i++) lengths[i] = 5;
         return literals.init(lengths, 288) && distances.init(lengths + 288, 32);
     }
     unsigned lit = bits.read(5) + 257, dist = bits.read(5) + 1, n = bits.read(4) + 4;
     if (lit > 286) return false;
     constexpr unsigned order[] = {16, 17, 18, 0, 8, 7, 9, 6, 10, 5, 11, 4, 12, 3, 13, 2, 14, 1, 15};
     unsigned widths[19]{};
-    for (unsigned i = 0; i < n; i++)
-        widths[order[i]] = bits.read(3);
+    for (unsigned i = 0; i < n; i++) widths[order[i]] = bits.read(3);
     Code alphabet;
     if (!alphabet.init(widths, 19)) return false;
     unsigned pos = 0;
@@ -101,8 +93,7 @@ bool codes(unsigned kind, Bits &bits, Code &literals, Code &distances) {
                                          : 1;
         if (copies > lit + dist - pos) return false;
         unsigned length = symbol == 16 ? lengths[pos - 1] : symbol > 16 ? 0 : symbol;
-        while (copies--)
-            lengths[pos++] = length;
+        while (copies--) lengths[pos++] = length;
     }
     return lengths[256] && literals.init(lengths, lit) && distances.init(lengths + lit, dist);
 }
@@ -117,8 +108,7 @@ bool inflate(Bits bits, Byte *out, size_t capacity, Channel &progress) {
             bits.bit = (bits.bit + 7) & ~size_t(7);
             auto n = bits.read(16);
             if (bits.read(16) != (n ^ 65535) || n > capacity - used) return false;
-            while (n--)
-                out[used++] = Byte(bits.read(8));
+            while (n--) out[used++] = Byte(bits.read(8));
             continue;
         }
         Code lit, dist;
@@ -216,11 +206,17 @@ View tar_field(const Byte *p, size_t n) {
 struct Selection {
     View member, password;
     bool found{};
+    Map *capture{};
     bool selected(View name) const { return member.empty() || member == name; }
     long extract(int root, View name, Byte *bytes, size_t n) {
         if (member.empty()) return extract_member(root, name, bytes, n);
         if (found || name.ends_with('/')) return -EEXIST;
         found = true;
+        if (capture) {
+            if (n > 1048576 || !capture->get(n + 1)) return -E2BIG;
+            if (n) __builtin_memcpy(capture->p, bytes, n);
+            return 0;
+        }
         return extract_member(root, "new", bytes, n);
     }
 };
@@ -237,8 +233,7 @@ struct Traditional {
     long open(View password, Byte *&bytes, U64 &size, Byte check, Channel &channel) {
         if (password.empty()) return -ENOKEY;
         if (size < 12) return -EBADMSG;
-        for (char ch : password)
-            absorb(Byte(ch));
+        for (char ch : password) absorb(Byte(ch));
         for (U64 i = 0; i < size; ++i) {
             if (!(i % 65536) && channel.cancelled()) return -ECANCELED;
             U32 key = (c | 2) & 65535;
@@ -287,8 +282,7 @@ long tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &channel,
         if (!octal(header + 148, 8, expected) || !octal(header + 124, 12, length) ||
             length > max_file)
             return -EBADMSG;
-        for (size_t i = 0; i < 512; ++i)
-            sum += i >= 148 && i < 156 ? 32 : header[i];
+        for (size_t i = 0; i < 512; ++i) sum += i >= 148 && i < 156 ? 32 : header[i];
         if (sum != expected || __builtin_memcmp(header + 257, "ustar", 5)) return -EBADMSG;
         bool folder = header[156] == '5';
         if ((!folder && header[156] != '0' && header[156]) || (folder && length))
@@ -322,8 +316,7 @@ long gzip_tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &cha
     }
     for (unsigned flag = 8; flag <= 16; flag *= 2)
         if (data[3] & flag) {
-            while (at < end && data[at])
-                ++at;
+            while (at < end && data[at]) ++at;
             if (at >= end) return -EBADMSG;
             ++at;
         }
@@ -340,18 +333,8 @@ long gzip_tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &cha
         return channel.cancelled() ? -ECANCELED : -EBADMSG;
     return tar(output.p, length, root, listing, channel, selection);
 }
-long unpack(int fd, int root, Text<32768> *listing, Channel &channel, Selection &selection,
-            Existing *existing = nullptr) {
-    Info file{};
-    if (!inspect(fd, file) || !regular(file) || file.st_size < 22 ||
-        U64(file.st_size) > max_archive)
-        return -EINVAL;
-    Map m(size_t(file.st_size));
-    if (!m.p || !pread(fd, m.p, m.size, 0)) return -EIO;
-    if (m.p[0] == 31 && m.p[1] == 139)
-        return existing ? -EOPNOTSUPP : gzip_tar(m.p, m.size, root, listing, channel, selection);
-    if (m.size >= 1024 && (!m.p[0] || !__builtin_memcmp(m.p + 257, "ustar", 5)))
-        return existing ? -EOPNOTSUPP : tar(m.p, m.size, root, listing, channel, selection);
+long unpack_zip(Map &m, int root, Text<32768> *listing, Channel &channel, Selection &selection,
+                Existing *existing) {
     size_t pos = m.size - 22;
     while (u32(m.p + pos) != 0x06054b50 || pos + 22 + u16(m.p + pos + 20) != m.size) {
         if (!pos || m.size - pos > 65557) return -EBADMSG;
@@ -392,6 +375,7 @@ long unpack(int fd, int root, Text<32768> *listing, Channel &channel, Selection 
             continue;
         }
         if (!selection.selected(name)) continue;
+        if (selection.capture && length > 1048576) return -E2BIG;
         Byte *bytes = m.p + data;
         if (flags & 1) {
             Traditional zip;
@@ -426,6 +410,20 @@ long unpack(int fd, int root, Text<32768> *listing, Channel &channel, Selection 
         if (!write(existing->output, m.p, start)) return -EIO;
     }
     return 0;
+}
+long unpack(int fd, int root, Text<32768> *listing, Channel &channel, Selection &selection,
+            Existing *existing = nullptr) {
+    Info file{};
+    if (!inspect(fd, file) || !regular(file) || file.st_size < 22 ||
+        U64(file.st_size) > max_archive)
+        return -EINVAL;
+    Map m(size_t(file.st_size));
+    if (!m.p || !pread(fd, m.p, m.size, 0)) return -EIO;
+    if (m.p[0] == 31 && m.p[1] == 139)
+        return existing ? -EOPNOTSUPP : gzip_tar(m.p, m.size, root, listing, channel, selection);
+    if (m.size >= 1024 && (!m.p[0] || !__builtin_memcmp(m.p + 257, "ustar", 5)))
+        return existing ? -EOPNOTSUPP : tar(m.p, m.size, root, listing, channel, selection);
+    return unpack_zip(m, root, listing, channel, selection, existing);
 }
 struct Writer {
     int fd;
@@ -521,6 +519,74 @@ long zip_write(int dir, const char *name, int stage, Channel &progress, int orig
                    print(existing.comment, out.n) && out.sync()
                ? 0
                : -EIO;
+}
+// This path runs after the preview worker closes all descriptors.
+bool document_cover(Map &contents, Map &picture, bool office) {
+    if (contents.size < 22 || u32(contents.p) != 0x04034b50) return false;
+    Selection selection{office ? View("docProps/thumbnail.jpeg") : View("Thumbnails/thumbnail.png"),
+                        {}};
+    selection.capture = &picture;
+    Channel job{};
+    return !unpack_zip(contents, -1, nullptr, job, selection, nullptr) && selection.found &&
+           picture.size > 3;
+}
+// Read one text part only, using the same bounded header, length and CRC
+// validation as extraction. Never create a path for document searches.
+long read_document(int fd, View member, Map &document) {
+    Byte magic[4];
+    if (!pread(fd, magic, 4, 0) || u32(magic) != 0x04034b50) return -EBADMSG;
+    Selection selection{member, {}};
+    selection.capture = &document;
+    Channel job{};
+    if (auto rc = unpack(fd, -1, nullptr, job, selection)) return rc;
+    if (!selection.found) return -ENOENT;
+    auto data = reinterpret_cast<char *>(document.p);
+    View input(data, document.size - 1);
+    if (!valid_utf8(input) || input.find('\0') != View::npos) return -EBADMSG;
+    size_t n = 0;
+    while (!input.empty()) {
+        if (input.front() == '<') {
+            auto end = input.find('>');
+            if (end == View::npos || input.starts_with("<!DOCTYPE") ||
+                input.starts_with("<!ENTITY"))
+                return -EBADMSG;
+            auto tag = part(input, 0, end);
+            if (tag == "</w:p" || tag == "</text:p" || tag == "</text:h" || tag == "<w:br/" ||
+                tag == "<text:line-break/")
+                data[n++] = ' ';
+            input.remove_prefix(end + 1);
+        } else if (input.front() == '&') {
+            auto end = input.find(';');
+            if (end == View::npos || end > 12) return -EBADMSG;
+            auto key = part(input, 1, end - 1);
+            char translated = key == "amp"    ? '&'
+                              : key == "lt"   ? '<'
+                              : key == "gt"   ? '>'
+                              : key == "quot" ? '"'
+                              : key == "apos" ? '\''
+                                              : 0;
+            if (translated)
+                data[n++] = translated;
+            else if (key.starts_with('#')) {
+                bool hex = key.starts_with("#x");
+                U64 scalar = 0;
+                size_t length = 0;
+                if (!parse(part(key, hex ? 2 : 1), scalar, hex ? 16 : 10) || !scalar ||
+                    scalar > 0x10ffff ||
+                    !infiltratr_utf8_encode_codepoint(U32(scalar), data + n, document.size - 1 - n,
+                                                      &length))
+                    return -EBADMSG;
+                n += length;
+            } else
+                return -EBADMSG;
+            input.remove_prefix(end + 1);
+        } else {
+            data[n++] = input.front();
+            input.remove_prefix(1);
+        }
+    }
+    data[n] = 0;
+    return 0;
 }
 long zip_read(int dir, const char *name, int stage, Channel &progress, View member, View password) {
     Selection selection{member, password};

@@ -145,6 +145,7 @@ class Journal {
 Path trash_folder();
 bool original_path(View trashed, Path &original);
 long zip_write(int input, const char *name, int stage, Channel &channel, int original = -1);
+long read_document(int fd, View member, os::Map &document);
 long zip_read(int input, const char *name, int stage, Channel &channel, View member, View password);
 long archive_list(const Source &source, Channel &channel, Text<32768> &dest);
 inline size_t archive_suffix(View name) {

@@ -5,7 +5,13 @@ namespace files {
 namespace {
 constexpr View header = "Files providers 1\n";
 constexpr auto filename = "providers-v1";
-constexpr View codecs[] = {"", "png", "bmp", "jpeg"};
+constexpr View codecs[] = {"", "png", "bmp", "jpeg", "mjpeg", "odf", "ooxml"};
+constexpr View builtin_manifests[] = {
+    "1:preview:png:png:png",     "1:preview:bmp:bmp:bmp",    "1:preview:jpg:jpg:jpeg",
+    "1:preview:jpeg:jpeg:jpeg",  "1:preview:avi:avi:mjpeg",  "1:preview:odt:odt:odf",
+    "1:preview:odp:odp:odf",     "1:preview:ods:ods:odf",    "1:preview:docx:docx:ooxml",
+    "1:preview:pptx:pptx:ooxml", "1:preview:xlsx:xlsx:ooxml"};
+constexpr unsigned builtin_count = sizeof builtin_manifests / sizeof *builtin_manifests;
 struct Provider {
     Text<33> id;
     Text<17> extension;
@@ -24,7 +30,7 @@ struct Registry {
             for (char c : value)
                 if (!digit(c) && !(c >= 'a' && c <= 'z') && c != '-') return -EINVAL;
         Decoder decoder{};
-        for (unsigned i = 1; i <= 3; ++i)
+        for (unsigned i = 1; i < sizeof codecs / sizeof *codecs; ++i)
             if (manifest == codecs[i]) decoder = Decoder(i);
         if (decoder == Decoder::None) return -EOPNOTSUPP;
         for (unsigned i = 0; i < count; ++i)
@@ -35,8 +41,7 @@ struct Registry {
     }
     long load(RecordFile &file, bool edit) {
         count = 0;
-        for (auto builtin : {"1:preview:png:png:png", "1:preview:bmp:bmp:bmp",
-                             "1:preview:jpg:jpg:jpeg", "1:preview:jpeg:jpeg:jpeg"})
+        for (auto builtin : builtin_manifests)
             if (auto rc = install(builtin)) return rc;
         if (auto rc = file.read(filename, edit)) return rc;
         if (!file.found) return 0;
@@ -60,7 +65,7 @@ struct Registry {
         out.assign(header);
         for (unsigned i = 0; i < count; ++i) {
             auto &p = entries[i];
-            if (list || i >= 4)
+            if (list || i >= builtin_count)
                 out.add("1:preview:")
                     .add(p.id)
                     .ch(':')
@@ -84,8 +89,7 @@ Decoder preview_provider(View path) {
     auto dot = path.rfind('.');
     if (dot == path.npos || path.size() - dot > 17) return Decoder::None;
     Text<17> suffix;
-    for (auto c : part(path, dot + 1))
-        suffix.ch(lower(c));
+    for (auto c : part(path, dot + 1)) suffix.ch(lower(c));
     if (!loaded) reload_providers();
     for (unsigned i = 0; i < active.count; ++i) {
         auto &p = active.entries[i];
@@ -103,12 +107,11 @@ long providers(View action, View argument, Text<8192> &report) {
             if (auto rc = r.install(argument)) return rc;
         } else {
             unsigned i = 0;
-            while (i < r.count && r.entries[i].id.view() != argument)
-                ++i;
+            while (i < r.count && r.entries[i].id.view() != argument) ++i;
             if (i == r.count) return -ENOENT;
             if (action == "--provider-disable" || action == "--provider-enable")
                 r.entries[i].disabled = action == "--provider-disable";
-            else if (action == "--provider-remove" && i >= 4)
+            else if (action == "--provider-remove" && i >= builtin_count)
                 r.entries[i] = r.entries[--r.count];
             else
                 return -EINVAL;
