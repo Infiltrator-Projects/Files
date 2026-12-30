@@ -23,7 +23,7 @@ enum class Op {
 inline constexpr View verbs[] = {
     "folder", "new-file", "sparse",  "rename", "hard-link", "symlink", "permissions",  "copy",
     "move",   "trash",    "restore", "delete", "zip",       "extract", "batch-rename", "template"};
-enum class Conflict { Ask, Keep, Skip, Replace };
+enum class Conflict { Ask, Keep, Skip, Replace, Merge };
 constexpr unsigned batch_limit = 512;
 struct Source {
     Path path;
@@ -52,14 +52,14 @@ struct Request {
 };
 struct Outcome {
     long error{};
-    unsigned completed{}, skipped{};
+    unsigned completed{}, skipped{}, next{};
     Path target, retained;
     bool uncertain{};
 };
 struct Channel {
     Destinations observed;
     alignas(8) U64 bytes;
-    alignas(4) unsigned completed, stop, ready, paused, flushing;
+    alignas(4) unsigned completed, stop, ready, paused, flushing, planned;
     Outcome result;
     Text<32768> details;
     void advance(U64 n) { __atomic_fetch_add(&bytes, n, __ATOMIC_RELAXED); }

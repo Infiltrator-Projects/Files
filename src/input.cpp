@@ -140,6 +140,15 @@ void Browser::inspect_item(bool preview) {
         auto &row = l.item(l.cursor);
         body.add("\nCreated        ")
             .add(row.birth_known ? timestamp(row.birth).view() : View("Unknown"));
+        if (auto v = volumes.containing(target)) {
+            body.add("\nMounted at     ")
+                .add(v->root)
+                .add("\nFilesystem     ")
+                .add(v->type)
+                .add(v->read_only ? " (read only)" : "")
+                .add(v->remote ? " (remote)" : "")
+                .add(v->removable ? " (removable)" : "");
+        }
         describe_attributes(target, id, body);
         Labels labels;
         if (!labels.load() && !labels.lookup(target).empty())
@@ -303,6 +312,12 @@ void Browser::input_event(Event event) {
             return;
         }
         if (dialog == Dialog::Conflict) {
+            if (k == 'm' && work.op == Op::Copy && work.count == 1 && folder(work.items[0].id) &&
+                folder(work.confirmed.entries[0])) {
+                work.conflict = Conflict::Merge;
+                start();
+                return;
+            }
             if (k == 'r' && work.op != Op::Restore) {
                 work.conflict = Conflict::Replace;
                 Text<32768> details("Replacing a folder removes its contents. Conflicts in ");
@@ -397,6 +412,10 @@ void Browser::input_event(Event event) {
                 last_click = now();
                 last_hit = hit;
             }
+            return;
+        }
+        if (hit >= volume_hit && hit < volume_hit + int(volumes.count)) {
+            go(volumes.rows[hit - volume_hit].root);
             return;
         }
         if (hit >= recent_hit && hit < recent_hit + int(state.recents)) {

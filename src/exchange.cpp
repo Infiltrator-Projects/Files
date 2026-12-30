@@ -145,6 +145,8 @@ void Browser::pointer(Event event, int hit) {
         target.assign(tab().panes[hit - pane_hit].history.path());
     else if (hit >= tab_hit && hit < tab_hit + int(state.count))
         target.assign(state.tabs[hit - tab_hit].pane().history.path());
+    else if (hit >= volume_hit && hit < volume_hit + int(volumes.count))
+        target = volumes.rows[hit - volume_hit].root;
     else if (hit >= pin_hit && hit < pin_hit + int(state.pinned))
         target = state.bookmarks[hit - pin_hit];
     else if (hit >= place_hit && hit < place_hit + 6)

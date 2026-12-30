@@ -2,6 +2,7 @@
 #include "commands.hpp"
 #include "inspection.hpp"
 #include "labels.hpp"
+#include "volumes.hpp"
 #include <new>
 namespace files {
 using namespace os;
@@ -22,6 +23,7 @@ int command(int argc, char **argv) {
               "  --terminal [PATH]            Keyboard interface\n"
               "  --snapshot [PATH]            Render the browser as text\n"
               "  --list [PATH] [--all]       Browse a folder\n"
+              "  --volumes                   List mounted storage\n"
               "  --find PATH NAME            Search below PATH\n"
               "  --compare LEFT RIGHT        Check exact file contents\n"
               "  --sha256 PATH | --verify PATH DIGEST | --tree-size FOLDER\n"
@@ -32,10 +34,29 @@ int command(int argc, char **argv) {
               "  folder|new-file PATH, sparse PATH BYTES, permissions PATH MODE\n"
               "  rename|hard-link|symlink SOURCE TARGET, trash|restore PATH...\n"
               "  copy|move [--keep|--skip|--replace] SOURCE... DIRECTORY\n"
+              "  copy --merge SOURCE_FOLDER DIRECTORY\n"
               "  batch-rename [--preview] PATTERN PATH..., template SOURCE TARGET\n"
               "  empty-trash --permanent, restore [--keep|--skip] ITEM...\n"
               "  zip|extract SOURCE DIRECTORY, delete --permanent PATH...\n");
         return 0;
+    }
+    if (arg(1) == "--volumes") {
+        Volumes table;
+        if (!table.scan()) return error("Cannot read the mount table.");
+        for (unsigned i = 0; i < table.count; ++i) {
+            auto &v = table.rows[i];
+            Text<16384> line;
+            encode(line, v.root);
+            line.ch('\t')
+                .add(v.type)
+                .add(v.read_only ? "\tro" : "\trw")
+                .add(v.remote      ? "\tremote"
+                     : v.removable ? "\tremovable"
+                                   : "\tlocal")
+                .ch('\n');
+            if (!print(line)) return 1;
+        }
+        return table.clipped ? 2 : 0;
     }
     if (arg(1) == "--sha256" || arg(1) == "--tree-size" || arg(1) == "--verify") {
         Source s;
@@ -155,6 +176,9 @@ int command(int argc, char **argv) {
             ++begin;
         } else if (arg(begin) == "--skip") {
             r.conflict = Conflict::Skip;
+            ++begin;
+        } else if (r.op == Op::Copy && arg(begin) == "--merge") {
+            r.conflict = Conflict::Merge;
             ++begin;
         } else if (r.op != Op::Restore && arg(begin) == "--replace") {
             r.conflict = Conflict::Replace;

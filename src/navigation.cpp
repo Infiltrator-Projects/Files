@@ -57,7 +57,11 @@ void Browser::open_location(View value) {
         return;
     }
     if (value.find("://") != View::npos && !value.starts_with("file://")) {
-        notice("No mounted location for that URI.");
+        auto target = volumes.local(value);
+        if (target.empty())
+            notice("No mounted location for that URI.");
+        else
+            jump(target);
         return;
     }
     jump(argument(path(), value));

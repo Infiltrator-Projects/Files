@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "surface.hpp"
+#include "volumes.hpp"
 #include "commands.hpp"
 #include "launch.hpp"
 
@@ -40,6 +41,9 @@ enum class Dialog {
 };
 struct Browser {
     Workspace state;
+    Volumes volumes;
+    bool visible[7]{};
+    void check_places();
     Surface screen;
     List lists[2];
     Request work, clipboard;
@@ -122,8 +126,8 @@ struct Browser {
     void draw_dialog();
 };
 inline constexpr int tab_hit = 1000, place_hit = 1100, pin_hit = 1200, recent_hit = 1300,
-                     menu_hit = 1400, pane_hit = 1600, row_hit = 1000000, side_stride = 100001,
-                     crumb_hit = 1210000, crumb_side = 4096;
+                     menu_hit = 1400, pane_hit = 1600, volume_hit = 1700, row_hit = 1000000,
+                     side_stride = 100001, crumb_hit = 1210000, crumb_side = 4096;
 inline constexpr int ctrl(int key) {
     return key | control;
 }

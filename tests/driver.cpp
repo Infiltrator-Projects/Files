@@ -38,6 +38,19 @@ int interaction(int argc, char **argv) {
     auto &app = *::new (memory.p) Browser{};
     app.init(argc, argv, 2, false);
     settle(app);
+    Volumes mounts;
+    mounts.parse("8 2 0:90 / /mnt/Office\\040files rw - cifs //server/share rw");
+    mounts.parse("9 2 0:97 / /media/test ro shared:22 - fuse.sshfs someone@host:/work rw");
+    expect(mounts.count == 2 && mounts.rows[1].read_only && mounts.rows[0].remote, "volume flags");
+    expect(mounts.local("smb://server/share/a%20b").view() == "/mnt/Office files/a b",
+           "mounted SMB mapping");
+    expect(mounts.local("sftp://host/work/file").view() == "/media/test/file",
+           "mounted SFTP mapping");
+    expect(mounts.local("smb://server/share/%2e%2e/escape").empty() &&
+               mounts.local("smb://server/share/%2f").empty() &&
+               mounts.local("sftp://someone@host/work/file").empty() &&
+               mounts.local("smb://server/shares").empty(),
+           "no credentials or traversal");
     auto cwd = os::cwd();
     auto location = join(cwd, "source");
     Applications apps;

@@ -149,6 +149,24 @@ touch a/same b/same
 reject act copy a/same b/same output
 test ! -e output/same
 check collisions
+mkdir -p merge/from/album/one merge/to/album/one
+printf old > merge/to/album/one/existing
+printf new > merge/from/album/one/add
+printf more > merge/from/album/readme
+before=$(stat -c %i merge/to/album)
+act copy --merge merge/from/album merge/to
+test "$before" = "$(stat -c %i merge/to/album)"
+cmp merge/from/album/one/add merge/to/album/one/add
+test "$(cat merge/to/album/one/existing)" = old
+printf late > merge/from/album/extra
+reject act copy --merge merge/from/album merge/to
+test ! -e merge/to/album/extra
+reject act copy --merge merge/from/album merge/from
+mkdir -p merge/linked/album
+ln -s "$PWD/merge/to/album/one" merge/linked/album/one
+reject act copy --merge merge/from/album merge/linked
+test ! -e merge/linked/album/readme
+check merge
 act trash output/thing10
 test ! -e output/thing10
 act restore data/Trash/files/*

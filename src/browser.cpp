@@ -5,6 +5,15 @@
 #include <linux/inotify.h>
 namespace files {
 using namespace os;
+void Browser::check_places() {
+    for (unsigned i = 0; i < 7; ++i) {
+        auto &place = special[i];
+        Info dir{};
+        auto volume = volumes.containing(place);
+        visible[i] = i == 6 || (!place.empty() && ((volume && volume->remote) ||
+                                                   (!os::stat(place, dir) && folder(dir))));
+    }
+}
 void Browser::init(int argc, char **argv, int start_index, bool snapshot) {
     places[0] = "Computer";
     special[0].assign("/");
@@ -20,12 +29,18 @@ void Browser::init(int argc, char **argv, int start_index, bool snapshot) {
     special[5].assign("/Volumes");
     places[6] = "Trash";
     special[6] = trash_folder();
+    user_folders(special);
+    volumes.scan();
+    check_places();
     if (!snapshot && !secondary) (void)state.restore();
     if (start_index < argc) {
         state.count = 0;
         Path root = cwd();
         for (int i = start_index; i < argc; i++) {
-            Path arg = argument(root, argv[i]);
+            auto value = View(argv[i]);
+            Path arg = value.find("://") != View::npos && !value.starts_with("file://")
+                           ? volumes.local(value)
+                           : argument(root, value);
             Info f{};
             if (!arg.good || os::stat(arg, f)) {
                 notice("A requested location could not be opened.");
@@ -154,6 +169,12 @@ void Browser::close_tab() {
     refresh(true);
 }
 void Browser::poll() {
+    if (volumes.changed()) {
+        check_places();
+        redraw = true;
+        down = 0;
+        refresh_at = now() + 100;
+    }
     for (unsigned i = 0; i <= unsigned(tab().split); i++)
         if (lists[i].collect(state.options)) redraw = true;
     if (monitor) {
@@ -401,6 +422,10 @@ void Browser::result() {
         work.conflict == Conflict::Ask && (work.op == Op::Copy || work.op == Op::Move)) {
         work.confirmed = channel->observed;
         Text<32768> comparison("K  Keep both     S  Skip     R  Replace     Esc  Cancel\n\n");
+        if (work.op == Op::Copy && work.count == 1 && folder(work.items[0].id) &&
+            folder(work.confirmed.entries[0]))
+            comparison.add("M  Merge folders. Only missing items are added. Any file collision stops "
+                           "the merge.\n\n");
         comparison.add("Source and destination    ").add(work.destination).add("\n");
         for (unsigned i = 0; i < work.count && comparison.used < 31500; ++i) {
             if (!work.confirmed.present[i]) continue;

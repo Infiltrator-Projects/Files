@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "storage.hpp"
+#include <new>
 namespace files {
 using namespace os;
 View describe(long status) {
@@ -461,6 +462,65 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
     }
     return progress.observed.conflicts ? -EEXIST : 0;
 }
+// An existing destination directory keeps its identity and metadata.
+// Only absent subtrees become publications. Colliding leaves are rejected
+// before the first publication, including links to directories.
+long merge_tree(const Source &source, View destination, const Info &to, Request &items, Plan *plans,
+                Channel &job, unsigned depth) {
+    if (depth >= 64) return -ELOOP;
+    Directory inputs(directory(source.path));
+    auto outputs = directory(destination);
+    if (!inputs.fd || !outputs) return -EACCES;
+    if (!same_dir(inputs.fd.n, source.id) || !same_dir(outputs.n, to)) return -ESTALE;
+    View child;
+    while (inputs.next(child)) {
+        if (job.cancelled()) return -ECANCELED;
+        Name name(child);
+        Source next;
+        next.path = join(source.path, name);
+        auto target = join(destination, name);
+        if (next.path.empty() || target.empty()) return -ENAMETOOLONG;
+        Info other{};
+        if (info(inputs.fd.n, name.c(), next.id)) return -ESTALE;
+        if (next.id.st_dev != source.id.st_dev) return -EXDEV;
+        long rc = info(outputs.n, name.c(), other);
+        if (!rc) {
+            if (!(folder(next.id) && folder(other))) return -EEXIST;
+            if (to.st_dev != other.st_dev) return -EXDEV;
+            rc = merge_tree(next, target, other, items, plans, job, depth + 1);
+            if (rc) return rc;
+        } else {
+            if (rc != -ENOENT) return rc;
+            if (items.count >= batch_limit) return -E2BIG;
+            auto &p = plans[items.count];
+            p = {};
+            p.directory_id = to;
+            p.output = target;
+            items.items[items.count++] = next;
+        }
+    }
+    Info end{};
+    if (inputs.error) return inputs.error;
+    return inspect(inputs.fd.n, end) && stable(end, source.id) && inspect(outputs.n, end) &&
+                   stable(end, to)
+               ? 0
+               : -ESTALE;
+}
+long plan_merge(const Request &r, Request &items, Plan *plans, Channel &job) {
+    if (r.op != Op::Copy || r.count != 1 || !folder(r.items[0].id)) return -EINVAL;
+    auto &s = r.items[0];
+    Info before{}, to{};
+    auto destination = join(r.destination, base(s.path));
+    auto from = directory(s.path), out = directory(destination);
+    if (!from || !out || !inspect(from.n, before) || !stable(before, s.id) || !inspect(out.n, to))
+        return -ESTALE;
+    if (r.confirmed.conflicts && (!r.confirmed.present[0] || !stable(to, r.confirmed.entries[0]) ||
+                                  !same_dir(directory(r.destination).n, r.confirmed.directory)))
+        return -ESTALE;
+    if (check_parent(out.n, before) || check_parent(from.n, to)) return -EINVAL;
+    items.op = Op::Copy;
+    return merge_tree(s, destination, to, items, plans, job, 0);
+}
 Path trash_info(View path) {
     Name n(base(path));
     n.add(".trashinfo");
@@ -688,7 +748,7 @@ long preview_rename(const Request &request, Text<32768> &out) {
     }
     return 0;
 }
-Outcome perform(const Request &request, Channel &progress) {
+Outcome perform(const Request &input, Channel &progress) {
     Outcome result;
     Journal journal;
     Map memory(sizeof(Plan) * batch_limit);
@@ -697,7 +757,20 @@ Outcome perform(const Request &request, Channel &progress) {
         return result;
     }
     auto plans = reinterpret_cast<Plan *>(memory.p);
-    result.error = plan_all(request, plans, progress);
+    Map expanded;
+    const Request *selected = &input;
+    if (input.conflict == Conflict::Merge) {
+        if (!expanded.get(sizeof(Request))) {
+            result.error = -ENOMEM;
+            return result;
+        }
+        auto &items = *::new (expanded.p) Request{};
+        result.error = plan_merge(input, items, plans, progress);
+        selected = &items;
+    } else
+        result.error = plan_all(input, plans, progress);
+    const Request &request = *selected;
+    __atomic_store_n(&progress.planned, request.count, __ATOMIC_RELEASE);
     if (result.error) return result;
     if (!journal.open()) {
         result.error = -EBUSY;
@@ -705,6 +778,7 @@ Outcome perform(const Request &request, Channel &progress) {
     }
     Buffers buffer;
     for (unsigned index = 0; index < request.count; index++) {
+        result.next = index;
         const auto &p = plans[index];
         if (p.skip) {
             ++result.skipped;

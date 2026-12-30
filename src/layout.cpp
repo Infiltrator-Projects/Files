@@ -244,7 +244,25 @@ void Browser::paint() {
             row++;
         };
         for (int i = 0; i < 7; i++)
-            place(places[i], special[i], place_hit + i);
+            if (visible[i]) place(places[i], special[i], place_hit + i);
+        bool heading = false;
+        for (unsigned i = 0; i < volumes.count && row < s.h - 5; i++) {
+            auto &v = volumes.rows[i];
+            if (v.root.view() == "/" || v.root.view() == special[5].view()) continue;
+            if (!heading) {
+                s.draw(2, ++row, "MOUNTED", P::Hint);
+                ++row;
+                heading = true;
+            }
+            Line label;
+            if (v.read_only) label.add("RO ");
+            if (v.remote)
+                label.add("Net ");
+            else if (v.removable)
+                label.add("Rem ");
+            label.add(v.label);
+            place(label, v.root, volume_hit + int(i));
+        }
         if (state.pinned && row < s.h - 5) {
             s.draw(2, ++row, "BOOKMARKS", P::Hint);
             row++;
@@ -272,11 +290,12 @@ void Browser::paint() {
     auto &l = list();
     Line details;
     if (worker) {
+        auto planned = __atomic_load_n(&channel->planned, __ATOMIC_ACQUIRE);
         details.add(inspecting ? View("Inspecting") : verbs[unsigned(work.op)])
             .add("    ")
             .number(__atomic_load_n(&channel->completed, __ATOMIC_ACQUIRE))
             .ch('/')
-            .number(work.count)
+            .number(planned ? planned : work.count)
             .add("    ")
             .add(summary(__atomic_load_n(&channel->bytes, __ATOMIC_RELAXED)))
             .add(__atomic_load_n(&channel->paused, __ATOMIC_ACQUIRE) ? "    Paused   Space resumes"
