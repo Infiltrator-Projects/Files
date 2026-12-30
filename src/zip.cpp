@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "storage.hpp"
 #include "compressed.hpp"
+#include "seven.hpp"
 
 namespace files {
 using namespace os;
@@ -482,7 +483,7 @@ long unpack_zip(Map &m, int root, Text<32768> *listing, Channel &channel, Select
             return -EBADMSG;
         unsigned attrs = (u32(c + 38) >> 16) & 0170000;
         if (!safe(name) || (attrs && attrs != 0100000 && attrs != 0040000) ||
-            (method != 0 && method != 8 && method != 12 && method != 14) ||
+            (method != 0 && method != 8 && method != 12 && method != 14 && method != 93) ||
             (name.ends_with('/') && length) || length > max_file ||
             (total += length) > max_archive || local + 30 > start)
             return -EBADMSG;
@@ -510,9 +511,10 @@ long unpack_zip(Map &m, int root, Text<32768> *listing, Channel &channel, Select
             bool valid;
             if (method == 8)
                 valid = inflate({bytes, size_t(packed)}, decoded.p, size_t(length), channel);
-            else if (method == 12) {
+            else if (method == 12 || method == 93) {
                 size_t produced{};
-                valid = unpack_bzip(bytes, packed, decoded.p, length, produced, channel) &&
+                valid = (method == 12 ? unpack_bzip : unpack_zstd)(bytes, packed, decoded.p, length,
+                                                                   produced, channel) &&
                         produced == length;
             } else
                 valid = unpack_zip_lzma(bytes, packed, decoded.p, length, bool(flags & 2), channel);
@@ -548,16 +550,42 @@ long unpack(int fd, int root, Text<32768> *listing, Channel &channel, Selection 
         return -EINVAL;
     Map m(size_t(file.st_size));
     if (!m.p || !pread(fd, m.p, m.size, 0)) return -EIO;
+    if (!__builtin_memcmp(m.p, "7z\xbc\xaf\x27\x1c", 6)) {
+        if (existing || m.size < 32 || m.p[6] || checksum(m.p + 12, 20) != u32(m.p + 8))
+            return -EBADMSG;
+        auto offset = u64(m.p + 12), size = u64(m.p + 20);
+        if (offset > m.size - 32 || size != m.size - 32 - offset || size > max_index)
+            return -EBADMSG;
+        auto header = m.p + 32 + offset;
+        if (checksum(header, size) != u32(m.p + 28)) return -EBADMSG;
+        if (!size) return 0;
+        seven::Reader reader{m.p + 32, offset, max_archive, max_file};
+        auto rc = reader.walk({header, size}, listing != nullptr, channel,
+                              [&](View name, Byte *data, size_t length) -> long {
+                                  if (!safe(name)) return -EBADMSG;
+                                  if (listing)
+                                      member_line(*listing, name, length);
+                                  else if (selection.selected(name)) {
+                                      if (auto error = selection.extract(root, name, data, length))
+                                          return error;
+                                      channel.advance(length);
+                                  }
+                                  return 0;
+                              });
+        if (!rc && listing) totals(*listing, reader.entries, reader.expanded);
+        return rc;
+    }
     bool xz = !__builtin_memcmp(m.p,
                                 "\xfd"
                                 "7zXZ\0",
                                 6);
-    if (xz || !__builtin_memcmp(m.p, "BZh", 3)) {
+    bool zstd = u32(m.p) == 0xfd2fb528 || (u32(m.p) & ~15u) == 0x184d2a50;
+    if (xz || zstd || !__builtin_memcmp(m.p, "BZh", 3)) {
         if (existing) return -EOPNOTSUPP;
         Map output(max_container);
         if (!output.p) return -ENOMEM;
         size_t length = 0;
-        auto decoder = xz ? unpack_xz : unpack_bzip;
+        auto decoder = xz ? unpack_xz : zstd ? unpack_zstd : unpack_bzip;
         if (!decoder(m.p, m.size, output.p, output.size, length, channel))
             return channel.cancelled() ? -ECANCELED : -EBADMSG;
         return tar(output.p, length, root, listing, channel, selection);
@@ -591,7 +619,7 @@ struct TarWriter {
         if (!relative.empty()) {
             auto size = folder(s) ? U64(0) : U64(s.st_size);
             auto padded = (size + 511) & ~U64(511);
-            if (size > max_file || written + 512 + padded + 1024 > max_archive ||
+            if (size > max_file || written + 512 + padded + 1024 > max_container ||
                 ++count > max_entries || !safe(relative))
                 return -E2BIG;
             Byte h[512]{};

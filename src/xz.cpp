@@ -237,6 +237,7 @@ struct Dictionary {
             if (!control) return !source.left && used == capacity;
             if (control == 1 || control >= 224) {
                 origin = used;
+                need_state = true;
                 need_dictionary = false;
                 need_properties = true;
             }
@@ -249,8 +250,9 @@ struct Dictionary {
                 __builtin_memcpy(out + used, source.data, size);
                 source.data += size;
                 source.left -= size;
+                // LZMA2 control 2 copies bytes without disturbing a live
+                // probability model. A new dictionary still needs properties.
                 used += size;
-                need_state = true;
                 continue;
             }
             size_t packed = source.big16() + 1;
@@ -333,6 +335,28 @@ bool unpack_zip_lzma(const Byte *source, size_t bytes, Byte *out, size_t length,
     return decoder.chunk({source + 9, bytes - 9}, length, marker);
 }
 
+bool unpack_raw_lzma(const Byte *source, size_t bytes, Byte *out, size_t length, const Byte *props,
+                     size_t count, const Channel &channel) {
+    if (count == 1) {
+        unsigned property = props[0];
+        if (property > 40) return false;
+        size_t bound =
+            property == 40 ? 0xffffffffu : size_t(2 + (property & 1)) << (11 + property / 2);
+        Dictionary decoder(out, length, bound, channel);
+        return decoder.decode({source, bytes});
+    }
+    if (count != 5) return false;
+    size_t bound = 0;
+    for (unsigned i = 5; i > 1; --i) bound = bound * 256 + props[i - 1];
+    for (bool marker : {false, true}) {
+        Dictionary decoder(out, length, max<size_t>(bound, 4096), channel);
+        if (!decoder.properties(props[0])) return false;
+        decoder.reset();
+        if (decoder.chunk({source, bytes}, length, marker)) return true;
+        if (channel.cancelled()) return false;
+    }
+    return false;
+}
 bool unpack_xz(const Byte *source, size_t bytes, Byte *out, size_t capacity, size_t &used,
                const Channel &channel) {
     used = 0;

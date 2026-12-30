@@ -176,6 +176,7 @@ test "$(wc -l <"$root/main.log")" -eq 34
 echo "Both implementations passed all 34 shared cases"
 cat "$root/main.log"
 python3 tests/archives.py "$root/original" "$candidate"
+python3 tests/extended_archives.py "$candidate" "$root/original"
 python3 tests/benchmark.py "$root/original" "$candidate"
 for binary in "$build/files" "$candidate"; do
     printf '%s bytes, %s direct shared libraries, %s\n' "$(stat -c %s "$binary")" "$(readelf -dW "$binary" |awk '/NEEDED/{n++}END{print n+0}')" "$binary"

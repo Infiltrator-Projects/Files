@@ -44,6 +44,8 @@ View mime_type(View name) {
         {"ods", "application/vnd.oasis.opendocument.spreadsheet"},
         {"docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
         {"xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"},
+        {"7z", "application/x-7z-compressed"},
+        {"zst zstd", "application/zstd"},
         {"zip", "application/zip"},
         {"tar", "application/x-tar"},
         {"gz tgz", "application/gzip"},
@@ -122,6 +124,10 @@ long identify(int fd, const Source &file, FilePolicy &policy, bool sample) {
         t = "application/zip";
     else if (raw.starts_with("\037\213"))
         t = "application/gzip";
+    else if (raw.starts_with("7z\xbc\xaf\x27\x1c"))
+        t = "application/x-7z-compressed";
+    else if (raw.starts_with("\x28\xb5\x2f\xfd"))
+        t = "application/zstd";
     else if (raw.starts_with("BZh"))
         t = "application/x-bzip2";
     else if (raw.starts_with(View("\xfd"

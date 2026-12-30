@@ -103,7 +103,7 @@ int command(int argc, char **argv) {
               "  --list [PATH] [--all]       Browse a folder\n"
               "  --properties PATH            Inspect file type, origin and ACLs\n"
               "  --file acl | default-acl PATH RULES\n"
-              "  --archive-list ARCHIVE      Inspect ZIP, TAR or TAR.GZ\n"
+              "  --archive-list ARCHIVE      Inspect ZIP, 7z or compressed TAR\n"
               "  --thumbnail IMAGE           Write a PPM thumbnail to stdout\n"
               "  --providers | --provider-add 1:preview:ID:SUFFIX:png|bmp|jpeg|mjpeg|odf|ooxml\n"
               "  --provider-enable ID | --provider-disable ID | --provider-remove "

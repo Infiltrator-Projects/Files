@@ -9,6 +9,10 @@ bool unpack_bzip(const Byte *source, size_t bytes, Byte *out, size_t capacity, s
                  const Channel &channel);
 bool unpack_zip_lzma(const Byte *source, size_t bytes, Byte *out, size_t length, bool marker,
                      const Channel &channel);
+bool unpack_raw_lzma(const Byte *source, size_t bytes, Byte *out, size_t length,
+                     const Byte *properties, size_t count, const Channel &channel);
+bool unpack_zstd(const Byte *input, size_t bytes, Byte *out, size_t capacity, size_t &used,
+                 const Channel &job);
 bool unpack_xz(const Byte *source, size_t bytes, Byte *out, size_t capacity, size_t &used,
                const Channel &channel);
 } // namespace files
