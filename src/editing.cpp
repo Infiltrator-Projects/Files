@@ -96,7 +96,7 @@ void Browser::paint_field(int x, int y, int width) {
     screen.bar(x, y, width, Paint::Field);
     size_t first = caret;
     int before = 0;
-    while (first && before < width - 2) {
+    while (first && before < width - 3) {
         first = previous_code(input, first);
         ++before;
     }

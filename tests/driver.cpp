@@ -78,6 +78,10 @@ int interaction(int argc, char **argv) {
     auto modified = os::open(preview.path, O_WRONLY | O_TRUNC);
     expect(modified && apps.launch(0, false) == -ESTALE, "changed source refused");
     modified.reset();
+    expect(open_terminal(location, &preview.id) == -ESTALE, "terminal rejects changed folder");
+    expect(open_terminal("relative") == -EINVAL, "terminal rejects relative location");
+    expect(!open_terminal(location) && os::cwd().view() == cwd.view(),
+           "terminal uses separate working directory");
     expect(app.path() == location.view(), "initial path");
     auto press = [&](int k) {
         app.input_event({k});
@@ -104,6 +108,12 @@ int interaction(int argc, char **argv) {
     press(ctrl('t') | shift);
     expect(app.state.count == 2 && app.path() == location.view(), "reopen");
     press(ctrl('w'));
+    press(F7);
+    expect(app.inline_editor, "inline create");
+    app.input_event({'x'});
+    press(Esc);
+    os::Info cancelled{};
+    expect(os::stat(join(location, "x"), cancelled) == -ENOENT, "cancelled draft never published");
     press(F7);
     enter(app, "alpha");
     expect(app.list().select("alpha"), "new folder selected");
@@ -147,6 +157,17 @@ int interaction(int argc, char **argv) {
     press(ctrl('3'));
     press(ctrl('1'));
     expect(app.list().select("item10"), "sorted selection");
+    for (int mode : {ctrl('1'), ctrl('2'), ctrl('3')}) {
+        press(mode);
+        expect(app.list().select("item10"), "selection for inline editor");
+        press(F2);
+        expect(app.inline_editor && app.anchor == 0 && app.caret == 6, "inline rename");
+        app.input_event({'x'});
+        press(Esc);
+        expect(app.list().select("item10") && !app.list().select("x"), "cancel inline rename");
+    }
+    press(ctrl('1'));
+    expect(app.list().select("item10"), "rename after cancellation");
     press(F2);
     press(ctrl('u'));
     enter(app, "newname");

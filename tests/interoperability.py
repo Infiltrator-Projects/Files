@@ -33,6 +33,10 @@ with tempfile.TemporaryDirectory(dir=os.getcwd()) as root:
   run('--file','extract','fail.zip','test',rc=1)
   assert not Path('test/fail').exists() and not Path('test/escape').exists() and not list(Path('test').glob('.files-*'))
  print('Passed 20 independent DEFLATE inputs, ZIP reader interoperability and 7 rejected archives',flush=True)
+ with zipfile.ZipFile('many.zip','w') as f:
+  for i in range(500):f.writestr(str(i)+'x'*170,b'x')
+ report=subprocess.check_output([exe,"--archive-list","many.zip"])
+ assert report.count(b"[Additional paths omitted]")==1 and b"Members    500" in report and b"Expanded bytes    500" in report
  import tarfile, io
  for ext, mode in (("tar","w"), ("tar.gz","w:gz")):
   name = "data-"+ext.replace(".","-")

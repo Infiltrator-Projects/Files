@@ -139,7 +139,7 @@ long set_default(View mime, View id) {
 }
 // Launch only at the user's request. All arguments are separate byte strings.
 // A close-on-exec status pipe reports failure without blocking on the new app.
-long spawn(const char *program, const char *const *args) {
+long spawn(const char *program, const char *const *args, int cwd = -1) {
     int ends[2];
     auto rc = sys(__NR_pipe2, ends, O_CLOEXEC);
     if (rc) return rc;
@@ -150,7 +150,8 @@ long spawn(const char *program, const char *const *args) {
         rx.reset();
         auto next = sys(__NR_fork);
         if (next > 0) quit(0);
-        long err = next < 0 ? next : sys(__NR_execve, program, args, environment);
+        long err = next < 0 ? next : cwd >= 0 ? sys(__NR_fchdir, cwd) : 0;
+        if (!err) err = sys(__NR_execve, program, args, environment);
         write(tx.n, &err, sizeof err);
         quit(1);
     }
@@ -172,6 +173,22 @@ bool desktop_id(View id) {
     return true;
 }
 } // namespace
+long open_terminal(View path, const Info *selected) {
+    // Never interpolate a directory into a command. Change directory on the
+    // verified descriptor in the child only, then start the selected terminal.
+    auto terminal = env("TERMINAL");
+    if (terminal.empty()) terminal = "/usr/bin/x-terminal-emulator";
+    Path program(terminal), target(path);
+    if (!program.good || !target.good || !terminal.starts_with('/') || !path.starts_with('/'))
+        return -EINVAL;
+    auto at = os::open(path, O_PATH | O_DIRECTORY);
+    if (!at) return at.n;
+    Info actual{};
+    if (!inspect(at.n, actual) || !folder(actual) || (selected && !same(*selected, actual)))
+        return -ESTALE;
+    const char *args[] = {program.c(), nullptr};
+    return spawn(program.c(), args, at.n);
+}
 long new_window(View path) {
     if (env("DISPLAY").empty()) return -EOPNOTSUPP;
     Path p(path);

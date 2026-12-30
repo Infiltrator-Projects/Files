@@ -50,7 +50,18 @@ void Browser::draw_list(unsigned side, int left, int width) {
         s.draw(left + 2, 5, "Name", P::Hint, ctrl('4'));
         if (p.mode == ViewMode::Details) fields(left, 5, width, nullptr, {}, P::Hint, 0);
     }
+    // Reserve a provisional row until the final name is accepted. Cancelling
+    // this editor never leaves an empty placeholder on the filesystem.
+    bool draft = active && width >= 18 &&
+                 (dialog == Dialog::Folder || dialog == Dialog::Empty ||
+                  (dialog == Dialog::Rename && work.op == Op::Template));
+    if (draft) {
+        s.draw(left + 1, 6, dialog == Dialog::Folder ? "/ " : "+ ", P::Focus);
+        paint_field(left + 4, 6, width - 5);
+        inline_editor = true;
+    }
     if (!l.size) {
+        if (draft) return;
         auto msg = l.loading          ? "Reading folder..."
                    : l.error          ? describe(l.error)
                    : p.filter.empty() ? "This folder is empty"
@@ -61,7 +72,7 @@ void Browser::draw_list(unsigned side, int left, int width) {
     int cols =
         p.mode == ViewMode::Details ? 1 : max(1, width / (p.mode == ViewMode::Icons ? 22 : 32));
     int lines = p.mode == ViewMode::Icons ? 3 + int(state.density) : int(state.density);
-    int rows = max(1, (s.h - 9) / lines);
+    int rows = max(1, (s.h - 9 - int(draft)) / lines);
     if (active) {
         page = rows * cols;
         columns = cols;
@@ -76,7 +87,8 @@ void Browser::draw_list(unsigned side, int left, int width) {
     for (int j = 0; j < rows * cols; j++) {
         unsigned i = l.first + unsigned(j);
         if (i >= l.size) break;
-        int x = left + (j % cols) * (width / cols), y = 6 + (j / cols) * lines, w = width / cols;
+        int x = left + (j % cols) * (width / cols), y = 6 + int(draft) + (j / cols) * lines,
+            w = width / cols;
         auto &e = l.item(i);
         auto &f = e.id;
         View name = l.name(i);
@@ -96,13 +108,20 @@ void Browser::draw_list(unsigned side, int left, int width) {
         }
         auto safe_name = printable_path(name);
         name = safe_name.view();
+        bool rename = active && dialog == Dialog::Rename && work.op == Op::Rename &&
+                      work.count == 1 && os::same(f, work.items[0].id) &&
+                      l.full(i).view() == work.items[0].path.view();
         if (p.mode == ViewMode::Icons) {
             s.draw(x + 2, y + 1,
                    os::folder(f) ? "[ Folder ]"
                    : os::link(f) ? "[ Link ]"
                                  : kind,
                    selected || e.marked ? paint : P::Accent, hit, w - 4);
-            s.draw(x + 2, y + lines - 2, name, paint, hit, w - 4);
+            if (rename && w >= 14) {
+                paint_field(x + 1, y + lines - 2, w - 2);
+                inline_editor = true;
+            } else
+                s.draw(x + 2, y + lines - 2, name, paint, hit, w - 4);
             if (dialog == Dialog::None && os::regular(f) && s.graphical) {
                 auto entry = l.full(i);
                 if (image_allowed(entry)) {
@@ -124,7 +143,11 @@ void Browser::draw_list(unsigned side, int left, int width) {
                    paint, hit);
             auto dim = (selected || e.marked) ? paint : P::Muted;
             int visible_width = p.mode == ViewMode::Details ? fields(x, y, w, &e, kind, dim, hit) : w;
-            s.draw(x + 4, y, name, paint, hit, visible_width - 5);
+            if (rename && w >= 18) {
+                paint_field(x + 4, y, w - 5);
+                inline_editor = true;
+            } else
+                s.draw(x + 4, y, name, paint, hit, visible_width - 5);
         }
     }
 }
@@ -188,6 +211,7 @@ void Browser::paint() {
     last_paint = os::now();
     auto &s = screen;
     s.used = 0;
+    inline_editor = false;
     ++images.frame;
     s.theme = infiltratr_theme_resolve(InfiltratrThemeMode(state.appearance),
                                        os::env("COLORFGBG").ends_with(";0"));
@@ -319,6 +343,12 @@ void Browser::paint() {
     s.draw(2, s.h - 1,
            "F1 Help    F2 Rename    F3 Preview    F4 Search    F6 Move    F8 Trash    F12 Actions",
            P::Field, 0, s.w - 4);
-    if (dialog != Dialog::None) draw_dialog();
+    if (inline_editor) {
+        s.bar(0, s.h - 1, s.w, P::Field);
+        s.draw(2, s.h - 1, title, P::Focus, 0, s.w - 32);
+        s.draw(s.w - 28, s.h - 1, " Esc Cancel ", P::Hint, Esc);
+        s.draw(s.w - 14, s.h - 1, " Enter Apply ", P::Bar, Enter);
+    } else if (dialog != Dialog::None)
+        draw_dialog();
 }
 } // namespace files

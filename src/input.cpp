@@ -14,6 +14,8 @@ struct Choice {
 constexpr Choice actions_list[] = {
     {ctrl('o'), "Open with                       Ctrl+O"},
     {meta('w'), "New window here                 Alt+W"},
+    {meta('e'), "Terminal here                   Alt+E"},
+    {meta('e') | shift, "Terminal in selected folder     Alt+Shift+E"},
     {ctrl('w') | shift, "Open folder in new window       Ctrl+Shift+W"},
     {meta('h'), "Hash or calculate folder size   Alt+H"},
     {meta('v'), "Verify SHA-256                  Alt+V"},
@@ -525,6 +527,20 @@ void Browser::input_event(Event event) {
     }
     if (k == ctrl('o')) {
         open_file(true);
+        return;
+    }
+    if (k == meta('e') || k == (meta('e') | shift)) {
+        bool selected = (k & shift) != 0;
+        if (selected && (!l.size || !folder(l.item(l.cursor).id))) {
+            notice("Select a folder.");
+            return;
+        }
+        long rc =
+            selected ? open_terminal(l.full(l.cursor), &l.item(l.cursor).id) : open_terminal(path());
+        if (rc)
+            notice(rc == -ENOENT ? View("Folder or terminal not found. Set TERMINAL to an absolute "
+                                        "executable path.")
+                                 : describe(rc));
         return;
     }
     if (k == meta('w') || k == (ctrl('w') | shift)) {

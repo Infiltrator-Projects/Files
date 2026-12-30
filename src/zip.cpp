@@ -185,14 +185,15 @@ long extract_member(int root, View path, Byte *bytes, size_t length) {
     return 0;
 }
 void member_line(Text<32768> &report, View name, U64 n) {
-    if (report.used >= 31500) return;
+    constexpr View omitted = "[Additional paths omitted]\n";
+    if (report.view().ends_with(omitted)) return;
     Text<16384> line;
     encode(line, name);
     line.add("    ").number(n).add(" bytes\n");
     if (line.good && report.used + line.used < 31500)
         report.add(line);
     else
-        report.add("[Additional paths omitted]\n");
+        report.add(omitted);
 }
 void totals(Text<32768> &report, unsigned count, U64 bytes) {
     report.add("\nMembers    ").number(count).add("\nExpanded bytes    ").number(bytes).ch('\n');
