@@ -16,30 +16,30 @@ def run(*args, code=0):
         raise AssertionError((args, proc.returncode, proc.stderr[:500]))
     return proc
 
-def transfer(action):
+def transfer(action, operation='copy', sink=Path('sink')):
     # Stop only this test's own child, after it has entered the private stage.
     start = time.monotonic()
-    proc = subprocess.Popen([exe, '--file', 'copy', 'source', 'sink'],
+    proc = subprocess.Popen([exe, '--file', operation, 'source', sink],
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
-        while not list(Path('sink').glob('.files-*')):
+        while not list(sink.glob('.files-*')):
             if time.monotonic() - start > 10 or proc.poll() is not None:
                 raise AssertionError('staging window missed')
             time.sleep(0.0002)
         proc.send_signal(signal.SIGSTOP)
         _, status = os.waitpid(proc.pid, os.WUNTRACED)
         assert os.WIFSTOPPED(status)
-        assert not Path('sink/source').exists()
+        assert not (sink/'source').exists()
         if action == 'kill':
             proc.kill()
             proc.communicate(timeout=10)
             assert proc.returncode == -signal.SIGKILL
             pending = run('--pending', code=2).stdout
-            assert b'\tcopy\t' in pending and b'/sink/source' in pending
-            stage, = Path('sink').glob('.files-*')
+            assert b'\t'+operation.encode()+b'\t' in pending and os.fsencode((sink/'source').absolute()) in pending
+            stage, = sink.glob('.files-*')
             assert b'check='+os.fsencode(stage.absolute()) in pending
             assert run('--pending', code=2).stdout == pending
-            assert not Path('sink/source').exists()
+            assert not (sink/'source').exists()
         else:
             old = Path(action)
             old.rename('held')
@@ -52,7 +52,7 @@ def transfer(action):
             assert not any(Path('sink').iterdir())
             run('--pending')
         assert len(list(Path('source').iterdir())) == 512
-        print('Passed staged copy with', action, 'interruption', flush=True)
+        print('Passed staged', operation, 'with', action, 'interruption', flush=True)
     finally:
         if proc.poll() is None:
             proc.kill()
@@ -106,3 +106,11 @@ with tempfile.TemporaryDirectory(dir=os.getcwd()) as root:
         print('Passed 100001-entry bounded listing', flush=True)
     for scenario in ('source', 'sink', 'kill'):
         transfer(scenario)
+
+    for temp in ('/dev/shm','/tmp'):
+        if Path(temp).is_dir() and Path(temp).stat().st_dev != Path.cwd().stat().st_dev:
+            with tempfile.TemporaryDirectory(dir=temp) as other:
+                transfer('kill','move',Path(other))
+            break
+    else:
+        raise AssertionError("Need a second device for interrupted cross-volume move")

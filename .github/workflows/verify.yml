@@ -81,6 +81,9 @@ jobs:
         run: |
           sudo apt-get install -y --no-install-recommends rclone fuse3
           python3 tests/webdav.py build/portable/files
+      - name: Lose the backing device during a read and during a write
+        run: |
+          sudo env RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" unshare --mount --propagation private python3 tests/media_faults.py build/portable/files "$(id -u)" "$(id -g)"
   comparison:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

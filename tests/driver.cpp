@@ -3,6 +3,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <new>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
 // Hosted test and PGO harness only. This object never enters /Programs/files.
 extern "C" {
 [[gnu::used, gnu::externally_visible]] uintptr_t __stack_chk_guard = 0x5a531a71u;
@@ -538,6 +540,92 @@ int interaction(int argc, char **argv) {
     expect(!app.waiting && !app.worker && !os::stat(join(app.path(), "queue-one"), guarded) &&
                !os::stat(join(app.path(), "queue-two"), guarded),
            "serial queue completion");
+    {
+        auto &work = app.work;
+        ::new (&work) Request{};
+        work.op = Op::Copy;
+        work.count = 2;
+        work.destination = join(cwd, "retry-target");
+        expect(work.items[0].capture(join(cwd, "retry-file")) &&
+                   work.items[1].capture(join(cwd, "retry-folder")),
+               "retry sources");
+        app.start();
+        settle(app);
+        auto original_copy = join(work.destination, "retry-file");
+        os::Info completed{}, unchanged{};
+        expect(app.dialog == Dialog::Retry && app.channel->result.next == 1 &&
+                   app.channel->result.completed == 1 && app.channel->result.error == -EOPNOTSUPP &&
+                   !os::stat(original_copy, completed),
+               "retry cursor after one completed copy");
+        expect(!os::sys(__NR_unlinkat, AT_FDCWD, "retry-folder/nested/unhandled", 0),
+               "remove transient obstacle");
+        press('r');
+        expect(!app.channel->result.error && app.channel->result.completed == 1 &&
+                   !os::stat(original_copy, unchanged) && os::same(completed, unchanged) &&
+                   !os::stat(join(work.destination, "retry-folder"), unchanged),
+               "retry preserved completed inode");
+        ::new (&work) Request{};
+        work.op = Op::Delete;
+        work.count = 1;
+        expect(work.items[0].capture(join(cwd, "remove-target")), "large removal");
+        app.start();
+        expect(app.worker > 0, "deletion worker");
+        auto end = os::now() + 15000;
+        while (!__atomic_load_n(&app.channel->removed, __ATOMIC_ACQUIRE) &&
+               !__atomic_load_n(&app.channel->ready, __ATOMIC_ACQUIRE) && os::now() < end)
+            os::sys(__NR_sched_yield);
+        app.input_event({Esc});
+        settle(app);
+        const auto &result = app.channel->result;
+        expect(result.error == -ECANCELED && result.removed > 0 && result.removed < 4096 &&
+                   !result.retained.empty() && match(app.body, result.retained) &&
+                   os::stat(join(cwd, "remove-target"), unchanged) == -ENOENT,
+               "cancel mid-deletion and retain path");
+        os::Directory leftovers(os::directory(result.retained));
+        View file;
+        U64 remaining = 0;
+        while (leftovers.next(file)) ++remaining;
+        expect(!leftovers.error && result.removed + remaining == 4096, "exact remaining count");
+        press(Esc);
+        std::puts(
+            "Passed retry of second item, mid-tree cancellation, exact recovery path and counts");
+        // Deny exactly renameat2 in a disposable test child. No production
+        // feature flags or fallback copies are involved.
+        auto child = os::sys(__NR_fork);
+        expect(child >= 0, "capability child");
+        if (!child) {
+            sock_filter filter[] = {BPF_STMT(BPF_LD | BPF_W | BPF_ABS, 0),
+                                    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, __NR_renameat2, 0, 1),
+                                    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | EOPNOTSUPP),
+                                    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW)};
+            sock_fprog program{4, filter};
+            if (os::sys(__NR_prctl, 38, 1, 0, 0, 0) ||
+                os::sys(__NR_prctl, 22, SECCOMP_MODE_FILTER, &program, 0, 0))
+                os::quit(2);
+            ::new (&work) Request{};
+            work.op = Op::Rename;
+            work.count = 1;
+            auto folder = join(cwd, "unsupported");
+            if (!work.items[0].capture(join(folder, "file"))) os::quit(3);
+            work.destination = join(folder, "other");
+            Channel progress{};
+            auto outcome = perform(work, progress);
+            if (outcome.error != -EOPNOTSUPP || outcome.published || !outcome.retained.empty())
+                os::quit(4);
+            os::Directory view(os::directory(folder));
+            View name;
+            if (!view.next(name) || name != "file" || view.next(name) || view.error) os::quit(5);
+            if (os::stat(work.items[0].path, unchanged) || !os::stable(unchanged, work.items[0].id))
+                os::quit(6);
+            os::quit(0);
+        }
+        int code{};
+        expect(os::sys(__NR_wait4, child, &code, 0, 0) == child && !code,
+               "no-clobber unsupported is a clean refusal");
+        std::puts(
+            "Passed unavailable atomic rename, preserved source and no hidden staging remnants");
+        ::new (&work) Request{};
+    }
     // Close while the worker owns the transfer. The event loop must still
     // wait for completion and leave a closed, inspectable journal.
     press(TabKey);

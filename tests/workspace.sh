@@ -5,7 +5,11 @@ driver=$(realpath "$1")
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 cd "$root"
-mkdir source
+mkdir source retry-target retry-folder retry-folder/nested remove-target unsupported
+printf 'first' >retry-file
+mkfifo retry-folder/nested/unhandled
+touch remove-target/leaf{1..4096}
+printf 'original' >unsupported/file
 export HOME="$root" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_DATA_HOME="$root/data"
 mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME/applications"
 printf '[Default Applications]\ntext/plain=fixture.desktop;\n' >"$XDG_CONFIG_HOME/mimeapps.list"
