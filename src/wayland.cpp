@@ -268,6 +268,20 @@ Event Wayland::key(unsigned code) {
             break;
         }
     if (value) return {value | modifiers};
+    if (code < 256) {
+        auto values = symbols[code][group < 4 && symbols[code][group][0] ? group : 0];
+        if (values[0]) {
+            if (modifiers & (control | alt)) {
+                if (values[0] < 127) return {int(values[0]) | modifiers};
+            } else {
+                bool upper_case =
+                    bool(modifiers & shift) ^ (caps && values[0] >= 'a' && values[0] <= 'z');
+                auto selected = values[(level_three ? 2 : 0) + unsigned(upper_case)];
+                if (!selected) selected = values[0];
+                return selected < 127 ? Event{int(selected)} : Event{Typed, 0, 0, 0, selected};
+            }
+        }
+    }
     constexpr View normal = "  1234567890-=  qwertyuiop[]  asdfghjkl;'\x60 \\zxcvbnm,./ *  ";
     constexpr View upper = "  !@#$%^&*()_+  QWERTYUIOP{}  ASDFGHJKL:\"~ |ZXCVBNM<>? *  ";
     if (code >= normal.size() || code < 2 || (normal[code] == ' ' && code != 57)) return {};
@@ -275,6 +289,68 @@ Event Wayland::key(unsigned code) {
     if (modifiers & (alt | control)) return {int(unshift) | modifiers};
     bool use_shift = bool(modifiers & shift) ^ (caps && unshift >= 'a' && unshift <= 'z');
     return {int(use_shift ? shifted : unshift)};
+}
+// A drag offers an opaque, single-use tag. Tab state stays in this process.
+// Only the window router can match the tag to a currently dragged tab.
+bool Wayland::begin_tab_drag() {
+    if (!native || !device || drag_source || !button_serial) return false;
+    U64 a = os::random(), b = os::random();
+    if (!a || !b) return false;
+    drag_token.assign("application/x-files-tab-").number(a, 16, 16).number(b, 16, 16);
+    drag_timeout = now() + 60000;
+    drag_source = allocate();
+    bool ok = send(manager, 0, drag_source) && string(drag_source, 0, drag_token) &&
+              send(device, 0, drag_source, surface, 0, button_serial);
+    button_serial = 0;
+    if (!ok) finish_tab_drag();
+    return ok;
+}
+void Wayland::finish_tab_drag() {
+    if (drag_source) send(drag_source, 1);
+    drag_source = 0;
+    drag_token.reset();
+}
+void Wayland::accept(U32 serial, View type) {
+    if (!drag_offer || type.empty() || type.size() > 255) return;
+    U32 words[66]{serial, U32(type.size() + 1)};
+    __builtin_memcpy(words + 2, type.data(), type.size());
+    message(drag_offer, 0, words, 2 + (words[1] + 3) / 4);
+}
+bool Wayland::request_data(U32 object, View mime, bool drop) {
+    int pipes[2];
+    if (transfer || !object || sys(__NR_pipe2, pipes, O_CLOEXEC)) return false;
+    transfer.reset(pipes[0]);
+    Fd sink(pipes[1]);
+    if (sys(__NR_fcntl, transfer.n, F_SETFL, O_NONBLOCK) || !string(object, 1, mime, &sink)) {
+        transfer.reset();
+        return false;
+    }
+    dropping = drop;
+    paste_timeout = now() + 5000;
+    clip->received.reset();
+    return true;
+}
+// The receiving window can be another client in this event loop. Never
+// block it while a clipboard payload is larger than the kernel pipe.
+void Wayland::send_data() {
+    while (outgoing && sent < sending.size && now() < send_timeout) {
+        // A disappearing clipboard reader must not terminate the window.
+        U64 mask = 1u << 12, previous{};
+        if (sys(__NR_rt_sigprocmask, 0, &mask, &previous, sizeof mask)) break;
+        auto n = sys(__NR_write, outgoing.n, sending.p + sent, sending.size - sent);
+        if (n == -EPIPE && !(previous & mask)) {
+            Time immediate{};
+            while (sys(__NR_rt_sigtimedwait, &mask, nullptr, &immediate, sizeof mask) == -EINTR) {
+            }
+        }
+        sys(__NR_rt_sigprocmask, 2, &previous, nullptr, sizeof mask);
+        if (n == -EAGAIN) return;
+        if (n == -EINTR) continue;
+        if (n <= 0) break;
+        sent += size_t(n);
+    }
+    outgoing.reset();
+    sending.release();
 }
 void Wayland::clipboard() {
     auto &c = *clip;
@@ -313,26 +389,18 @@ Event Wayland::next(int timeout, Surface &screen) {
         screen.resize(w / cw, h / ch);
         return {Redraw};
     }
+    if (drag_source && now() > drag_timeout) finish_tab_drag();
+    if (outgoing) send_data();
     clipboard();
     if (clip->request) {
         clip->request = false;
-        int pipes[2];
-        if (!device || !selection || (!clip->text_request && !has_uri && !has_gnome) ||
-            sys(__NR_pipe2, pipes, O_CLOEXEC))
+        if (!device || (!clip->text_request && !has_uri && !has_gnome) ||
+            !request_data(selection,
+                          clip->text_request ? View("text/plain;charset=utf-8")
+                          : has_gnome        ? native_mime
+                                             : file_mime,
+                          false))
             return {PasteFailed};
-        transfer.reset(pipes[0]);
-        Fd sink(pipes[1]);
-        if (sys(__NR_fcntl, transfer.n, F_SETFL, O_NONBLOCK) ||
-            !string(selection, 1,
-                    clip->text_request ? View("text/plain;charset=utf-8")
-                    : has_gnome        ? native_mime
-                                       : file_mime,
-                    &sink)) {
-            transfer.reset();
-            return {PasteFailed};
-        }
-        paste_timeout = now() + 3000;
-        clip->received.reset();
     }
     if (transfer) {
         char part_data[8192];
@@ -341,7 +409,12 @@ Event Wayland::next(int timeout, Surface &screen) {
             if (n == -EAGAIN && now() < paste_timeout) break;
             if (n <= 0) {
                 transfer.reset();
-                return {n || clip->received.empty() ? PasteFailed : Received};
+                if (n || clip->received.empty()) return {PasteFailed};
+                if (dropping) {
+                    if (!clip->allow_drop || clip->received.view().starts_with("cut\n")) return {};
+                    return {IncomingDrop};
+                }
+                return {Received};
             }
             if (!clip->received.add(View(part_data, n)).good) {
                 transfer.reset();
@@ -349,7 +422,12 @@ Event Wayland::next(int timeout, Surface &screen) {
             }
         }
     }
-    return read_event(timeout, screen);
+    auto next_event = read_event(timeout, screen);
+    if (!next_event.key && repeat_code && repeat_rate && now() >= repeat_at) {
+        repeat_at = now() + max(10u, 1000u / repeat_rate);
+        return key(repeat_code);
+    }
+    return next_event;
 }
 Event Wayland::read_event(int timeout, Surface &screen) {
     Poll poll{socket.n, 1, 0};
@@ -438,8 +516,21 @@ Event Wayland::read_event(int timeout, Surface &screen) {
             send(seat, 1, keyboard);
         }
     } else if (id == keyboard) {
-        if (!op) incoming.reset();
+        if (!op) {
+            auto length = get(1);
+            if (incoming && get(0) == 1 && length && length <= 1048576) {
+                Map text(length);
+                if (text.p && pread(incoming.n, text.p, length, 0))
+                    keymap({reinterpret_cast<const char *>(text.p), length});
+            }
+            incoming.reset();
+        }
+        if (op == 5) {
+            repeat_rate = min(100u, get(0));
+            repeat_delay = min(5000u, get(1));
+        }
         if (op == 1 || op == 2) {
+            repeat_code = 0;
             screen.active = op == 1;
             modifiers = 0;
             return {Redraw};
@@ -449,10 +540,23 @@ Event Wayland::read_event(int timeout, Surface &screen) {
             modifiers =
                 ((mods & 1) ? shift : 0) | ((mods & 4) ? control : 0) | ((mods & 8) ? alt : 0);
             caps = get(3) & 2;
+            level_three = mods & 128;
+            group = get(4);
         }
-        if (op == 3 && get(3)) {
+        if (op == 3) {
+            auto code = get(2);
+            if (!get(3)) {
+                if (repeat_code == code) repeat_code = 0;
+                return {};
+            }
             input_serial = get(0);
-            return key(get(2));
+            auto translated = key(code);
+            bool repeatable = (translated.key >= 32 && translated.key < 127) ||
+                              translated.key == Typed || translated.key == Back ||
+                              (code >= 102 && code <= 111);
+            repeat_code = repeatable && !(modifiers & (alt | control)) ? code : 0;
+            repeat_at = now() + repeat_delay;
+            return translated;
         }
     } else if (id == pointer) {
         if (op == 0 || op == 2) {
@@ -473,6 +577,7 @@ Event Wayland::read_event(int timeout, Surface &screen) {
                          : get(2) == 276 ? 9
                                          : 0;
             if (!button) return {};
+            if (button == 1) button_serial = get(3) ? input_serial : 0;
             if (get(3) && button == 1 && py < ch) {
                 if (px > w - 3 * cw) return {Close};
                 if (px > w - 7 * cw) {
@@ -494,42 +599,61 @@ Event Wayland::read_event(int timeout, Surface &screen) {
     } else if (id == device) {
         if (op == 0) {
             offer = get(0);
-            has_uri = has_gnome = false;
-        }
-        if (op == 5) {
+            offered_uri = offered_gnome = false;
+            offered_token.reset();
+        } else if (op == 5) {
             if (selection && selection != get(0)) send(selection, 2);
             selection = get(0);
+            has_uri = selection && selection == offer && offered_uri;
+            has_gnome = selection && selection == offer && offered_gnome;
             clip->owned = source && clip->owned;
-        }
-        if (op == 1 || op == 4) {
-            if (offer && offer != selection) {
-                send(offer, 2);
-                offer = 0;
+        } else if (op == 1) {
+            if (drag_offer && drag_offer != get(4)) send(drag_offer, 2);
+            drag_offer = get(4);
+            accepted_token.reset();
+            drop_uri = false;
+            if (!drag_offer || drag_offer != offer || get(1) != surface) return {};
+            if (!offered_token.empty()) {
+                accepted_token = offered_token;
+                accept(get(0), accepted_token);
+            } else if (offered_uri && clip->allow_drop && !transfer) {
+                drop_uri = true;
+                accept(get(0), file_mime);
             }
+        } else if (op == 3 && drag_offer) {
+            if (!accepted_token.empty()) return {WaylandTabDrop};
+            if (drop_uri && clip->allow_drop && !transfer)
+                request_data(drag_offer, file_mime, true);
+        } else if (op == 2 && drag_offer) {
+            send(drag_offer, 2);
+            drag_offer = 0;
+            accepted_token.reset();
+            drop_uri = false;
         }
     } else if (id == offer && op == 0) {
         auto mime = packet.string(2);
-        has_uri |= mime == file_mime;
-        has_gnome |= mime == native_mime;
+        offered_uri |= mime == file_mime;
+        offered_gnome |= mime == native_mime;
+        if (mime.starts_with("application/x-files-tab-") &&
+            mime.size() == View("application/x-files-tab-").size() + 32)
+            offered_token.assign(mime);
+    } else if (id == drag_source) {
+        if (op == 1) incoming.reset();
+        if (op == 2) finish_tab_drag();
     } else if (id == source) {
         if (op == 1 && incoming) {
             auto mime = packet.string(2);
             View data_bytes = mime == native_mime ? clip->gnome.view()
                               : mime == file_mime ? clip->paths.view()
                                                   : clip->plain.view();
-            if (!data_bytes.empty()) {
-                sys(__NR_fcntl, incoming.n, F_SETFL, O_NONBLOCK);
-                auto until = now() + 1000;
-                while (!data_bytes.empty() && now() < until) {
-                    auto rc = sys(__NR_write, incoming.n, data_bytes.data(), data_bytes.size());
-                    if (rc == -EAGAIN) {
-                        Poll p{incoming.n, 4, 0};
-                        wait(&p, 1, 10);
-                        continue;
-                    }
-                    if (rc <= 0) break;
-                    data_bytes.remove_prefix(size_t(rc));
-                }
+            if (!outgoing && !data_bytes.empty() &&
+                !sys(__NR_fcntl, incoming.n, F_SETFL, O_NONBLOCK) &&
+                sending.get(data_bytes.size())) {
+                __builtin_memcpy(sending.p, data_bytes.data(), data_bytes.size());
+                outgoing.reset(incoming.release());
+                sent = 0;
+                send_timeout = now() + 5000;
+                send_data();
             }
             incoming.reset();
         }

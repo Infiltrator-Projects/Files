@@ -37,6 +37,7 @@ enum Key {
     Motion,
     Release,
     WindowDrop,
+    WaylandTabDrop,
     IncomingDrop,
     Received,
     Typed,
@@ -166,6 +167,7 @@ class Display {
     alignas(8) Byte saved[128]{};
 
   public:
+    Wayland &native_transport() { return wayland; }
     void restore_geometry(Workspace &state);
     bool offer(U32 peer, View paths);
     bool represents(U32 window) const { return window && (window == win || window == frame_id); }

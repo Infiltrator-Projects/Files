@@ -192,6 +192,28 @@ struct Windows {
         }
         source.notice("Drop on an available Files window.");
     }
+    void receive_tab(Window &target) {
+        auto &token = target.display.native_transport().accepted_token;
+        if (token.empty()) return;
+        for (unsigned i = 0; i < limit; ++i) {
+            auto *peer = rows[i];
+            if (!peer) continue;
+            auto &transport = peer->display.native_transport();
+            if (!transport.drag_source || transport.drag_token.view() != token.view()) continue;
+            auto &sender = peer->app;
+            bool eligible = peer != &target && sender.running && sender.dialog == Dialog::None &&
+                            sender.down == tab_hit + int(sender.state.active) && sender.dragging;
+            transport.finish_tab_drag();
+            sender.down = 0;
+            sender.dragging = false;
+            if (eligible) {
+                sender.request_window(sender.path(), true);
+                if (!sender.target_window.empty()) route(i, &target);
+            }
+            break;
+        }
+        token.reset();
+    }
     void share_preferences(Browser &app, unsigned pins, unsigned views) {
         auto &from = app.state;
         if (pins == from.pins_changed && views == from.views_changed) return;
@@ -254,8 +276,15 @@ struct Windows {
                         auto pins = app.state.pins_changed, views = app.state.views_changed;
                         if ((event.key & 65535) == WindowDrop)
                             drop(i, event);
-                        else
+                        else if (event.key == WaylandTabDrop)
+                            receive_tab(window);
+                        else {
                             app.input_event(event);
+                            if ((event.key & 65535) == Motion && app.dragging &&
+                                app.down == tab_hit + int(app.state.active) && !app.worker &&
+                                !app.waiting)
+                                window.display.native_transport().begin_tab_drag();
+                        }
                         share_preferences(app, pins, views);
                         delay = 0;
                     }
@@ -266,6 +295,10 @@ struct Windows {
                     continue;
                 }
                 active = true;
+                if (window.display.native_transport().repeat_code) delay = min(delay, 10);
+                if (window.display.native_transport().transfer ||
+                    window.display.native_transport().outgoing)
+                    delay = min(delay, 2);
                 if (app.running) descriptors[count++] = {window.display.descriptor(), 1, 0};
                 if (app.lists[0].loading || app.lists[1].loading || app.images.pid ||
                     app.probe.pid || app.worker)

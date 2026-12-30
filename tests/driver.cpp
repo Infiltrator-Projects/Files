@@ -311,6 +311,20 @@ int interaction(int argc, char **argv) {
     expect(app.input.view() == "X.tx2", "edit selection and UTF-8 backspace");
     press(Esc);
     app.exchange.enabled = true;
+    {
+        Wayland keyboard;
+        keyboard.keymap("xkb_keycodes { minimum=8; <AD06> = 29; <AC10> = 47; }; xkb_symbols { key "
+                        "<AD06> { [ z, Z ], [ y, Y ] }; key <AC10> { type[Group1]=\"FOUR_LEVEL\", "
+                        "symbols[Group1]=[ odiaeresis, Odiaeresis, EuroSign, U2603 ] }; };");
+        expect(keyboard.key(21).key == 'z' && keyboard.key(39).scalar == 246,
+               "Wayland native layout");
+        keyboard.group = 1;
+        keyboard.modifiers = control;
+        expect(keyboard.key(21).key == ctrl('y'), "Wayland layout group");
+        keyboard.level_three = true;
+        keyboard.modifiers = shift;
+        expect(keyboard.key(39).scalar == 0x2603, "Wayland shifted Unicode level");
+    }
     press(ctrl('n'));
     expect(app.target_window.view() == app.path() && !app.transfer_tab,
            "Ctrl+N opens a new window");
@@ -1084,6 +1098,62 @@ int main(int argc, char **argv, char **env) {
             !should_notify(1, 10001, 0, false, false, 0))
             return 1;
         notify_completion(false);
+        return 0;
+    }
+    if (argc == 2 && files::View(argv[1]) == "--check-wayland") {
+        using namespace files;
+        int sockets[2];
+        expect(!os::sys(__NR_socketpair, 1, 1 | O_CLOEXEC, 0, sockets), "test Wayland socket pair");
+        Wayland client, peer;
+        client.socket.reset(sockets[0]);
+        peer.socket.reset(sockets[1]);
+        client.device = 7;
+        client.manager = 5;
+        client.surface = 8;
+        client.native = true;
+        client.button_serial = 116;
+        client.id_next = 12;
+        os::Map memory(sizeof(Exchange));
+        expect(memory.p, "clipboard map");
+        auto &clip = *::new (memory.p) Exchange{};
+        client.clip = &clip;
+        Surface target{};
+        expect(client.begin_tab_drag() && !client.drag_token.empty(), "start tagged tab drag");
+        expect(peer.send(7, 0, 88) && peer.string(88, 0, client.drag_token) &&
+                   peer.send(7, 1, 22, 8, 0, 0, 88) && peer.send(7, 3),
+               "offer a tab");
+        for (unsigned i = 0; i < 3; i++)
+            expect(!client.read_event(100, target).key, "negotiate Wayland drop");
+        expect(client.read_event(100, target).key == WaylandTabDrop &&
+                   client.accepted_token.view() == client.drag_token.view(),
+               "Wayland tab drop tag");
+        client.finish_tab_drag();
+        expect(peer.send(7, 2) && !client.read_event(100, target).key && !client.drag_offer,
+               "leave cleans up the offer");
+        client.source = 11;
+        for (unsigned i = 0; i < Exchange::limit; ++i) clip.plain.ch(char('a' + i % 26));
+        int pipes[2];
+        expect(!os::sys(__NR_pipe2, pipes, O_CLOEXEC | O_NONBLOCK), "clipboard data pipe");
+        os::Fd receiver(pipes[0]), sender(pipes[1]);
+        expect(peer.string(11, 1, "text/plain", &sender) && !client.read_event(100, target).key,
+               "receive send request");
+        sender.reset();
+        client.transfer.reset(receiver.release());
+        client.paste_timeout = os::now() + 5000;
+        Event result{};
+        for (unsigned n = 0; n < 512 && !result.key; ++n) result = client.next(0, target);
+        expect(result.key == Received && clip.received.view() == clip.plain.view() &&
+                   !client.outgoing,
+               "complete 256 KB transfer in the same event loop");
+        expect(!os::sys(__NR_pipe2, pipes, O_CLOEXEC), "cancelled pipe");
+        sender.reset(pipes[1]);
+        receiver.reset(pipes[0]);
+        receiver.reset();
+        expect(peer.string(11, 1, "text/plain", &sender) && !client.read_event(100, target).key &&
+                   !client.outgoing,
+               "ignore disconnected clipboard reader");
+        std::puts(
+            "Passed Wayland tab protocol, asynchronous 256 KB clipboard and early reader exit");
         return 0;
     }
     if (argc == 2 && files::View(argv[1]) == "--check-font") {

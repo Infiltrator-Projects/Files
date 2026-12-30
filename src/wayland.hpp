@@ -8,7 +8,18 @@ struct Exchange;
 struct Workspace;
 // One connection per toplevel. Buffers remain immutable until wl_buffer.release.
 struct Wayland {
-    os::Fd socket, incoming, transfer;
+    os::Fd socket, incoming, transfer, outgoing;
+    os::Map sending;
+    size_t sent{};
+    U64 send_timeout{}, drag_timeout{};
+    Name drag_token, offered_token, accepted_token;
+    U32 drag_source{}, drag_offer{}, button_serial{};
+    bool offered_uri{}, offered_gnome{}, drop_uri{}, dropping{};
+    bool begin_tab_drag();
+    void finish_tab_drag();
+    bool request_data(U32 object, View mime, bool drop);
+    void send_data();
+    void accept(U32 serial, View type);
     Typography fonts;
     unsigned id_next = 2, available[128]{}, free_count{};
     unsigned registry{}, sync{}, compositor{}, shm{}, shell{}, seat{}, pointer{}, keyboard{},
@@ -17,7 +28,10 @@ struct Wayland {
     bool native{}, failed{}, initial{}, configured{}, dirty{}, maximized{}, has_uri{}, has_gnome{},
         incoming_gnome{};
     int w = 1152, h = 798, next_w{}, next_h{}, cw = 9, ch = 24, px{}, py{}, modifiers{};
-    bool caps{};
+    bool caps{}, level_three{};
+    U32 symbols[256][4][4]{}, group{}, repeat_code{}, repeat_rate{}, repeat_delay{};
+    U64 repeat_at{};
+    void keymap(View text);
     Workspace *workspace{};
     Exchange *clip{};
     U64 paste_timeout{};
