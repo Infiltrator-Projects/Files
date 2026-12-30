@@ -19,9 +19,7 @@ unsigned load(const Byte *p, int bytes = 4) {
         value = value * 256 + p[bytes];
     return value;
 }
-size_t pad(size_t n) {
-    return (n + 3) & ~size_t(3);
-}
+size_t pad(size_t n) { return (n + 3) & ~size_t(3); }
 bool cookie(View display, Byte *dest) {
     auto auth = env("XAUTHORITY");
     auto source = os::open(auth.empty() ? join(home(), ".Xauthority").view() : auth);
@@ -113,9 +111,7 @@ Byte *Display::request(unsigned op, size_t size, unsigned arg) {
     store(p + 2, U32(size / 4), 2);
     return p;
 }
-bool Display::reply(Byte *h) {
-    return flush() && exact(socket.n, h, 32) && h[0] == 1;
-}
+bool Display::reply(Byte *h) { return flush() && exact(socket.n, h, 32) && h[0] == 1; }
 U32 Display::atom(View name) {
     auto p = request(16, 8 + name.size());
     store(p + 4, U32(name.size()), 2);
@@ -191,6 +187,27 @@ bool Display::open(bool force, Surface &s, Exchange &clip) {
         return false;
     for (unsigned i = first; i <= last; i++)
         __builtin_memcpy(keys[i], buffer + 4 * (i - first) * width, min(width, size_t(2)) * 4);
+    if (s.graphical) {
+        // RESOURCE_MANAGER is a predefined root property. Query it before
+        // mapping the window, when the server cannot yet send input events.
+        auto resource = request(20, 24);
+        store(resource + 4, root_id);
+        store(resource + 8, 23);
+        store(resource + 12, 31);
+        store(resource + 20, 16384);
+        if (!reply(response)) return false;
+        size_t bytes = size_t(load(response + 4)) * 4;
+        if (bytes > sizeof buffer || (bytes && !exact(socket.n, buffer, bytes))) return false;
+        size_t count = load(response + 16);
+        View properties;
+        if (response[1] == 8 && count <= bytes)
+            properties = View(reinterpret_cast<const char *>(buffer), count);
+        if (fonts.open(properties, cell_h)) {
+            cell_w = fonts.width;
+            cell_h = fonts.height;
+            s.resize(pw / cell_w, ph / cell_h);
+        }
+    }
     protocols = atom("WM_PROTOCOLS");
     close_atom = atom("WM_DELETE_WINDOW");
     selection = atom("CLIPBOARD");
@@ -243,6 +260,52 @@ void Display::paint(U32 fg, U32 bg) {
     store(p + 12, fg);
     store(p + 16, bg);
 }
+void Display::draw_text(const Surface &s, int x, int y, int end, Paint role, U32 background) {
+    const int batch = 15000 / (cell_w * cell_h);
+    const auto foreground = s.ink(role);
+    auto shade = [&](unsigned v) {
+        unsigned pixel = 0;
+        for (unsigned i = 0; i < 24; i += 8) {
+            unsigned fg = (foreground >> i) & 255, bg = (background >> i) & 255;
+            pixel |= ((fg * v + bg * (16 - v) + 8) / 16) << i;
+        }
+        return pixel;
+    };
+    while (x < end) {
+        while (x < end && s.grid[y][x].ch == ' ')
+            ++x;
+        if (x == end) break;
+        int next = min(x + batch, end);
+        while (next > x && s.grid[y][next - 1].ch == ' ')
+            --next;
+        int width = (next - x) * cell_w;
+        auto pixels = request(72, 24 + 4 * width * cell_h, 2);
+        store(pixels + 4, win);
+        store(pixels + 8, gc);
+        store(pixels + 12, width, 2);
+        store(pixels + 14, cell_h, 2);
+        store(pixels + 16, x * cell_w, 2);
+        store(pixels + 18, y * cell_h, 2);
+        pixels[21] = 24;
+        unsigned face = role == Paint::Heading && y == 1 && x <= 2
+                            ? 2
+                            : (role == Paint::Heading || role == Paint::Bar || role == Paint::Tab ||
+                                       role == Paint::Focus
+                                   ? 1
+                                   : 0);
+        for (int i = x; i < next; ++i) {
+            auto alpha = fonts.mask(s.grid[y][i].ch, face);
+            for (int row = 0; row < cell_h; ++row) {
+                auto dst = pixels + 24 + 4 * (row * width + (i - x) * cell_w);
+                for (int col = 0; col < cell_w; ++col) {
+                    unsigned colour = alpha ? shade(alpha[row * cell_w + col]) : background;
+                    store(dst + 4 * col, colour);
+                }
+            }
+        }
+        x = next;
+    }
+}
 bool Display::render(const Surface &s) {
     if (tty) {
         terminal_render(s);
@@ -272,7 +335,9 @@ bool Display::render(const Surface &s) {
             int end = stop;
             while (end > x && s.grid[y][end - 1].ch == ' ')
                 --end;
-            if (end > x) {
+            if (end > x && fonts.cache.p)
+                draw_text(s, x, y, end, role, bg);
+            else if (end > x) {
                 paint(s.ink(role), bg);
                 auto p = request(77, 16 + 2 * size_t(end - x), unsigned(end - x));
                 store(p + 4, win);
@@ -420,7 +485,8 @@ Event Display::selection_event(Byte *p) {
         bool list = target == targets;
         View bytes;
         if (list)
-            bytes = View(reinterpret_cast<char *>(supported), c.sending_files ? sizeof supported : 8);
+            bytes =
+                View(reinterpret_cast<char *>(supported), c.sending_files ? sizeof supported : 8);
         else if (target == utf)
             bytes = c.plain;
         else if (c.sending_files && target == uris)

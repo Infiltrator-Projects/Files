@@ -31,7 +31,16 @@ jobs:
       - name: Provision the isolated display test
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip dbus-x11 python3-dbus python3-gi
+          sudo apt-get install -y --no-install-recommends xvfb xauth xdotool xclip dbus-x11 python3-dbus python3-gi fonts-dejavu-core
+      - name: Verify independent text scaling and font selection
+        run: |
+          env -u GDK_SCALE -u GDK_DPI_SCALE -u QT_SCALE_FACTOR build/portable/driver --check-font
+          root=$(mktemp -d)
+          mkdir "$root/fonts"
+          cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf "$root/fonts/mb_corpo_s_title_regular.ttf"
+          cp /usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf "$root/fonts/mb_corpo_s_title_bold.ttf"
+          cp /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf "$root/fonts/mb_corpo_a_title_cond_regular.ttf"
+          XDG_DATA_HOME=$root env -u GDK_SCALE -u GDK_DPI_SCALE -u QT_SCALE_FACTOR build/portable/driver --check-font
       - name: Exercise device, network and notification requests on a private session bus
         run: dbus-run-session -- /usr/bin/python3 tests/desktop.py build/portable/files build/portable/driver
       - name: Exercise the actual desktop executable

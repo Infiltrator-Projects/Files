@@ -393,6 +393,28 @@ int main(int argc, char **argv, char **env) {
         notify_completion(false);
         return 0;
     }
+    if (argc == 2 && files::View(argv[1]) == "--check-font") {
+        using namespace files;
+        for (auto scale : {96, 144, 192}) {
+            Line resources("Xft.dpi: ");
+            resources.number(scale);
+            Typography faces;
+            if (!faces.open(resources, 21) || faces.scale != unsigned(scale * 100 / 96) ||
+                faces.width != (9 * scale + 48) / 96)
+                return 1;
+            for (auto code : {'A' + 0, 0xe4, 0x00f8, 'z' + 0})
+                for (unsigned role = 0; role < 3; ++role) {
+                    auto mask = faces.mask(U16(code), role);
+                    unsigned ink = 0;
+                    for (int i = 0; i < faces.width * faces.height; ++i) {
+                        if (mask[i] > 16) return 1;
+                        ink += mask[i];
+                    }
+                    if (ink < unsigned(scale)) return 1;
+                }
+        }
+        return 0;
+    }
     if (argc == 3 && files::View(argv[1]) == "--qualify") return interaction(argc, argv);
     return run(argc, argv);
 }

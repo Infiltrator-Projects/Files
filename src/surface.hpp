@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 #include "images.hpp"
+#include "typeface.hpp"
 #include <infiltratr/design.h>
 namespace files {
 enum Key {
@@ -121,6 +122,8 @@ class Display {
     U32 colours[2]{~0U, ~0U};
     int pw{}, ph{};
     int cell_w = 6, cell_h = 21;
+    Typography fonts;
+    void draw_text(const Surface &screen, int x, int y, int end, Paint role, U32 background);
     bool flush();
     Byte *request(unsigned op, size_t size, unsigned arg = 0);
     bool reply(Byte *head);
