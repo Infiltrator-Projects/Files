@@ -139,8 +139,10 @@ struct Block {
                 profile.flags = IFS_FS_FORMAT_ACCEPTS_LABEL;
             } else if (profile.format_variant != variant)
                 continue;
-            if (size < profile.minimum_bytes ||
-                (profile.maximum_bytes && size > profile.maximum_bytes) ||
+            // A default profile describes the qualification image. Only explicit
+            // advertised choices impose hard volume bounds.
+            if ((kind == "choice" && (size < profile.minimum_bytes ||
+                                      (profile.maximum_bytes && size > profile.maximum_bytes))) ||
                 (request.flags & ~item.supported_format_flags) || !request.label.good ||
                 (!request.label.empty() && !(profile.flags & IFS_FS_FORMAT_ACCEPTS_LABEL)))
                 return -EINVAL;
@@ -252,9 +254,11 @@ long FormatRequest::identify(View target) {
     minor_id = (r & 255) | ((r >> 12) & 0xfffff00);
     Path sysfs("/sys/dev/block/");
     sysfs.number(major_id).ch(':').number(minor_id);
+    auto parent_disk = sysfs;
+    parent_disk.add("/..");
     U64 partition{}, sectors{}, ro{};
     if (!attribute(sysfs, "partition", partition) || !partition ||
-        !attribute(sysfs, "../diskseq", sequence) || !sequence ||
+        !attribute(parent_disk, "diskseq", sequence) || !sequence ||
         !attribute(sysfs, "start", start) || !attribute(sysfs, "size", sectors) || !sectors ||
         sectors > INT64_MAX / 512 || !attribute(sysfs, "ro", ro) || ro)
         return -ENODEV;

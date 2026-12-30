@@ -178,7 +178,8 @@ int interaction(int argc, char **argv) {
                app.special[4].view() == join(cwd, "Incoming").view() && app.visible[2] &&
                app.visible[3] && app.visible[4],
            "custom desktop, documents and downloads");
-    expect(apps.count == 2 && apps.choices[1].view() == "desktop-choice.desktop" &&
+    expect(apps.count == 3 && apps.choices[2].view() == "discovered.desktop" &&
+               apps.launch(2, false) == 0 && apps.choices[1].view() == "desktop-choice.desktop" &&
                apps.launch(1, false) == 0,
            "desktop-specific XDG defaults, removals and URI handler");
     expect(apps.launch(0, true) == 0, "launch without shell");

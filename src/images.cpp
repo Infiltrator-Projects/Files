@@ -45,12 +45,126 @@ struct Decoded {
         bitmap = true;
         return height * stride <= n - start;
     }
+    // GIF sub-blocks are a continuous least-significant-bit-first LZW stream.
+    // Decode the first frame only and expand interlaced rows into canvas order.
+    bool gif(const Byte *p, size_t n) {
+        if (n < 26 || (__builtin_memcmp(p, "GIF87a", 6) && __builtin_memcmp(p, "GIF89a", 6)))
+            return false;
+        auto word = [&](size_t pos) { return unsigned(p[pos]) + (unsigned(p[pos + 1]) << 8); };
+        width = word(6);
+        height = word(8);
+        if (!limits()) return false;
+        size_t at = 13;
+        auto table = [&](Byte packed) {
+            if (!(packed & 128)) return true;
+            colours = 2u << (packed & 7);
+            if (3 * colours > n - at) return false;
+            palette = p + at;
+            at += 3 * colours;
+            return true;
+        };
+        if (!table(p[10])) return false;
+        unsigned transparent = 256;
+        while (at < n && p[at] == 33) {
+            if (n - at < 3) return false;
+            unsigned tag = p[at + 1];
+            at += 2;
+            if (tag == 249) {
+                if (n - at < 6 || p[at] != 4 || p[at + 5]) return false;
+                transparent = p[at + 1] & 1 ? p[at + 4] : 256;
+            }
+            for (;;) {
+                if (at == n) return false;
+                auto len = p[at++];
+                if (!len) break;
+                if (len > n - at) return false;
+                at += len;
+            }
+        }
+        if (n - at < 11 || p[at] != 44) return false;
+        unsigned left = word(at + 1), top = word(at + 3), w = word(at + 5), h = word(at + 7);
+        Byte packed = p[at + 9];
+        at += 10;
+        if (!w || !h || w + left > width || h + top > height || !table(packed) || !palette ||
+            at == n)
+            return false;
+        unsigned min_bits = p[at++];
+        if (min_bits < 2 || min_bits > 8) return false;
+        unsigned clear = 1u << min_bits, stop = clear + 1, code_bits = min_bits + 1,
+                 next = stop + 1, prior = 4096;
+        U16 prefix[4096]{};
+        Byte suffix[4096]{}, stack[4097]{};
+        unsigned bits = 0, acc = 0, remaining = 0, produced = 0, row = 0, pass = 0;
+        components = 4;
+        stride = components * width;
+        kind = 6;
+        if (!decoded.get(height * stride)) return false;
+        data = decoded.p;
+        Byte first{};
+        for (;;) {
+            while (bits < code_bits) {
+                if (!remaining) {
+                    if (at == n || !(remaining = p[at++]) || remaining > n - at) return false;
+                }
+                acc |= unsigned(p[at++]) << bits;
+                --remaining;
+                bits += 8;
+            }
+            unsigned code = acc & ((1u << code_bits) - 1);
+            acc >>= code_bits;
+            bits -= code_bits;
+            if (code == stop)
+                return produced == w * h && at + remaining < n && p[at + remaining] == 0;
+            if (code == clear) {
+                next = stop + 1;
+                prior = 4096;
+                code_bits = min_bits + 1;
+                continue;
+            }
+            if (code > next || (code == next && prior == 4096)) return false;
+            unsigned index = code, length = 0;
+            if (index == next) {
+                stack[length++] = first;
+                index = prior;
+            }
+            while (index >= clear) {
+                if (index >= next || length >= 4096) return false;
+                stack[length++] = suffix[index];
+                index = prefix[index];
+            }
+            first = Byte(index);
+            stack[length++] = first;
+            while (length) {
+                auto colour = stack[--length];
+                if (colour >= colours || row >= h || produced >= w * h) return false;
+                Byte *pixel = decoded.p + (row + top) * stride + (left + produced % w) * 4;
+                __builtin_memcpy(pixel, palette + 3 * colour, 3);
+                pixel[3] = colour == transparent ? 0 : 255;
+                if (!(++produced % w)) {
+                    if (!(packed & 64))
+                        ++row;
+                    else {
+                        constexpr unsigned start[]{0, 4, 2, 1}, step[]{8, 8, 4, 2};
+                        row += step[pass];
+                        while (row >= h && pass < 3) row = start[++pass];
+                    }
+                }
+            }
+            if (prior != 4096 && next < 4096) {
+                prefix[next] = U16(prior);
+                suffix[next++] = first;
+                if (next == (1u << code_bits) && code_bits < 12) ++code_bits;
+            }
+            prior = code;
+        }
+    }
     bool png(const Byte *p, size_t n) {
         if (n < 57 || __builtin_memcmp(p, "\x89PNG\r\n\x1a\n", 8)) return false;
         Map stream(n);
         if (!stream.p) return false;
         size_t size = 0, offset = 8;
-        bool end = false, closed = false;
+        bool end = false, closed = false, interlaced = false;
+        unsigned depth = 0;
         while (n - offset >= 12) {
             size_t bytes = be(p + offset);
             if (bytes > n - offset - 12) return false;
@@ -58,12 +172,16 @@ struct Decoded {
             if (crc32_bytes(tag, bytes + 4) != be(chunk + bytes)) return false;
             View name(reinterpret_cast<const char *>(tag), 4);
             if (offset == 8) {
-                if (name != "IHDR" || bytes != 13 || chunk[8] != 8 || chunk[10] || chunk[11] ||
-                    chunk[12])
+                if (name != "IHDR" || bytes != 13 || chunk[10] || chunk[11] || chunk[12] > 1)
                     return false;
                 width = be(chunk);
                 height = be(chunk + 4);
                 kind = chunk[9];
+                depth = chunk[8];
+                interlaced = chunk[12];
+                if (depth != 8 && !(depth == 16 && kind != 3) &&
+                    !((kind == 0 || kind == 3) && (depth == 1 || depth == 2 || depth == 4)))
+                    return false;
                 components = kind == 0 || kind == 3 ? 1
                              : kind == 2            ? 3
                              : kind == 4            ? 2
@@ -96,25 +214,64 @@ struct Decoded {
             if (size && name != "IDAT") closed = true;
             offset += bytes + 12;
         }
-        stride = width * components + 1;
-        if (!end || !size || (kind == 3 && !palette) || !decoded.get(stride * height) ||
-            !inflate_zlib(stream.p, size, decoded.p, decoded.size))
-            return false;
-        data = decoded.p + 1;
-        for (size_t y = 0; y < height; ++y) {
-            auto row = decoded.p + stride * y;
-            auto mode = *row;
-            if (mode > 4) return false;
-            for (size_t x = 1; x < stride; ++x) {
-                auto at = row + x;
-                int left = x > components ? *(at - components) : 0;
-                int top = y ? *(at - stride) : 0;
-                int diagonal = y && x > components ? *(at - stride - components) : 0;
-                *at = Byte(*at + predictor(mode, left, top, diagonal));
-                if (kind == 3 && *at >= colours) return false;
+        if (!end || !size || (kind == 3 && (!palette || colours > (1u << depth)))) return false;
+        constexpr unsigned x0[]{0, 4, 0, 2, 0, 1, 0, 0}, y0[]{0, 0, 4, 0, 2, 0, 1, 0};
+        constexpr unsigned dx[]{8, 8, 4, 4, 2, 2, 1, 1}, dy[]{8, 8, 8, 4, 4, 2, 2, 1};
+        size_t raw = 0;
+        auto total = interlaced ? 7u : 8u;
+        auto begin = interlaced ? 0u : 7u;
+        auto pass_size = [](size_t span, unsigned start, unsigned step) {
+            return start >= span ? 0 : (span - start + step - 1) / step;
+        };
+        for (unsigned i = begin; i < total; ++i) {
+            auto w = pass_size(width, x0[i], dx[i]), h = pass_size(height, y0[i], dy[i]);
+            if (w) raw += h * (1 + (w * components * depth + 7) / 8);
+        }
+        Map scanlines(raw);
+        if (!scanlines.p || !inflate_zlib(stream.p, size, scanlines.p, raw)) return false;
+        const auto channels = components;
+        bool keyed = alpha && (kind == 0 || kind == 2);
+        if (keyed) {
+            ++components;
+            kind = kind == 0 ? 4 : 6;
+        }
+        stride = width * components;
+        if (!decoded.get(height * stride)) return false;
+        data = decoded.p;
+        auto step = (channels * depth + 7) / 8;
+        size_t pos = 0;
+        for (unsigned i = begin; i < total; ++i) {
+            auto w = pass_size(width, x0[i], dx[i]);
+            if (!w) continue;
+            size_t line = (w * channels * depth + 7) / 8;
+            for (size_t y = y0[i]; y < height; y += dy[i]) {
+                auto mode = scanlines.p[pos++];
+                if (mode > 4) return false;
+                auto row = scanlines.p + pos;
+                pos += line;
+                auto above = y == y0[i] ? nullptr : row - line - 1;
+                for (size_t j = 0; j < line; ++j)
+                    row[j] += predictor(mode, j >= step ? row[j - step] : 0, above ? above[j] : 0,
+                                        above && j >= step ? above[j - step] : 0);
+                for (size_t pixel = 0; pixel < w; ++pixel) {
+                    auto dest = decoded.p + y * stride + (x0[i] + pixel * dx[i]) * components;
+                    bool match = keyed;
+                    for (size_t c = 0; c < channels; ++c) {
+                        size_t bit = (pixel * channels + c) * depth;
+                        auto src = row + bit / 8;
+                        unsigned value =
+                            depth == 16 ? unsigned(src[0]) * 256 + src[1]
+                                        : (src[0] >> (8 - depth - bit % 8)) & ((1u << depth) - 1);
+                        if (kind == 3 && value >= colours) return false;
+                        if (match && value != unsigned(alpha[2 * c]) * 256 + alpha[2 * c + 1])
+                            match = false;
+                        dest[c] = Byte(kind == 3 ? value : value * 255 / ((1u << depth) - 1));
+                    }
+                    if (keyed) dest[channels] = match ? 0 : 255;
+                }
             }
         }
-        return true;
+        return pos == raw;
     }
     U32 colour(size_t x, size_t y) const {
         auto p = data + stride * (reverse ? height - y - 1 : y) + x * components;
@@ -201,7 +358,8 @@ bool Raster::decode(const Byte *bytes, size_t length) {
     if (bytes && length >= 2 && bytes[0] == 255 && bytes[1] == 216)
         return jpeg_thumbnail(bytes, length, *this);
     Decoded in;
-    if (!bytes || length > 16 * 1024 * 1024 || (!in.bmp(bytes, length) && !in.png(bytes, length)))
+    if (!bytes || length > 16 * 1024 * 1024 ||
+        (!in.bmp(bytes, length) && !in.gif(bytes, length) && !in.png(bytes, length)))
         return false;
     if (in.width * max_h >= in.height * max_w) {
         width = max_w;
@@ -218,7 +376,7 @@ bool Raster::decode(const Byte *bytes, size_t length) {
     return true;
 }
 const Raster *Images::lookup(const Source &file) {
-    if (!regular(file.id) || file.id.st_size < 54 || file.id.st_size > 16 * 1024 * 1024)
+    if (!regular(file.id) || file.id.st_size < 22 || file.id.st_size > 16 * 1024 * 1024)
         return nullptr;
     auto provider = preview_provider(file.path);
     if (provider == Decoder::None) return nullptr;
@@ -268,7 +426,8 @@ const Raster *Images::lookup(const Source &file) {
             quit(out.decode(image.p, image.size - 1) ? 0 : 1);
         }
         auto bytes = contents.p;
-        if ((provider == Decoder::Bitmap && (bytes[0] != 'B' || bytes[1] != 'M')) ||
+        if ((provider == Decoder::Gif && (bytes[0] != 'G' || bytes[1] != 'I')) ||
+            (provider == Decoder::Bitmap && (bytes[0] != 'B' || bytes[1] != 'M')) ||
             (provider == Decoder::Jpeg && (bytes[0] != 0xff || bytes[1] != 0xd8)) ||
             (provider == Decoder::Png && (bytes[0] != 0x89 || bytes[1] != 'P')))
             quit(1);

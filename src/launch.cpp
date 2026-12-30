@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "launch.hpp"
+#include "bus.hpp"
 namespace files {
 using namespace os;
 Uri file_uri(View path) {
@@ -307,6 +308,66 @@ bool desktop_id(View id) {
             return false;
     return true;
 }
+bool registered(Document &entry, View mime) {
+    auto get = [&](View key) { return entry.value("[Desktop Entry]", key); };
+    if (get("Type") != "Application" || get("Hidden") == "true" ||
+        (get("Exec").empty() && get("DBusActivatable") != "true"))
+        return false;
+    auto included = [&](View group) {
+        auto active = env("XDG_CURRENT_DESKTOP");
+        while (!active.empty()) {
+            auto session = field(active, ':');
+            auto names = group;
+            while (!names.empty())
+                if (field(names, ';') == session) return true;
+        }
+        return false;
+    };
+    if (included(get("NotShowIn")) || (!get("OnlyShowIn").empty() && !included(get("OnlyShowIn"))))
+        return false;
+    auto required = get("TryExec");
+    if (!required.empty()) {
+        bool present = false;
+        for (View dir : {"/Programs", "/usr/local/bin", "/usr/bin", "/bin", "/opt"}) {
+            auto program = required.starts_with('/') ? Path(required) : join(dir, required);
+            if (program.good && beneath(program, dir) &&
+                !sys(__NR_faccessat, AT_FDCWD, program.c(), 1))
+                present = true;
+        }
+        if (!present) return false;
+    }
+    if (mime.empty()) return true;
+    auto types = get("MimeType");
+    while (!types.empty())
+        if (field(types, ';') == mime) return true;
+    return false;
+}
+long activate(View desktop_id_value, View uri) {
+    using namespace desktop_bus;
+    auto id = part(desktop_id_value, 0, desktop_id_value.size() - 8);
+    if (id.find('.') == View::npos || id.size() > 255) return -EINVAL;
+    Path object("/");
+    for (char c : id) {
+        if (c == '.')
+            object.ch('/');
+        else if (c == '-')
+            object.ch('_');
+        else if (digit(c) || c == '_' || (lower(c) >= 'a' && lower(c) <= 'z'))
+            object.ch(c);
+        else
+            return -EINVAL;
+    }
+    Bus connection;
+    if (auto rc = connection.connect(false)) return rc;
+    Message payload;
+    payload.word(0);
+    payload.str(uri);
+    payload.set(0, payload.used - 4);
+    payload.dict();
+    Reply response;
+    return connection.call(id, object, "org.freedesktop.Application", "Open", "asa{sv}", payload,
+                           response);
+}
 } // namespace
 long open_settings() {
     constexpr auto program = "/Programs/system-settings";
@@ -374,13 +435,35 @@ void Applications::discover(const Source &target) {
             Document cache;
             if (!cache.load(join(dir, "mimeinfo.cache")))
                 collect(cache.value("[MIME Cache]", mime), alternatives, extra, 32);
+            // Installed desktop entries need not have a generated MIME cache.
+            Directory entries(directory(dir));
+            View id;
+            unsigned seen = 0;
+            while (entries.fd && extra < 32 && seen++ < 4096 && entries.next(id)) {
+                if (!desktop_id(id)) continue;
+                Document entry;
+                if (!entry.load(join(dir, id)) && registered(entry, mime))
+                    collect(id, alternatives, extra, 32);
+            }
         }
     }
+    auto available = [&](View id) {
+        for (unsigned j = paths.first_application; j < paths.count; ++j) {
+            Document entry;
+            auto rc = entry.load(join(paths.dirs[j], id));
+            if (rc != -ENOENT) return !rc && registered(entry, {});
+        }
+        return false;
+    };
+    unsigned valid = 0;
+    for (unsigned i = 0; i < count; i++)
+        if (available(choices[i])) choices[valid++] = choices[i];
+    count = valid;
     has_default = count != 0;
     for (unsigned i = 0; i < extra && count < 32; ++i) {
         unsigned j = 0;
         while (j < count && choices[j].view() != alternatives[i].view()) ++j;
-        if (j == count) choices[count++] = alternatives[i];
+        if (j == count && available(alternatives[i])) choices[count++] = alternatives[i];
     }
 }
 long Applications::launch(unsigned index, bool remember) const {
@@ -388,9 +471,11 @@ long Applications::launch(unsigned index, bool remember) const {
     auto id = choices[index].view();
     DesktopPaths paths;
     Document desktop;
+    Path source;
     bool found = false;
     for (unsigned i = paths.first_application; i < paths.count; ++i) {
-        auto rc = desktop.load(join(paths.dirs[i], id));
+        source = join(paths.dirs[i], id);
+        auto rc = desktop.load(source);
         if (rc == -ENOENT) continue;
         if (rc) return rc;
         found = true;
@@ -398,14 +483,25 @@ long Applications::launch(unsigned index, bool remember) const {
     }
     if (!found) return -ENOENT;
     auto value = [&](View field_name) { return desktop.value("[Desktop Entry]", field_name); };
-    if (value("Type") != "Application" || value("Terminal") == "true" || value("Hidden") == "true")
-        return -EOPNOTSUPP;
+    if (!registered(desktop, {})) return -EOPNOTSUPP;
+    auto fd = os::open(file.path);
+    if (!fd) return fd.n;
+    FilePolicy latest;
+    if (auto rc = identify(fd.n, file, latest)) return rc;
+    if (latest.program || latest.unknown || latest.origin || latest.type != policy.type)
+        return -EACCES;
+    auto uri = file_uri(file.path);
+    if (!uri.good) return -E2BIG;
+    if (value("DBusActivatable") == "true") {
+        auto rc = activate(id, uri);
+        if (!rc) return remember ? set_default(policy.type, id) : 0;
+        if (value("Exec").empty() || (rc != -EOPNOTSUPP && rc != -ENOENT)) return rc;
+    }
     auto command = value("Exec");
     Path param[32];
     const char *args[34]{};
     unsigned n = 0;
     bool inserted = false;
-    auto uri = file_uri(file.path);
     while (!command.empty()) {
         if (n == 32) return -E2BIG;
         bool quote = false;
@@ -430,19 +526,54 @@ long Applications::launch(unsigned index, bool remember) const {
         if (!token.good || quote) return -EINVAL;
         if (token.empty()) continue;
         View word = token;
-        if (word == "%i" || word == "%c" || word == "%k") continue;
+        if (word == "%i") {
+            auto icon = value("Icon");
+            if (icon.empty()) continue;
+            if (!n || n >= 31 || !param[n + 1].assign(icon).good) return -EINVAL;
+            args[n] = "--icon";
+            args[n + 1] = param[n + 1].c();
+            n += 2;
+            continue;
+        }
         if (word == "%f" || word == "%F" || word == "%u" || word == "%U") {
             if (!n || inserted || !uri.good) return -EINVAL;
             args[n] = (word == "%u" || word == "%U") ? uri.c() : file.path.c();
             inserted = true;
         } else {
-            if (word.find('%') != word.npos) return -EOPNOTSUPP;
+            if (word.find('%') != word.npos) {
+                if (!n) return -EINVAL;
+                Path expanded;
+                while (!word.empty()) {
+                    auto c = word.front();
+                    word.remove_prefix(1);
+                    if (c != '%') {
+                        expanded.ch(c);
+                        continue;
+                    }
+                    if (word.empty()) return -EINVAL;
+                    auto code = word.front();
+                    word.remove_prefix(1);
+                    if (code == '%')
+                        expanded.ch('%');
+                    else if (code == 'c')
+                        expanded.add(value("Name"));
+                    else if (code == 'k')
+                        expanded.add(source);
+                    else if ((code == 'f' || code == 'u') && !inserted) {
+                        expanded.add(code == 'f' ? file.path.view() : uri.view());
+                        inserted = true;
+                    } else
+                        return -EOPNOTSUPP;
+                }
+                if (!expanded.good) return -E2BIG;
+                token = expanded;
+            }
             args[n] = token.c();
         }
         ++n;
     }
     if (!n) return -EINVAL;
-    if (!inserted) args[n] = file.path.c();
+    if (!inserted) args[n++] = file.path.c();
     auto program = View(args[0]);
     Path executable;
     constexpr View roots[] = {"/Programs", "/usr/local/bin", "/usr/bin", "/bin", "/opt"};
@@ -459,13 +590,22 @@ long Applications::launch(unsigned index, bool remember) const {
     if (executable.empty() || exe == "files" || exe == "sh" || exe == "bash" || exe == "dash" ||
         exe == "env" || exe == "xdg-open")
         return -EOPNOTSUPP;
-    auto fd = os::open(file.path);
-    if (!fd) return fd.n;
-    FilePolicy latest;
-    if (auto rc = identify(fd.n, file, latest)) return rc;
-    if (latest.program || latest.unknown || latest.origin || latest.type != policy.type)
-        return -EACCES;
-    if (auto rc = spawn(executable.c(), args)) return rc;
+    Fd working;
+    auto cwd_value = value("Path");
+    if (!cwd_value.empty()) {
+        if (!cwd_value.starts_with('/')) return -EINVAL;
+        working = directory(cwd_value);
+        if (!working) return working.n;
+    }
+    if (value("Terminal") == "true") {
+        Path terminal(env("TERMINAL"));
+        if (terminal.empty()) terminal.assign("/usr/bin/x-terminal-emulator");
+        if (!terminal.view().starts_with('/') || !terminal.good) return -EINVAL;
+        const char *wrapped[37]{terminal.c(), "-e", executable.c()};
+        for (unsigned i = 1; i < n; ++i) wrapped[i + 2] = args[i];
+        if (auto rc = spawn(terminal.c(), wrapped, working.n)) return rc;
+    } else if (auto rc = spawn(executable.c(), args, working.n))
+        return rc;
     return remember ? set_default(policy.type, id) : 0;
 }
 long Applications::execute() const {

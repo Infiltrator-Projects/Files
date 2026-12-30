@@ -39,6 +39,19 @@ with tempfile.TemporaryDirectory() as root:
         p = subprocess.run([exe, '--thumbnail', path], capture_output=True, timeout=8)
         assert p.returncode == 0, (i,p.stderr)
         assert p.stdout == b'P6\n192 96\n255\n' + (red*96+blue*96)*96
+    def special(depth, kind, interlace, rows, meta=b''):
+        return (b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR',struct.pack('>IIBBBBB',2,1,depth,kind,0,0,interlace)) +
+                meta + chunk(b'IDAT',zlib.compress(rows)) + chunk(b'IEND',b''))
+    gif = (b'GIF89a\x02\0\1\0\x80\0\0'+red+blue+b',\0\0\0\0\2\0\1\0\x40\x02\x02\x44\x0a\0;')
+    for suffix,data in [('gif',gif),
+                        ('png',special(1,3,0,b'\0\x40',chunk(b'PLTE',red+blue))),
+                        ('png',special(8,2,1,b'\0'+red+b'\0'+blue)),
+                        ('png',special(16,2,0,b'\0'+b''.join(bytes([c,c]) for c in red+blue)))]:
+        path=Path(root,'special.'+suffix)
+        path.write_bytes(data)
+        actual=subprocess.check_output([exe,'--thumbnail',path],timeout=8)
+        assert actual==b'P6\n192 96\n255\n'+(red*96+blue*96)*96
+    print('Passed GIF, packed palette, Adam7 and 16-bit PNG')
     for data in (samples[0][:-2], samples[0][:-1]+b'x',
                  png(2,1,3,b'\0\0\1',chunk(b'PLTE',red)),
                  png(2,1,2,b'\5'+red+blue),png(65536,1000,2,b'\0')):
@@ -95,6 +108,13 @@ with tempfile.TemporaryDirectory() as tmp:
             target.write_bytes(sample)
             actual = subprocess.run([exe,'--thumbnail',target], check=True, capture_output=True, timeout=8)
             assert actual.stdout == b'P6\n192 96\n255\n'+(bytes([24])*288+bytes([200])*288)*96
+    # Reuse the DCT tables, then encode DC and AC as two distinct progressive scans.
+    header=jpeg([(128,),(128,)],1).split(b'\xff\xda')[0].replace(b'\xff\xc0',b'\xff\xc2')
+    progressive=(header+jpeg_segment(0xda,b'\1\1\0\0\0\0')+b'\0'+
+                 jpeg_segment(0xda,b'\1\1\0\1\x3f\0')+b'\x3f\xff\xd9')
+    target.write_bytes(progressive)
+    assert subprocess.check_output([exe,'--thumbnail',target])==b'P6\n192 96\n255\n'+b'\x80'*(192*96*3)
+    print("Passed progressive JPEG DC and AC scans")
     for malformed in (sample[:-3], sample.replace(b'\xff\xd0', b'\xff\xd2'),
                       sample.replace(b'\xff\xc0', b'\xff\xc2'), sample[:48]+bytes(64)):
         target.write_bytes(malformed)
