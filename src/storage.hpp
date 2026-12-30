@@ -43,6 +43,8 @@ struct Destinations {
 };
 struct Request {
     Destinations confirmed;
+    os::Info directory{};
+    bool bound{};
     Op op{};
     Conflict conflict{};
     Path destination;

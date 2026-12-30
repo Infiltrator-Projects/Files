@@ -22,6 +22,8 @@ enum class Dialog {
     Erase,
     Transfer,
     Conflict,
+    Queue,
+    Retry,
     Preview,
     Help,
     Info,
@@ -47,6 +49,15 @@ struct Browser {
     Surface screen;
     List lists[2];
     Request work, clipboard;
+    os::Map queue[8];
+    unsigned first_job{}, waiting{};
+    Request &pending_job(unsigned n) {
+        return *reinterpret_cast<Request *>(queue[(first_job + n) % 8].p);
+    }
+    void advance_queue();
+    void enqueue();
+    void retry_transfer();
+    void operation_list();
     Exchange exchange;
     bool awaiting_paste{};
     Path paste_target;

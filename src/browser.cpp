@@ -197,6 +197,7 @@ void Browser::poll() {
         } else if (now() - last_paint > 180)
             redraw = true;
     }
+    advance_queue();
     if (refresh_at && now() >= refresh_at && !worker && !lists[0].loading && !lists[1].loading &&
         dialog == Dialog::None) {
         save_view();
@@ -259,6 +260,7 @@ void Browser::capture(Op op, bool stash) {
 }
 bool Browser::gather(Request &r, Op op) {
     auto &l = list();
+    r.bound = false;
     r.op = op;
     r.count = 0;
     r.conflict = Conflict::Ask;
@@ -359,6 +361,13 @@ void Browser::capture_ready(Op op) {
 void Browser::start() {
     if (worker) return;
     dialog = Dialog::None;
+    if (!inspecting && (work.op == Op::Copy || work.op == Op::Move) && !work.bound) {
+        if (os::stat(work.destination, work.directory) || !folder(work.directory)) {
+            notice("Choose an available destination.");
+            return;
+        }
+        work.bound = true;
+    }
     if (!shared.allocate(sizeof(Channel))) {
         notice("Insufficient memory.");
         return;
@@ -453,7 +462,13 @@ void Browser::result() {
         if (r.uncertain) details.add("\nInspect the source and destination.");
         if (r.completed) details.add("\nAlready completed    ").number(r.completed);
         if (!r.retained.empty()) details.add("\nRetained at    ").add(r.retained);
-        show(Dialog::Info, "Operation stopped", details);
+        if (!r.target.empty()) details.add("\nTarget    ").add(r.target);
+        bool retry = (work.op == Op::Copy || work.op == Op::Move) &&
+                     work.conflict != Conflict::Merge && !r.uncertain && r.retained.empty() &&
+                     r.error != -ECANCELED && r.error != -ESTALE && r.error != -EINVAL &&
+                     r.next < work.count;
+        if (retry) details.add("\nR   Recheck and retry remaining items   /   Esc closes");
+        show(retry ? Dialog::Retry : Dialog::Info, "Operation stopped", details);
     } else {
         if (work.op == Op::Move && clipboard.op == Op::Move && clipboard.count &&
             clipboard.items[0].path.view() == work.items[0].path.view()) {

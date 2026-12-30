@@ -290,6 +290,7 @@ void Browser::paint() {
     auto &l = list();
     Line details;
     if (worker) {
+        if (waiting) details.number(waiting).add(" waiting    ");
         auto planned = __atomic_load_n(&channel->planned, __ATOMIC_ACQUIRE);
         details.add(inspecting ? View("Inspecting") : verbs[unsigned(work.op)])
             .add("    ")

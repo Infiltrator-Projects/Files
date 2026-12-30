@@ -24,6 +24,17 @@ View describe(long status) {
         return "Choose a folder";
     case EINVAL:
         return "Invalid name or destination";
+    case ENETUNREACH:
+    case EHOSTUNREACH:
+    case ENETDOWN:
+    case ENOTCONN:
+    case ECONNRESET:
+    case ETIMEDOUT:
+        return "Network location disconnected or timed out";
+    case ENODEV:
+    case ENXIO:
+    case ENOMEDIUM:
+        return "The device or its media is unavailable";
     case EROFS:
         return "Read-only location";
     case ELOOP:
@@ -396,6 +407,8 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
         if (p.output.empty() || p.output.data[0] != '/' || !leaf(base(p.output))) return -EINVAL;
         auto dir = directory(parent(p.output));
         if (!dir || !inspect(dir.n, p.directory_id)) return -ENOTDIR;
+        if ((r.op == Op::Copy || r.op == Op::Move) && r.bound && !same(r.directory, p.directory_id))
+            return -ESTALE;
         if (r.op == Op::Mode || r.op == Op::Delete) continue;
         if (folder(s.id) && (r.op == Op::Copy || r.op == Op::Move || r.op == Op::Rename ||
                              r.op == Op::Trash || r.op == Op::Zip || r.op == Op::Restore)) {
@@ -514,6 +527,7 @@ long plan_merge(const Request &r, Request &items, Plan *plans, Channel &job) {
     auto from = directory(s.path), out = directory(destination);
     if (!from || !out || !inspect(from.n, before) || !stable(before, s.id) || !inspect(out.n, to))
         return -ESTALE;
+    if (r.bound && !same_dir(directory(r.destination).n, r.directory)) return -ESTALE;
     if (r.confirmed.conflicts && (!r.confirmed.present[0] || !stable(to, r.confirmed.entries[0]) ||
                                   !same_dir(directory(r.destination).n, r.confirmed.directory)))
         return -ESTALE;

@@ -24,6 +24,7 @@ constexpr Choice actions_list[] = {
     {meta('t'), "Edit selected tags              Alt+T"},
     {meta('q'), "Save this search                Alt+Q"},
     {meta('g'), "Saved searches                  Alt+G"},
+    {ctrl('p') | shift, "Transfers                      Ctrl+Shift+P"},
     {F11, "Compare two files               F11"},
     {ctrl('t') | shift, "Reopen tab                      Ctrl+Shift+T"},
     {ctrl('d') | shift, "Duplicate tab                   Ctrl+Shift+D"},
@@ -204,6 +205,10 @@ void Browser::input_event(Event event) {
     redraw = true;
     int k = event.key, key = k & 65535;
     bool ctrl_down = k & control, ext = k & shift;
+    if (key == Close && waiting) {
+        notice("Transfers are waiting. Ctrl+Shift+P opens the queue.");
+        return;
+    }
     if (key == Close) {
         running = false;
         return;
@@ -251,6 +256,16 @@ void Browser::input_event(Event event) {
             dialog = Dialog::None;
             return;
         }
+        if (dialog == Dialog::Queue && k == DeleteKey && waiting) {
+            queue[(first_job + waiting - 1) % 8].release();
+            --waiting;
+            operation_list();
+            return;
+        }
+        if (dialog == Dialog::Retry && k == 'r') {
+            retry_transfer();
+            return;
+        }
         if (dialog == Dialog::Menu) {
             if (key == Click && hit >= menu_hit && hit < menu_hit + int(action_count)) {
                 menu_pos = unsigned(hit - menu_hit);
@@ -289,7 +304,8 @@ void Browser::input_event(Event event) {
             publish(3);
             return;
         }
-        if (dialog == Dialog::Help || dialog == Dialog::Info || dialog == Dialog::Preview) {
+        if (dialog == Dialog::Retry || dialog == Dialog::Queue || dialog == Dialog::Help ||
+            dialog == Dialog::Info || dialog == Dialog::Preview) {
             if (k == Down || k == WheelDown || k == PgDown)
                 scroll += k == PgDown ? 10 : 2;
             else if (k == Up || k == WheelUp || k == PgUp)
@@ -454,7 +470,15 @@ void Browser::input_event(Event event) {
         __atomic_fetch_xor(&channel->paused, 1u, __ATOMIC_ACQ_REL);
         return;
     }
+    if (k == (ctrl('p') | shift)) {
+        operation_list();
+        return;
+    }
     if (k == ctrl('q')) {
+        if (waiting) {
+            operation_list();
+            return;
+        }
         running = false;
         return;
     }
@@ -761,6 +785,14 @@ void Browser::input_event(Event event) {
             break;
         }
         l.move(next, ext);
+        return;
+    }
+    if (worker && (k == ctrl('c') || k == ctrl('x'))) {
+        if (gather(clipboard, k == ctrl('x') ? Op::Move : Op::Copy)) publish();
+        return;
+    }
+    if (worker && k == ctrl('v')) {
+        enqueue();
         return;
     }
     if (worker) {

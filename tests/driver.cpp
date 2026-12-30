@@ -218,6 +218,32 @@ int interaction(int argc, char **argv) {
     expect(restored.restore() && restored.tab().split && restored.tab().active == 1 &&
                restored.pinned == 1 && restored.pane().history.path() == app.path(),
            "session round trip");
+    press(TabKey);
+    press(ctrl('n'));
+    enter(app, "queue-one");
+    press(ctrl('n'));
+    enter(app, "queue-two");
+    expect(app.list().select("queue-one"), "select first transfer");
+    press(ctrl('c'));
+    app.input_event({TabKey});
+    app.input_event({ctrl('v')});
+    expect(app.worker > 0, "first transfer");
+    app.input_event({TabKey});
+    expect(app.list().select("queue-two"), "select second transfer");
+    app.input_event({ctrl('c')});
+    app.input_event({TabKey});
+    app.input_event({ctrl('v')});
+    app.input_event({ctrl('v')});
+    expect(app.waiting == 2, "queue snapshots");
+    app.input_event({ctrl('p') | shift});
+    expect(app.dialog == Dialog::Queue && match(app.body, "queue-two"), "queued transfer inspection");
+    app.input_event({DeleteKey});
+    expect(app.waiting == 1, "remove last queued transfer");
+    app.input_event({Esc});
+    settle(app);
+    expect(!app.waiting && !app.worker && !os::stat(join(app.path(), "queue-one"), guarded) &&
+               !os::stat(join(app.path(), "queue-two"), guarded),
+           "serial queue completion");
     // Close while the worker owns the transfer. The event loop must still
     // wait for completion and leave a closed, inspectable journal.
     press(TabKey);
