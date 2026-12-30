@@ -4,7 +4,7 @@
 
 The C++20 rewrite passes the shared operation checks and produces a standalone executable. Replacing the current release would still remove working desktop and time presentation features. Ordinary file manager requirements remain incomplete independently of any work on InfiltratorFS.
 
-This review compares [main 0.1.85](https://github.com/Infiltrator-Projects/Files/tree/d0bf36c5c6987786c2b6ec398f1a109f9a311bed) with [the tested implementation](https://github.com/Infiltrator-Projects/Files/tree/7a1e7a79a74c28b755a2f86fc3f82f782ba78740). [Run 52700028735](https://github.com/Infiltrator-Projects/Files/actions/runs/52700028735) passed the comparison, acceptance and filesystem jobs. Later commits run the same [branch checks](https://github.com/Infiltrator-Projects/Files/actions?query=branch%3Arewrite%2Fcpp20). This is a branch trial. No production release or package publication is part of this decision.
+This review compares [main 0.1.85](https://github.com/Infiltrator-Projects/Files/tree/d0bf36c5c6987786c2b6ec398f1a109f9a311bed) with [the benchmarked implementation](https://github.com/Infiltrator-Projects/Files/tree/7a1e7a79a74c28b755a2f86fc3f82f782ba78740). [Run 52700028735](https://github.com/Infiltrator-Projects/Files/actions/runs/52700028735) passed the comparison, acceptance and filesystem jobs. The [branch checks](https://github.com/Infiltrator-Projects/Files/actions?query=branch%3Arewrite%2Fcpp20) repeat these jobs on each commit. The figures below identify the measured revision explicitly. This is a branch trial. No production release or package publication is part of this decision.
 
 ## Scope of the original specification
 
@@ -51,6 +51,8 @@ The graphical backend needs a local X11-compatible display. Headless commands an
 | Distinct writable volumes | Copied, checked and moved a tree with a symbolic link in both directions. |
 | Staged copy interruption | Tested source and destination substitution and process termination, then inspected remaining objects and incomplete operation records. |
 | Large inputs | Checked a sparse 5 GiB file and a bounded listing of 100,001 entries. The listing reports truncation. |
+
+A subsequent test with an empty executable search path caught a first-use conflict. When the journal directory was first created beside a requested new folder, its parent changed timestamp. The creation check now binds the directory identity, type, permissions and owner and refuses an existing name. The other operations retain their source version checks. The regression suite covers first use, a substituted destination parent and changed parent permissions.
 
 The [filesystem checks](tests/filesystems.sh) use disposable images in a private mount namespace with the application running unprivileged. The [interruption tests](tests/interruption.py) simulate process and pathname failures. They cannot establish durability after a physical power cut.
 

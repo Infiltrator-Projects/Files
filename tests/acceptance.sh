@@ -7,9 +7,18 @@ trap 'rm -rf -- "$root"' EXIT
 export HOME="$root" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_DATA_HOME="$root/data"
 unset DISPLAY
 cd "$root"
-act() { "$exe" --file "$@" >/dev/null; }
+act() { PATH=/no/such/bin "$exe" --file "$@" >/dev/null; }
 reject() { if "$@" >out 2>err; then echo "Unexpected success $*" >&2; exit 1; else status=$?; [[ $status == 1 ]]; fi; }
 check() { printf 'Passed %s\n' "$1"; }
+# The first operation creates the journal beside the requested folder.
+# No shell helper is available to the application.
+PATH=/no/such/bin "$exe" --file folder first > /dev/null
+test -d first
+PATH=/no/such/bin "$exe" --file new-file first/a > /dev/null
+test -f first/a
+reject act folder first
+test -f first/a
+check first-use
 mkdir source output extra
 act folder source/sub
 act new-file source/sub/empty

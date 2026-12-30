@@ -130,6 +130,16 @@ int interaction(int argc, char **argv) {
     press(ctrl('w'));
     press(F7);
     expect(app.inline_editor, "inline create");
+    {
+        Channel job{};
+        app.work.destination = join(cwd, "misdirected");
+        expect(perform(app.work, job).error == -ESTALE, "reject substituted creation parent");
+        app.work.destination = join(location, "unexpected");
+        app.work.items[0].id.st_mode ^= 0020;
+        expect(perform(app.work, job).error == -ESTALE, "reject changed parent permissions");
+        app.work.items[0].id.st_mode ^= 0020;
+        app.work.destination.reset();
+    }
     app.input_event({'x'});
     press(Esc);
     os::Info cancelled{};

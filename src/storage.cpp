@@ -353,6 +353,14 @@ bool duplicate(Plan *list, unsigned n, View dest) {
         if (!list[i].skip && list[i].output.view() == dest) return true;
     return false;
 }
+// For create requests the "source" is the parent directory. Starting the
+// journal or creating another sibling can change its length and mtime.
+// Bind identity, type, mode and ownership and publish with no replacement.
+bool matches_request(Op op, const Info &expected, const Info &actual) {
+    if (!creating(op)) return stable(expected, actual);
+    return folder(actual) && same(expected, actual) && expected.st_mode == actual.st_mode &&
+           expected.st_uid == actual.st_uid && expected.st_gid == actual.st_gid;
+}
 long plan_all(const Request &r, Plan *plans, Channel &progress) {
     if (!r.count || r.count > batch_limit) return -EINVAL;
     for (unsigned i = 0; i < r.count; i++) {
@@ -362,7 +370,7 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
         p = {};
         Info observed{};
         if (!s.path.good || (s.path.view() != "/" && !leaf(base(s.path))) ||
-            os::stat(s.path, observed) || !stable(s.id, observed))
+            os::stat(s.path, observed) || !matches_request(r.op, s.id, observed))
             return -ESTALE;
         for (unsigned j = 0; j < i; j++)
             if (beneath(s.path, r.items[j].path) || beneath(r.items[j].path, s.path)) return -EINVAL;
@@ -418,6 +426,7 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
         if (p.output.empty() || p.output.data[0] != '/' || !leaf(base(p.output))) return -EINVAL;
         auto dir = directory(parent(p.output));
         if (!dir || !inspect(dir.n, p.directory_id)) return -ENOTDIR;
+        if (creating(r.op) && !matches_request(r.op, s.id, p.directory_id)) return -ESTALE;
         if ((r.op == Op::Copy || r.op == Op::Move) && r.bound && !same(r.directory, p.directory_id))
             return -ESTALE;
         if (r.op == Op::Mode || r.op == Op::Delete) continue;
@@ -573,13 +582,13 @@ bool remember(View old, View trash) {
 }
 long perform_one(const Source &s, const Plan &p, const Request &r, Channel &progress, Outcome &result,
                  Buffers &buffer) {
-    bool create = r.op == Op::Empty || r.op == Op::Folder || r.op == Op::Sparse;
+    bool create = creating(r.op);
     auto in = directory(create ? s.path.view() : parent(s.path));
     auto out = directory(parent(p.output));
     Name old(create || s.path.view() == "/" ? View(".") : base(s.path)), next(base(p.output));
     Info current{};
     if (!in || !out || !same_dir(out.n, p.directory_id) || info(in.n, old.c(), current) ||
-        !stable(s.id, current))
+        !matches_request(r.op, s.id, current))
         return -ESTALE;
     if (progress.cancelled()) return -ECANCELED;
     long rc = 0;
@@ -668,6 +677,7 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
     if (!rc && !direct) rc = info(q.fd.n, "new", ready);
     if (!rc && progress.cancelled()) rc = -ECANCELED;
     if (!rc && (!q.fd.sync() || info(in.n, old.c(), current) || !same(current, s.id) ||
+                (create && !matches_request(r.op, s.id, current)) ||
                 !same_dir(directory(parent(p.output)).n, p.directory_id)))
         rc = -ESTALE;
     if (rc) {

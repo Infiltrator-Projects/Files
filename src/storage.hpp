@@ -23,6 +23,9 @@ enum class Op {
 inline constexpr View verbs[] = {
     "folder", "new-file", "sparse",  "rename", "hard-link", "symlink", "permissions",  "copy",
     "move",   "trash",    "restore", "delete", "zip",       "extract", "batch-rename", "template"};
+inline bool creating(Op op) {
+    return op == Op::Empty || op == Op::Folder || op == Op::Sparse;
+}
 enum class Conflict { Ask, Keep, Skip, Replace, Merge };
 constexpr unsigned batch_limit = 512;
 struct Source {
