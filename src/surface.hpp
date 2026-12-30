@@ -35,6 +35,7 @@ enum Key {
     Click,
     Motion,
     Release,
+    WindowDrop,
     Received,
     Typed,
     PasteFailed,
@@ -91,8 +92,7 @@ struct Surface {
     }
     void bar(int x, int y, int width, Paint paint, int hit = 0) {
         if (y < 0 || y >= h) return;
-        for (int i = max(x, 0); i < min(w, x + width); i++)
-            grid[y][i] = {' ', paint, hit};
+        for (int i = max(x, 0); i < min(w, x + width); i++) grid[y][i] = {' ', paint, hit};
     }
     void draw(int x, int y, View text, Paint paint = Paint::Body, int hit = 0, int width = columns);
     U32 ink(Paint p) const;
@@ -110,7 +110,10 @@ class Display {
     U64 deadline{};
     bool fetching{};
     unsigned serial{};
-    U16 reply_id{};
+    U16 reply_id{}, drop_sequence{};
+    U32 desktop_root{}, frame_id{};
+    int drop_modifiers{};
+    bool drop_pending{};
     void convert(U32 target);
     Event selection_event(Byte *p);
     void sync_exchange();
@@ -136,6 +139,7 @@ class Display {
     alignas(8) Byte saved[128]{};
 
   public:
+    bool represents(U32 window) const { return window && (window == win || window == frame_id); }
     int descriptor() const { return tty ? 0 : socket.n; }
     bool open(bool force_tty, Surface &s, Exchange &clip, bool spoken = false);
     Event next(int timeout, Surface &s);

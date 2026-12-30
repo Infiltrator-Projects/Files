@@ -504,7 +504,8 @@ long plan_all(const Request &r, Plan *plans, Channel &progress, Outcome *evidenc
             if (access && access != -ENOSYS) return access;
         }
         if (creating(r.op) && !matches_request(r.op, s.id, p.directory_id)) return -ESTALE;
-        if ((r.op == Op::Copy || r.op == Op::Move) && r.bound && !same(r.directory, p.directory_id))
+        if ((r.op == Op::Copy || r.op == Op::Move || r.op == Op::SymLink) && r.bound &&
+            !same(r.directory, p.directory_id))
             return -ESTALE;
         if (r.op == Op::Owner || r.op == Op::Mode || acl_op(r.op) || r.op == Op::Delete) continue;
         if (folder(s.id) &&

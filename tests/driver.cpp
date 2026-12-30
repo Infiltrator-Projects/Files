@@ -37,6 +37,34 @@ int interaction(int argc, char **argv) {
     auto &app = *::new (memory.p) Browser{};
     app.init(argc, argv, 2, false);
     settle(app);
+    {
+        auto config = join(os::config_home(), "infiltrator");
+        expect(os::private_dir(config), "policy directory");
+        auto path = join(config, "presentation.conf");
+        auto apply = [&](View record, bool expected) {
+            auto fd = os::open(path, O_CREAT | O_TRUNC | O_WRONLY);
+            expect(fd && os::print(record, fd.n), "write independent preference fixture");
+            fd.reset();
+            app.system_policy.next = 0;
+            auto until = os::now() + 6000;
+            do {
+                app.poll();
+                os::wait(nullptr, 0, 4);
+                expect(os::now() < until, "system policy update timeout");
+            } while (app.system_policy.reader || app.system_policy.next == 0);
+            expect(app.presentation.fallback != expected, "policy validation");
+        };
+        apply("version=3\nclock-mode=standard-24\ncalendar=gregorian\nshow-seconds=true\nlocation-"
+              "configured=false\nlatitude=0.000000\nlongitude=0.000000\n",
+              true);
+        expect(app.presentation.policy.show_seconds &&
+                   View(app.presentation.policy.clock_mode) == "standard-24",
+               "live Settings policy");
+        apply("version=3\nclock-mode=not-a-clock\n", false);
+        expect(!os::sys(__NR_unlinkat, AT_FDCWD, path.c(), 0), "remove fixture");
+        app.system_policy.next = 0;
+        std::puts("Passed live System Settings V3 reload and malformed policy fallback");
+    }
     expect(summary(1023).view() == "1023 B" && summary(1536).view() == "1.5 KiB" &&
                summary(1048576).view() == "1.0 MiB" && summary(~U64(0)).view() == "16.0 EiB",
            "Common scale and rounding");
@@ -356,6 +384,18 @@ int interaction(int argc, char **argv) {
                !app.worker,
            "confirmed drop only");
     press(Esc);
+    for (auto modifier : {control, shift, control | shift}) {
+        app.input_event(start_drag);
+        auto drop = folder_drop;
+        drop.key |= modifier;
+        app.input_event(drop);
+        auto expected = modifier == control ? Op::Copy : modifier == shift ? Op::Move : Op::SymLink;
+        expect(app.dialog == Dialog::Transfer && app.work.op == expected &&
+                   (expected == Op::SymLink ? parent(app.work.destination)
+                                            : app.work.destination.view()) == destination.view(),
+               "explicit copy move and link on drop");
+        press(Esc);
+    }
     os::Info no_copy{};
     expect(os::stat(join(destination, "item2"), no_copy) == -ENOENT, "drop cancelled");
     app.exchange.owned = false;
@@ -526,6 +566,10 @@ int interaction(int argc, char **argv) {
 } // namespace
 int main(int argc, char **argv, char **env) {
     files::os::environment = env;
+    if (argc == 2 && files::View(argv[1]) == "--check-colour") {
+        unsigned preference{};
+        return files::system_colour(preference) || preference != 1;
+    }
     if (argc == 2 && files::View(argv[1]) == "--check-notification") {
         using namespace files;
         if (should_notify(1, 10000, 0, false, false, 0) ||

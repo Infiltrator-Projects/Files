@@ -39,6 +39,7 @@ void Browser::init(int argc, char **argv, int start_index, bool snapshot) {
     user_folders(special);
     volumes.scan();
     presentation.load();
+    system_policy.dark = env("COLORFGBG").ends_with(";0");
     check_places();
     if (!snapshot && !secondary) (void)state.restore();
     if (start_index < argc) {
@@ -187,7 +188,50 @@ void Browser::close_tab() {
     schedule();
     refresh(true);
 }
+void Browser::refresh_policy() {
+    auto &s = system_policy;
+    auto tick = now();
+    if (s.reader) {
+        int code{};
+        auto done = sys(__NR_wait4, s.reader, &code, 1, 0);
+        if (done == s.reader && !code) {
+            auto &current = *reinterpret_cast<SystemPolicy::Readout *>(s.result.data);
+            auto dark =
+                current.scheme == 1 || (!current.scheme && env("COLORFGBG").ends_with(";0"));
+            if (dark != s.dark || presentation.fallback != current.fallback ||
+                __builtin_memcmp(&current.temporal, &presentation.policy,
+                                 sizeof current.temporal)) {
+                presentation.policy = current.temporal;
+                presentation.fallback = current.fallback;
+                s.dark = dark;
+                redraw = true;
+            }
+        } else if (done == 0 || done == -EINTR) {
+            if (tick < s.deadline) return;
+            retire_reader(s.reader);
+        }
+        s.result.release();
+        s.reader = 0;
+    }
+    if (tick < s.next || !running) return;
+    s.next = tick + 5000;
+    if (!reap_readers() || !s.result.allocate(sizeof(SystemPolicy::Readout))) return;
+    auto &next = *::new (s.result.data) SystemPolicy::Readout{};
+    s.deadline = tick + 2200;
+    s.reader = sys(__NR_fork);
+    if (!s.reader) {
+        Presentation latest;
+        latest.load();
+        next.temporal = latest.policy;
+        next.fallback = latest.fallback;
+        if (screen.graphical && state.appearance == 0 && !env("DBUS_SESSION_BUS_ADDRESS").empty())
+            (void)system_colour(next.scheme);
+        quit(0);
+    }
+    if (s.reader < 0) s.reader = 0;
+}
 void Browser::poll() {
+    refresh_policy();
     reap_readers();
     finish_jump();
     if (images.collect()) redraw = true;

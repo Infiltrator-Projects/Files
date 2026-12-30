@@ -107,6 +107,26 @@ for n in {1..100}; do
 done
 test -d "$root/test/graphical/fromsecond"
 sleep 0.45
+# Both windows belong to this process, and the two active folders differ.
+# Drag sample.txt (row 8, 21px cells) across the gap to the second window.
+xdotool windowsize "$wid" 580 510 windowmove "$wid" 0 0
+xdotool windowsize "$other" 580 510 windowmove "$other" 640 0
+xdotool windowfocus --sync "$wid"
+sleep 0.4
+xdotool mousemove --window "$wid" 368 177 mousedown 1
+xdotool mousemove --window "$wid" 445 177
+xdotool mousemove --window "$other" 320 318 mouseup 1
+sleep 0.45
+test ! -e "$root/test/graphical/sample.txt"
+xdotool key Return
+for n in {1..100}; do
+    [[ -f "$root/test/graphical/sample.txt" ]] && break
+    sleep 0.05
+done
+cmp "$root/test/sample.txt" "$root/test/graphical/sample.txt"
+echo "Passed X11 confirmed file drop between separate windows"
+xdotool windowfocus --sync "$other"
+sleep 0.35
 # Leaving the first window open, send the sole tab back and restore its history.
 xdotool key alt+shift+w
 for n in {1..100}; do

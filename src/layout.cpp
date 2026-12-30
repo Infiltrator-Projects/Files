@@ -218,8 +218,7 @@ void Browser::paint() {
     s.used = 0;
     inline_editor = false;
     ++images.frame;
-    s.theme = infiltratr_theme_resolve(InfiltratrThemeMode(state.appearance),
-                                       os::env("COLORFGBG").ends_with(";0"));
+    s.theme = infiltratr_theme_resolve(InfiltratrThemeMode(state.appearance), system_policy.dark);
     for (int i = 0; i < s.h; i++) s.bar(0, i, s.w, P::Body);
     if (s.w < 36 || s.h < 13) {
         s.draw(1, 1, tr("Enlarge the window to use Files"), P::Warning);

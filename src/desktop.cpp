@@ -10,6 +10,46 @@ long desktop_mount(Bus &, View, Path &);
 namespace {
 constexpr View udisks = "org.freedesktop.UDisks2", block = "org.freedesktop.UDisks2.Block";
 constexpr View fs = "org.freedesktop.UDisks2.Filesystem", drive = "org.freedesktop.UDisks2.Drive";
+// Record only the checked local device, the broker operation and its
+// outcome. No addresses, secrets, mount options or authorisation tokens.
+struct DeviceAudit {
+    Fd root, file;
+    U64 token{};
+    bool begin() {
+        auto dir = state();
+        if (!private_dir(dir)) return false;
+        root = directory(dir);
+        if (!root) return false;
+        file = openat(root.n, "device-requests.log", O_WRONLY | O_CREAT | O_APPEND);
+        Info s{};
+        token = random();
+        return token && file && inspect(file.n, s) && owned(s) && regular(s) && s.st_nlink == 1 &&
+               !(s.st_mode & 0077);
+    }
+    bool record(View verb, View target, U64 number, bool start, long rc = 0) {
+        Line row;
+        row.number(now(0))
+            .ch('\t')
+            .number(token, 16)
+            .ch('\t')
+            .number(sys(__NR_geteuid))
+            .ch('\t')
+            .add(verb)
+            .ch('\t')
+            .add(target)
+            .ch('\t')
+            .number(number)
+            .ch('\t');
+        if (start)
+            row.add("request");
+        else if (!rc)
+            row.add("accepted");
+        else
+            row.add("error=").number(U64(-rc));
+        row.ch('\n');
+        return row.good && print(row, file.n) && file.sync() && root.sync();
+    }
+};
 long change_device(View verb, View target, Path &answer) {
     if (!target.starts_with("/dev/") || !leaf(part(target, 5))) return -EINVAL;
     Path object("/org/freedesktop/UDisks2/block_devices/");
@@ -59,11 +99,14 @@ long change_device(View verb, View target, Path &answer) {
                   : verb == "unmount" ? "Unmount"
                   : verb == "eject"   ? "Eject"
                                       : "PowerOff";
+    DeviceAudit audit;
+    if (!audit.begin() || !audit.record(verb, target, number, true)) return -EIO;
     Message options;
     options.dict();
     bus.deadline = now() + 120000;
     auto rc =
         bus.call(udisks, object, physical ? drive : fs, method, "a{sv}", options, reply, true);
+    if (!audit.record(verb, target, number, false, rc)) return -EUCLEAN;
     if (rc) return rc;
     if (verb == "mount") {
         auto location = reply.body.str();
@@ -120,6 +163,25 @@ long remote(View uri, Path &answer) {
     return -ETIMEDOUT;
 }
 } // namespace
+long system_colour(unsigned &scheme) {
+    Bus bus;
+    if (auto rc = bus.connect(false, 1000)) return rc;
+    Message args;
+    args.str("org.freedesktop.appearance");
+    args.str("color-scheme");
+    Reply reply;
+    if (auto rc = bus.call("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                           "org.freedesktop.portal.Settings", "Read", "ss", args, reply))
+        return rc;
+    if (reply.signature != "v") return -EBADMSG;
+    auto type = reply.body.str(true);
+    if (type == "v") type = reply.body.str(true);
+    if (type != "u") return -EBADMSG;
+    auto value = reply.body.take<U32>();
+    if (!reply.body.done() || value > 2) return -EBADMSG;
+    scheme = value;
+    return 0;
+}
 bool valid_remote(View uri) {
     if (!uri.starts_with("smb://") && !uri.starts_with("sftp://") && !uri.starts_with("davs://"))
         return false;
@@ -151,6 +213,8 @@ long platform_request(View verb, View target, Path &answer) {
 }
 View platform_error(long code) {
     switch (-code) {
+    case EUCLEAN:
+        return "Device result could not be recorded. Check the mount before retrying.";
     case EBUSY:
         return "Device busy. Finish transfers, close files and leave folders on this drive, then "
                "retry. Nothing was forced.";

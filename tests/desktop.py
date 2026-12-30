@@ -73,6 +73,11 @@ class Drive(dbus.service.Object):
 
 
 class Portal(dbus.service.Object):
+    @dbus.service.method("org.freedesktop.portal.Settings", in_signature="ss", out_signature="v")
+    def Read(self, group, key):
+        assert (group, key) == ("org.freedesktop.appearance", "color-scheme")
+        return dbus.UInt32(1, variant_level=2)
+
     @dbus.service.method("org.freedesktop.portal.OpenURI", in_signature="ssa{sv}",
                          out_signature="o", sender_keyword="sender")
     def OpenURI(self, parent, uri, options, sender=None):
@@ -154,6 +159,7 @@ with tempfile.TemporaryDirectory() as home:
         assert p.returncode == code, (args, p.stderr, p.returncode)
         return p.stderr if code else p.stdout
 
+    run("--check-colour", program=Path(sys.argv[2]).resolve())
     node = "/dev/files-test"
     assert "isolated test" in run("--mount", node)
     run("--unmount", node)
@@ -161,6 +167,15 @@ with tempfile.TemporaryDirectory() as home:
     run("--eject", node)
     run("--power-off", node)
     run("--mount", "/dev/../bad", code=1)
+    audit = Path(home)/"state/files/device-requests.log"
+    assert audit.stat().st_mode & 0o077 == 0
+    lines = [line.split("\t") for line in audit.read_text().splitlines()]
+    assert len(lines) == 10
+    for index, action in enumerate(["mount", "unmount", "unmount", "eject", "power-off"]):
+        first, last = lines[index*2:index*2+2]
+        assert first[1:6] == last[1:6] and first[3:5] == [action, node]
+        assert first[-1] == "request" and last[-1] == ("error=16" if index == 2 else "accepted")
+    print("Passed portal appearance and per-operation broker audit including refused request")
     assert run("--connect", "smb://office/data/reports").strip() == str(mount/"reports")
     assert "Authentication failed" in run("--connect", "smb://denied/test", code=1)
     assert "disconnected" in run("--connect", "sftp://down/test", code=1)

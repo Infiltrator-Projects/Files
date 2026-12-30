@@ -51,7 +51,7 @@ void Browser::transfer_prompt() {
         .number(work.count)
         .add(work.count == 1 ? " item?" : " items?");
     Text<32768> details("Destination\n");
-    details.add(work.destination).add("\n\nFrom\n");
+    details.add(printable_path(work.destination)).add("\n\nFrom\n");
     for (unsigned i = 0; i < work.count; ++i) {
         if (details.used > 28000) {
             details.add("... more items\n");
@@ -104,7 +104,7 @@ void Browser::pointer(Event event, int hit) {
         if (!release) return;
         unsigned from = unsigned(origin - pin_hit);
         if (hit == origin && !dragging)
-            jump(state.bookmarks[from]);
+            jump(state.bookmarks[from], &state.pinned_ids[from]);
         else if (hit >= pin_hit && hit < pin_hit + int(state.pinned)) {
             unsigned to = unsigned(hit - pin_hit);
             while (from < to) {
@@ -150,8 +150,8 @@ void Browser::pointer(Event event, int hit) {
         return;
     }
     last_click = 0;
-    bool moving = event.key & shift, linking = moving && (event.key & control);
-    auto op = linking ? Op::SymLink : moving ? Op::Move : Op::Copy;
+    auto op = drop_operation(event.key);
+    bool linking = op == Op::SymLink, moving = op != Op::Copy;
     Path target;
     Info archive{};
     if (hit >= crumb_hit) {

@@ -24,5 +24,6 @@ struct Applications {
     void discover(const Source &target);
     long launch(unsigned index, bool remember) const;
 };
+long open_settings();
 long open_terminal(View path, const os::Info *selected = nullptr);
 } // namespace files

@@ -256,6 +256,11 @@ bool desktop_id(View id) {
     return true;
 }
 } // namespace
+long open_settings() {
+    constexpr auto program = "/Programs/system-settings";
+    const char *args[] = {program, nullptr};
+    return spawn(program, args);
+}
 long open_terminal(View path, const Info *selected) {
     // Never interpolate a directory into a command. Change directory on the
     // verified descriptor in the child only, then start the selected terminal.

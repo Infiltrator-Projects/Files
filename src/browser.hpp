@@ -59,6 +59,19 @@ struct Browser {
     Workspace state;
     Volumes volumes;
     Presentation presentation;
+    struct SystemPolicy {
+        struct Readout {
+            InfiltratrTemporalPolicyV3 temporal;
+            bool fallback{};
+            unsigned scheme{};
+        };
+        Shared result;
+        long reader{};
+        U64 deadline{}, next{};
+        bool dark{};
+        ~SystemPolicy() { os::retire_reader(reader); }
+    } system_policy;
+    void refresh_policy();
     bool visible[7]{};
     void check_places();
     Surface screen;
@@ -197,6 +210,9 @@ struct Browser {
 inline constexpr int tab_hit = 1000, place_hit = 1100, pin_hit = 1200, recent_hit = 1300,
                      menu_hit = 1400, pane_hit = 1600, volume_hit = 1700, row_hit = 1000000,
                      side_stride = 100001, crumb_hit = 1210000, crumb_side = 4096;
+inline constexpr Op drop_operation(int key) {
+    return !(key & shift) ? Op::Copy : (key & control) ? Op::SymLink : Op::Move;
+}
 inline constexpr int ctrl(int key) { return key | control; }
 inline constexpr int meta(int key) { return key | alt; }
 Line summary(U64 bytes);

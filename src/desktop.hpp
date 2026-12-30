@@ -3,6 +3,7 @@
 #include "storage.hpp"
 namespace files {
 bool valid_remote(View uri);
+long system_colour(unsigned &scheme);
 bool device_action(View verb);
 long platform_request(View verb, View target, Path &answer);
 View platform_error(long code);

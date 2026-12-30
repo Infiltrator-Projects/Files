@@ -15,8 +15,7 @@ void store(Byte *p, U32 value, int bytes = 4) {
 }
 unsigned load(const Byte *p, int bytes = 4) {
     unsigned value = 0;
-    while (bytes--)
-        value = value * 256 + p[bytes];
+    while (bytes--) value = value * 256 + p[bytes];
     return value;
 }
 size_t pad(size_t n) { return (n + 3) & ~size_t(3); }
@@ -169,6 +168,7 @@ bool Display::open(bool force, Surface &s, Exchange &clip, bool spoken) {
     auto metrics = infiltratr_design_metrics();
     if (infiltratr_design_metrics_is_valid(metrics))
         cell_h = int(metrics->section_spacing + metrics->compact_spacing / 2);
+    desktop_root = root_id;
     win = id | 1;
     gc = id | 2;
     unsigned first = buffer[26], last = buffer[27];
@@ -273,12 +273,10 @@ void Display::draw_text(const Surface &s, int x, int y, int end, Paint role, U32
         return pixel;
     };
     while (x < end) {
-        while (x < end && s.grid[y][x].ch == ' ')
-            ++x;
+        while (x < end && s.grid[y][x].ch == ' ') ++x;
         if (x == end) break;
         int next = min(x + batch, end);
-        while (next > x && s.grid[y][next - 1].ch == ' ')
-            --next;
+        while (next > x && s.grid[y][next - 1].ch == ' ') --next;
         int width = (next - x) * cell_w;
         auto pixels = request(72, 24 + 4 * width * cell_h, 2);
         store(pixels + 4, win);
@@ -327,15 +325,13 @@ bool Display::render(const Surface &s) {
         for (int x = 0; x < s.w;) {
             auto role = s.grid[y][x].paint;
             int stop = x + 1;
-            while (stop < s.w && stop - x < 240 && s.grid[y][stop].paint == role)
-                ++stop;
+            while (stop < s.w && stop - x < 240 && s.grid[y][stop].paint == role) ++stop;
             auto bg = s.paper(role);
             rectangle(x * cell_w, y * cell_h, (stop - x) * cell_w, cell_h, bg);
             if (role == Paint::Selected || role == Paint::Mark)
                 rectangle(x * cell_w, y * cell_h, 3, cell_h, s.theme->neutral_accent_rgb);
             int end = stop;
-            while (end > x && s.grid[y][end - 1].ch == ' ')
-                --end;
+            while (end > x && s.grid[y][end - 1].ch == ' ') --end;
             if (end > x && fonts.cache.p)
                 draw_text(s, x, y, end, role, bg);
             else if (end > x) {
@@ -401,6 +397,16 @@ Event Display::next(int timeout, Surface &s) {
     Byte p[32];
     if (!exact(socket.n, p, sizeof p)) return {Close};
     auto type = p[0] & 127;
+    if (drop_pending && (type == 1 || type == 0) && load(p + 2, 2) == drop_sequence) {
+        drop_pending = false;
+        if (!type || !p[1] || load(p + 4)) return {Release, -1, -1};
+        return {WindowDrop | drop_modifiers, 0, 0, 1, load(p + 8)};
+    }
+    if (type == 21 && !(p[0] & 128) && load(p + 8) == win) {
+        auto parent_id = load(p + 12);
+        frame_id = parent_id == desktop_root ? 0 : parent_id;
+        return {};
+    }
     if (type == 1 || (type >= 29 && type <= 31)) return selection_event(p);
     if (type == 0) {
         if (p[1] == 3 && (p[10] == 18 || p[10] == 25)) return {};
@@ -421,6 +427,21 @@ Event Display::next(int timeout, Surface &s) {
     int mods = (state & 4 ? control : 0) | (state & 8 ? alt : 0) | (state & 1 ? shift : 0);
     if (type == 5 || type == 6) {
         if (type == 5 && p[1] != 1) return {};
+        // During an implicit pointer grab the release belongs to the source
+        // window. Ask the X server which top-level window was under that
+        // screen coordinate. Match the asynchronous result by sequence.
+        if (type == 5 && !drop_pending &&
+            (load(p + 24, 2) >= unsigned(pw) || load(p + 26, 2) >= unsigned(ph))) {
+            auto query = request(40, 16);
+            store(query + 4, desktop_root);
+            store(query + 8, desktop_root);
+            store(query + 12, load(p + 20, 2), 2);
+            store(query + 14, load(p + 22, 2), 2);
+            drop_sequence = U16(serial);
+            drop_modifiers = mods;
+            drop_pending = flush();
+            return drop_pending ? Event{} : Event{Close};
+        }
         return {(type == 5 ? Release : Motion) | mods, int(load(p + 24, 2)) / cell_w,
                 int(load(p + 26, 2)) / cell_h, p[1]};
     }

@@ -70,3 +70,11 @@ wait "$holder"
 app --unmount
 if findmnt --source "$device"; then exit 1; fi
 echo 'Verified real UDisks2 busy refusal followed by clean unmount'
+sudo awk -F '\t' -v node="$device" '
+    $5 != node {exit 1}
+    $7 == "request" {if (seen[$2]++) exit 1; requests++}
+    $7 == "accepted" {if (seen[$2] != 1) exit 1; allowed++}
+    $7 == "error=16" {if (seen[$2] != 1) exit 1; busy++}
+    END {if(requests != 3 || allowed != 2 || busy != 1) exit 1}
+' "$work/$profile/state/files/device-requests.log"
+echo "Passed real UDisks per-request audit"

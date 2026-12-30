@@ -80,6 +80,7 @@ constexpr Choice actions_list[] = {
     {F9, "Split view                      F9"},
     {ctrl('d'), "Toggle bookmark                 Ctrl+D"},
     {ctrl('p'), "Toggle private folder           Ctrl+P"},
+    {F10 | shift, "Open System Settings            Shift+F10"},
     {F10, "Change appearance               F10"},
     {F1, "Keyboard shortcuts              F1"}};
 constexpr View help =
@@ -846,7 +847,13 @@ void Browser::input_event(Event event) {
         schedule();
         return;
     }
+    if (k == (F10 | shift)) {
+        if (auto rc = open_settings())
+            show(Dialog::Info, "System Settings unavailable", describe(rc));
+        return;
+    }
     if (k == F10) {
+        system_policy.next = 0;
         state.appearance = (state.appearance + 1) % 3;
         schedule();
         return;

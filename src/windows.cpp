@@ -16,8 +16,7 @@ struct Window {
         if (!display.open(terminal, screen, app.exchange, access.spoken)) return false;
         screen.theme =
             infiltratr_theme_resolve(InfiltratrThemeMode(0), env("COLORFGBG").ends_with(";0"));
-        for (int y = 0; y < screen.h; ++y)
-            screen.bar(0, y, screen.w, Paint::Body);
+        for (int y = 0; y < screen.h; ++y) screen.bar(0, y, screen.w, Paint::Body);
         screen.draw(2, 1, "FILES", Paint::Heading);
         screen.draw(2, 3, "Opening workspace...", Paint::Muted);
         return access.spoken || display.render(screen);
@@ -78,8 +77,7 @@ struct Windows {
             receiver->refresh(true);
         } else {
             unsigned slot = 0;
-            while (slot < limit && rows[slot])
-                ++slot;
+            while (slot < limit && rows[slot]) ++slot;
             auto window = create(slot, false, false);
             if (!window) {
                 sender.notice(slot == limit ? "Eight windows are already open."
@@ -135,6 +133,39 @@ struct Windows {
         }
         discard(i);
     }
+    void drop(Window &from, const Event &event) {
+        auto &source = from.app;
+        bool active = source.down >= row_hit && source.down < crumb_hit &&
+                      source.dialog == Dialog::None && !source.worker;
+        source.down = 0;
+        source.band = source.dragging = source.deferred = false;
+        source.last_click = 0;
+        if (!active) return;
+        for (auto *peer : rows) {
+            if (!peer || peer == &from || !peer->display.represents(event.scalar)) continue;
+            auto &target = peer->app;
+            auto &l = target.list();
+            if (!target.running || target.dialog != Dialog::None || target.pane().recursive ||
+                l.loading || l.error || !l.catalogue || !l.catalogue->directory_id.st_ino)
+                break;
+            auto op = drop_operation(event.key);
+            if (!source.gather(source.work, op)) return;
+            auto &job = source.work;
+            if (op == Op::SymLink && job.count != 1) {
+                source.notice("Select one item to link.");
+                return;
+            }
+            job.bound = true;
+            job.directory = l.catalogue->directory_id;
+            job.destination = op == Op::SymLink ? join(target.path(), base(job.items[0].path))
+                                                : Path(target.path());
+            if (job.destination.empty()) break;
+            source.transfer_prompt();
+            source.redraw = true;
+            return;
+        }
+        source.notice("Drop on an available Files window.");
+    }
     void run() {
         for (;;) {
             Poll descriptors[limit]{};
@@ -155,7 +186,10 @@ struct Windows {
                 if (app.running) {
                     auto event = window.display.next(0, app.screen);
                     if (event.key) {
-                        app.input_event(event);
+                        if ((event.key & 65535) == WindowDrop)
+                            drop(window, event);
+                        else
+                            app.input_event(event);
                         delay = 0;
                     }
                     if (!app.target_window.empty()) route(i);
@@ -166,7 +200,8 @@ struct Windows {
                 }
                 active = true;
                 if (app.running) descriptors[count++] = {window.display.descriptor(), 1, 0};
-                if (app.lists[0].loading || app.lists[1].loading || app.images.pid || app.worker)
+                if (app.lists[0].loading || app.lists[1].loading || app.images.pid ||
+                    app.probe.pid || app.worker)
                     delay = min(delay, 12);
             }
             if (!active) return;
