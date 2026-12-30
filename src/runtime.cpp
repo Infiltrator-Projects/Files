@@ -262,10 +262,9 @@ extern "C" {
     file_errno = EEXIST;
     return -1;
 }
-[[gnu::used]] int snprintf(char *out, size_t size, const char *pattern, ...) noexcept {
+static int format_fragments(char *out, size_t size, const char *pattern,
+                            __builtin_va_list args) noexcept {
     size_t written = 0;
-    __builtin_va_list args;
-    __builtin_va_start(args, pattern);
     auto add = [&](char c) {
         if (written + 1 < size) out[written] = c;
         ++written;
@@ -290,13 +289,28 @@ extern "C" {
         while (*value)
             add(*value++);
     }
-    __builtin_va_end(args);
     if (size) out[files::min(written, size - 1)] = 0;
     if (!ok || written > 0x7fffffff) {
         file_errno = ok ? EOVERFLOW : EINVAL;
         return -1;
     }
     return int(written);
+}
+[[gnu::used]] int snprintf(char *out, size_t size, const char *pattern, ...) noexcept {
+    __builtin_va_list args;
+    __builtin_va_start(args, pattern);
+    auto rc = format_fragments(out, size, pattern, args);
+    __builtin_va_end(args);
+    return rc;
+}
+[[gnu::used]] int __snprintf_chk(char *out, size_t size, int, size_t capacity, const char *pattern,
+                                 ...) noexcept {
+    if (size > capacity) __stack_chk_fail();
+    __builtin_va_list args;
+    __builtin_va_start(args, pattern);
+    auto rc = format_fragments(out, size, pattern, args);
+    __builtin_va_end(args);
+    return rc;
 }
 [[gnu::used]] FILE *fdopen(int fd, const char *mode) noexcept {
     if (fd < 0 || files::View(mode) != "wb") {
