@@ -190,7 +190,7 @@ jobs:
       - name: Build main with its own dependencies
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config libgtk-4-dev libarchive-dev xvfb xauth dbus-x11 7zip zstd
+          sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config libgtk-4-dev libarchive-dev librsvg2-common xvfb xauth dbus-x11 7zip zstd
           cmake -S build/reference -B build/original -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build/original --parallel 3
       - name: Compare handler order and display names with the original desktop API

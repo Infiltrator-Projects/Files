@@ -14,7 +14,7 @@ exe = Path(sys.argv[1]).resolve(strict=True)
 
 # When building the original, also check the same image loader and scale
 # request as ThumbnailCache. Only this test process loads desktop libraries.
-matched=set()
+matched=[]
 def compare_desktop(path, left, right):
     if not os.environ.get('FILES_COMPARE_PREVIEWS'):
         return
@@ -38,7 +38,7 @@ def compare_desktop(path, left, right):
         for x,expected in [(w//4,left),(3*w//4,right)]:
             sample=c.string_at(raw+(h//2)*info('rowstride')+min(w-1,x)*info('n_channels'),3)
             assert all(abs(a-b)<=2 for a,b in zip(sample,expected)),(path.suffix,w,h,sample,expected)
-        matched.add(path.suffix)
+        matched.append(path.suffix)
         print('Matched original loader', path.suffix)
     finally:
         gdk.g_object_unref(c.c_void_p(img))
@@ -229,7 +229,9 @@ with tempfile.TemporaryDirectory() as root:
         assert p.returncode==(size&1)
         if not (size&1): assert p.stdout==b'P6\n192 96\n255\n'+(red*96+blue*96)*96
     if os.environ.get("FILES_COMPARE_PREVIEWS"):
-        assert {".bmp",".xpm",".tif",".ico",".ppm"} <= matched, matched
+        assert {".bmp",".xpm",".xbm",".tif",".ico",".ppm",".cur",".ani",".qtif"} <= set(matched), matched
+        assert matched.count(".icns") >= 8 and matched.count(".svg") == 10, matched
+        print("Matched all 10 required SVG fixtures and 8 classic ICNS fixtures with the original loader")
     print('Passed TIFF, BMP through 32 MB, ICO, CUR, ANI, ICNS, QTIF, XPM, XBM, TGA and PNM')
     for data in (samples[0][:-2], samples[0][:-1]+b'x',
                  png(2,1,3,b'\0\0\1',chunk(b'PLTE',red)),
