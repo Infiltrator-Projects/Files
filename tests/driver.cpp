@@ -1205,16 +1205,38 @@ int main(int argc, char **argv, char **env) {
         Surface target{};
         expect(client.begin_tab_drag() && !client.drag_token.empty(), "start tagged tab drag");
         expect(peer.send(7, 0, 88) && peer.string(88, 0, client.drag_token) &&
-                   peer.send(7, 1, 22, 8, 0, 0, 88) && peer.send(7, 3),
-               "offer a tab");
-        for (unsigned i = 0; i < 3; i++)
+                   peer.send(7, 1, 22, 8, 0, 0, 88) && peer.send(7, 3, 123, 256, 512) &&
+                   peer.send(7, 2),
+               "offer a tab and move away");
+        for (unsigned i = 0; i < 5; i++)
+            expect(!client.read_event(100, target).key, "motion and leave must not move the tab");
+        expect(!client.drag_offer && client.accepted_token.empty() && client.drag_source,
+               "the source remains live after leaving");
+        expect(peer.send(7, 0, 89) && peer.string(89, 0, client.drag_token) &&
+                   peer.send(7, 1, 23, 8, 0, 0, 89) && peer.send(7, 3, 124, 384, 256) &&
+                   peer.send(7, 4),
+               "offer a tab and drop it");
+        for (unsigned i = 0; i < 4; i++)
             expect(!client.read_event(100, target).key, "negotiate Wayland drop");
         expect(client.read_event(100, target).key == WaylandTabDrop &&
-                   client.accepted_token.view() == client.drag_token.view(),
-               "Wayland tab drop tag");
+                   client.accepted_token.view() == client.drag_token.view() && !client.drag_offer,
+               "Wayland drop consumes the offer exactly once");
         client.finish_tab_drag();
         expect(peer.send(7, 2) && !client.read_event(100, target).key && !client.drag_offer,
                "leave cleans up the offer");
+        clip.allow_drop = true;
+        expect(peer.send(7, 0, 90) && peer.string(90, 0, "text/uri-list") &&
+                   peer.send(7, 1, 24, 8, 0, 0, 90) && peer.send(7, 3, 125, 384, 256) &&
+                   peer.send(7, 4),
+               "offer a file");
+        for (unsigned i = 0; i < 4; ++i)
+            expect(!client.read_event(100, target).key && !client.transfer,
+                   "no file request before release");
+        expect(!client.read_event(100, target).key && client.transfer && !client.drag_offer &&
+                   client.dropping,
+               "request a file only on drop");
+        client.transfer.reset();
+        client.dropping = false;
         client.source = 11;
         for (unsigned i = 0; i < Exchange::limit; ++i) clip.plain.ch(char('a' + i % 26));
         int pipes[2];

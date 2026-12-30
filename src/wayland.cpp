@@ -597,17 +597,19 @@ Event Wayland::read_event(int timeout, Surface &screen) {
         if (op == 4 && !get(1) && get(2))
             return {int(get(2)) < 0 ? WheelUp : WheelDown, px / cw, py / ch};
     } else if (id == device) {
-        if (op == 0) {
+        // wl_data_device v1. A pointer may cross several windows before release.
+        enum DeviceEvent : U32 { DataOffer, DragEnter, DragLeave, DragMotion, DragDrop, Selection };
+        if (op == DataOffer) {
             offer = get(0);
             offered_uri = offered_gnome = false;
             offered_token.reset();
-        } else if (op == 5) {
+        } else if (op == Selection) {
             if (selection && selection != get(0)) send(selection, 2);
             selection = get(0);
             has_uri = selection && selection == offer && offered_uri;
             has_gnome = selection && selection == offer && offered_gnome;
             clip->owned = source && clip->owned;
-        } else if (op == 1) {
+        } else if (op == DragEnter) {
             if (drag_offer && drag_offer != get(4)) send(drag_offer, 2);
             drag_offer = get(4);
             accepted_token.reset();
@@ -620,15 +622,17 @@ Event Wayland::read_event(int timeout, Surface &screen) {
                 drop_uri = true;
                 accept(get(0), file_mime);
             }
-        } else if (op == 3 && drag_offer) {
-            if (!accepted_token.empty()) return {WaylandTabDrop};
-            if (drop_uri && clip->allow_drop && !transfer)
+        } else if (op == DragMotion) {
+            return {};
+        } else if ((op == DragDrop || op == DragLeave) && drag_offer) {
+            bool tab = op == DragDrop && !accepted_token.empty();
+            if (op == DragDrop && drop_uri && clip->allow_drop && !transfer)
                 request_data(drag_offer, file_mime, true);
-        } else if (op == 2 && drag_offer) {
             send(drag_offer, 2);
             drag_offer = 0;
-            accepted_token.reset();
             drop_uri = false;
+            if (tab) return {WaylandTabDrop};
+            accepted_token.reset();
         }
     } else if (id == offer && op == 0) {
         auto mime = packet.string(2);

@@ -21,12 +21,12 @@ The rewrite implements the fifteen items below. Retain the release while broader
 | 11. Image previews | [Preview tests](tests/previews.py) cover progressive JPEG, GIF, indexed BMP, interlaced and 16-bit PNG, TIFF strips, TGA, Netpbm and ICO. The set of built-in codecs is finite. Optional desktop plug-ins are not loaded. |
 | 12. Tag interchange | [Interactive tests](tests/driver.cpp) check TSV import and export through paths and clipboard controls. A typed confirmation precedes catalogue replacement. |
 | 13. Open With | [XDG fixtures](tests/workspace.sh) include uncached entries, nested desktop IDs, custom MIME suffix rules, removals, defaults and rejected launches. Full desktop-specific resolution, including arbitrary GIO handlers, is unverified. |
-| 14. Tab transfer | The X11 test moves a live tab back by pointer and navigates its saved history. Wayland tests exercise the drag protocol between simulated endpoints. A physical pointer drag across two native Wayland toplevels remains unverified. |
+| 14. Tab transfer | The X11 test moves a live tab back by pointer and navigates its saved history. The [Wayland test](tests/wayland-drag.sh) uses a nested Sway compositor with Xwayland disabled. It checks that dragging over the other window leaves both windows open until release. Creating folders before and after Back checks the transferred tab and history. Simulated offers separately check leaving a window without dropping. |
 | 15. New window | Ctrl+N creates a window at the current location. Ctrl+Alt+N creates an empty file. The [interaction suite](tests/driver.cpp) checks the routing. |
 
 The [format test in run 52801616381](https://github.com/Infiltrator-Projects/Files/actions/runs/52801616381/job/163440260062) confirms the FAT32-to-EXT2 transition. The [comparison in run 52800961553](https://github.com/Infiltrator-Projects/Files/actions/runs/52800961553/job/163438035379) records the first full capacity test. Its separate storage job exposed stale FAT identification data after conversion, which the following revision corrected. These job links identify individual results. The latest workflow supplies the combined verdict.
 
-## Scope of the original specification## Scope of the original specification
+## Scope of the original specification
 
 The [original 0.1.61 catalogue](https://github.com/Infiltrator-Projects/Files/blob/f59143a805d9bec504fface42821a03691b62798/docs/FEATURES.md) defines 514 labelled requirements. The [line-by-line review](tests/requirements.tsv) preserves the original numbers and wording. [The catalogue check](tests/catalogue.py) pins the text from section 1 onwards, checks order, labels, completeness and classification, and validates the 54 reference build records. Section 35 defines sequencing. It adds no further feature rows.
 
@@ -48,6 +48,20 @@ The remaining 67 rows comprise 30 deferred InfiltratorFS items, 21 responsibilit
 [The comparison script](tests/compare.sh) builds a [test adapter](tests/main_adapter.cpp) against the unchanged original core. It runs the adapter and the rewrite executable in separate temporary homes, using equivalent inputs, assertions and expected refusals. Both passed **59 shared cases**. The 34 operations, 13 [original archive comparisons](tests/archives.py) and 12 [additional archive cases](tests/extended_archives.py) are counted separately. The 257 MB and 8 GB data checks are additional. The adapter only exposes original engine calls to the harness. It never enters the trial package.
 
 The shared checks cover directory and file creation, UTF-8 names, rename and collision handling, links, permission changes and refusal cases, sparse allocation, name and content search, tree transfers, descendant rejection, keep/skip/replace decisions, move, archive creation and extraction, permanent deletion, binary extended attributes and ZIP traversal. The first archive group checks five TAR cases and eight ZIP combinations, including forced 64-bit records on small files. The capacity group uses actual full-size files. The script checks actual extracted bytes and filesystem state. The original tree also passed **25 of 25 original CTest tests** against its own build. Neither result establishes graphical equivalence.
+
+## Twelve-trial comparison
+
+[Run 52802384413](https://github.com/Infiltrator-Projects/Files/actions/runs/52802384413/job/163442900510) measured the complete set of operations before the Wayland drop-event correction. Times include process startup. Each paired trial used the same files for both programs. The desktop figures use the separate X11 startup test.
+
+| Measurement | Main | Rewrite | Faster rewrite trials |
+| --- | ---: | ---: | ---: |
+| Exact name | 17.38 ms | 10.59 ms | 12 of 12 |
+| Content | 40.69 ms | 28.73 ms | 12 of 12 |
+| Verified 16 MB copy | 18.13 ms | 15.31 ms | 11 of 12 |
+| Verified 64 MB copy | 53.23 ms | 40.45 ms | 12 of 12 |
+| Copy 48 files in four folders | 27.97 ms | 24.34 ms | 10 of 12 |
+| Desktop first map | 95.40 ms | 14.27 ms | |
+| Proportional memory after one second | 93.09 MB | 34.36 MB | |
 
 ## Historical timing baseline
 
