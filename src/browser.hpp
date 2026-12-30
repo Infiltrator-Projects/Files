@@ -47,6 +47,10 @@ struct Browser {
     bool visible[7]{};
     void check_places();
     Surface screen;
+    Images images;
+    unsigned image_policy = 1;
+    Source preview_image;
+    bool image_allowed(View file) const;
     List lists[2];
     Request work, clipboard;
     os::Map queue[8];

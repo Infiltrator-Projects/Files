@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include "catalogue.hpp"
+#include "images.hpp"
 #include <infiltratr/design.h>
 namespace files {
 enum Key {
@@ -68,6 +68,18 @@ struct Cell {
 struct Surface {
     static constexpr int columns = 288, lines = 96;
     int w = 132, h = 36;
+    struct Picture {
+        int x, y, w, h;
+        const Raster *image;
+    };
+    Picture pictures[Images::slots]{};
+    bool graphical{};
+    unsigned used{};
+    void picture(int x, int y, int width, int height, const Raster *r) {
+        if (used < Images::slots && r && x >= 0 && y >= 0 && width > 0 && height > 0 &&
+            x + width <= w && y + height <= h)
+            pictures[used++] = {x, y, width, height, r};
+    }
     Cell grid[lines][columns]{};
     const InfiltratrThemePalette *theme{};
     void resize(int x, int y) {

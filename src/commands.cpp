@@ -3,6 +3,7 @@
 #include "inspection.hpp"
 #include "labels.hpp"
 #include "volumes.hpp"
+#include "images.hpp"
 #include <new>
 namespace files {
 using namespace os;
@@ -23,6 +24,7 @@ int command(int argc, char **argv) {
               "  --terminal [PATH]            Keyboard interface\n"
               "  --snapshot [PATH]            Render the browser as text\n"
               "  --list [PATH] [--all]       Browse a folder\n"
+              "  --thumbnail IMAGE           Write a PPM thumbnail to stdout\n"
               "  --volumes                   List mounted storage\n"
               "  --find PATH NAME            Search below PATH\n"
               "  --compare LEFT RIGHT        Check exact file contents\n"
@@ -39,6 +41,32 @@ int command(int argc, char **argv) {
               "  batch-rename [--preview] PATTERN PATH..., template SOURCE TARGET\n"
               "  empty-trash --permanent, restore [--keep|--skip] ITEM...\n"
               "  zip|extract SOURCE DIRECTORY, delete --permanent PATH...\n");
+        return 0;
+    }
+    if (arg(1) == "--thumbnail") {
+        Source file;
+        if (argc != 3 || !file.capture(path(2, true))) return error("Choose a local image.");
+        Images cache;
+        cache.lookup(file);
+        while (cache.pid) {
+            cache.collect();
+            if (cache.pid) wait(nullptr, 0, 2);
+        }
+        auto result = cache.lookup(file);
+        if (!result) return error("Unsupported image or isolated preview unavailable.");
+        Line head("P6\n");
+        head.number(result->width).ch(' ').number(result->height).add("\n255\n");
+        if (!print(head)) return 1;
+        for (unsigned y = 0; y < result->height; y++) {
+            Byte row[Raster::max_w * 3];
+            for (unsigned x = 0; x < result->width; x++) {
+                auto rgb = result->pixels[y * result->width + x];
+                row[3 * x] = Byte(rgb >> 16);
+                row[3 * x + 1] = Byte(rgb >> 8);
+                row[3 * x + 2] = Byte(rgb);
+            }
+            if (!write(1, row, result->width * 3)) return 1;
+        }
         return 0;
     }
     if (arg(1) == "--volumes") {

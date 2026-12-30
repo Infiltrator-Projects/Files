@@ -163,6 +163,15 @@ bool Display::open(bool force, Surface &s, Exchange &clip) {
     if (root_start + 40 > len || !buffer[20]) return false;
     auto root = buffer + root_start;
     U32 root_id = load(root), id = load(buffer + 4);
+    if (root[38] == 24 && buffer[22] == 0) {
+        for (unsigned i = 0; i < buffer[21]; ++i) {
+            auto entry = buffer + 32 + pad(load(buffer + 16, 2)) + i * 8;
+            if (entry[0] == 24 && entry[1] == 32 && entry[2] == 32) s.graphical = true;
+        }
+    }
+    auto metrics = infiltratr_design_metrics();
+    if (infiltratr_design_metrics_is_valid(metrics))
+        cell_h = int(metrics->section_spacing + metrics->compact_spacing / 2);
     win = id | 1;
     gc = id | 2;
     unsigned first = buffer[26], last = buffer[27];
@@ -279,6 +288,34 @@ bool Display::render(const Surface &s) {
             x = stop;
         }
     }
+    for (unsigned i = 0; i < s.used && s.graphical; ++i) {
+        const auto &slot = s.pictures[i];
+        const auto &src = *slot.image;
+        unsigned w = unsigned(slot.w * cell_w), h = unsigned(slot.h * cell_h);
+        if (w * src.height > h * src.width)
+            w = max(1u, h * src.width / src.height);
+        else
+            h = max(1u, w * src.height / src.width);
+        auto left = slot.x * cell_w + (slot.w * cell_w - int(w)) / 2;
+        auto top = slot.y * cell_h + (slot.h * cell_h - int(h)) / 2;
+        for (unsigned first = 0; first < h;) {
+            unsigned n = min(h - first, 15000 / w);
+            auto b = request(72, 24 + 4 * w * n, 2);
+            store(b + 4, win);
+            store(b + 8, gc);
+            store(b + 12, w, 2);
+            store(b + 14, n, 2);
+            store(b + 16, U32(left), 2);
+            store(b + 18, U32(top) + first, 2);
+            b[21] = 24;
+            for (unsigned y = 0; y < n; ++y) {
+                unsigned offset = (first + y) * src.height / h * src.width;
+                for (unsigned x = 0; x < w; ++x)
+                    store(b + 24 + 4 * (y * w + x), src.pixels[offset + x * src.width / w]);
+            }
+            first += n;
+        }
+    }
     return flush();
 }
 Event Display::next(int timeout, Surface &s) {
@@ -367,20 +404,6 @@ void Display::sync_exchange() {
 Event Display::selection_event(Byte *p) {
     auto &c = *exchange;
     auto kind = p[0] & 127;
-    if (env("FILES_DISPLAY_TRACE") == "1") {
-        Line log("X11 selection ");
-        log.number(kind)
-            .ch(' ')
-            .number(load(p + 2, 2))
-            .ch('/')
-            .number(reply_id)
-            .add(" wanted ")
-            .number(wanted);
-        for (int n = 8; n <= 20; n += 4)
-            log.ch(' ').number(load(p + n));
-        log.ch('\n');
-        print(log);
-    }
     if (kind == 29) {
         if (p[0] == 29 && load(p + 8) == win && load(p + 12) == selection) c.owned = false;
         return {};

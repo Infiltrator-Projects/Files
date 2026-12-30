@@ -18,6 +18,8 @@ jobs:
           persist-credentials: false
       - name: Build and verify the portable package
         run: make -j3 deb
+      - name: Verify the isolated image decoder
+        run: python3 tests/previews.py build/portable/files
       - name: Exercise interruptions, namespace substitution and large inputs
         run: python3 tests/interruption.py build/portable/files --large
       - name: Exercise independent archive, terminal and cross-volume fixtures

@@ -24,7 +24,7 @@ View type_name(const os::Info &f, View name) {
     if (!os::regular(f)) return "Special";
     if (name.ends_with(".zip")) return "ZIP";
     if (name.ends_with(".pdf")) return "PDF";
-    if (name.ends_with(".jpg") || name.ends_with(".png")) return "Image";
+    if (name.ends_with(".jpg") || name.ends_with(".png") || name.ends_with(".bmp")) return "Image";
     if (name.ends_with(".cpp") || name.ends_with(".hpp") || name.ends_with(".c")) return "Source";
     if (name.ends_with(".txt") || name.ends_with(".md")) return "Text";
     return "File";
@@ -107,7 +107,16 @@ void Browser::draw_list(unsigned side, int left, int width) {
                    : os::link(f) ? "[ Link ]"
                                  : kind,
                    selected || e.marked ? paint : P::Accent, hit, w - 4);
-            s.draw(x + 2, y + 2, name, paint, hit, w - 4);
+            s.draw(x + 2, y + lines - 2, name, paint, hit, w - 4);
+            if (dialog == Dialog::None && os::regular(f) && s.graphical) {
+                auto entry = l.full(i);
+                if (image_allowed(entry)) {
+                    if (auto r = images.lookup({entry, f})) {
+                        s.bar(x + 1, y + 1, w - 2, paint, hit);
+                        s.picture(x + 2, y, w - 4, lines - 2, r);
+                    }
+                }
+            }
         } else {
             s.draw(x + 1, y,
                    e.marked             ? "+ "
@@ -156,7 +165,15 @@ void Browser::draw_dialog() {
         s.bar(x, y + i, w, i ? P::Panel : P::Bar);
     s.draw(x + 2, y, title, P::Bar, 0, w - 9);
     s.draw(x + w - 5, y, "[x]", P::Bar, Esc);
-    if (edit) {
+    if (dialog == Dialog::Preview && !preview_image.path.empty()) {
+        auto r = images.lookup(preview_image);
+        if (r)
+            s.picture(x + 2, y + 1, w - 4, h - 2, r);
+        else
+            s.draw(x + 3, y + 2,
+                   images.pid ? "Preparing image..." : "Unsupported, changed or damaged image.",
+                   P::Panel);
+    } else if (edit) {
         s.bar(x + 2, y + 3, w - 4, P::Field);
         View value = input;
         size_t cap = size_t(w - 8);
@@ -195,6 +212,8 @@ void Browser::paint() {
     redraw = false;
     last_paint = os::now();
     auto &s = screen;
+    s.used = 0;
+    ++images.frame;
     s.theme = infiltratr_theme_resolve(InfiltratrThemeMode(state.appearance),
                                        os::env("COLORFGBG").ends_with(";0"));
     for (int i = 0; i < s.h; i++)

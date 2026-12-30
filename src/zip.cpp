@@ -332,3 +332,21 @@ bool archive_list(int fd, Text<32768> &dest) {
     return unpack(fd, -1, &dest, channel) == 0;
 }
 } // namespace files
+namespace files {
+U32 crc32_bytes(const Byte *bytes, size_t n) {
+    return checksum(bytes, n);
+}
+bool inflate_zlib(const Byte *bytes, size_t n, Byte *out, size_t total) {
+    if (n < 6 || (bytes[0] & 15) != 8 || (bytes[0] >> 4) > 7 || (bytes[1] & 32) ||
+        ((unsigned(bytes[0]) << 8) + bytes[1]) % 31)
+        return false;
+    Channel channel{};
+    if (!inflate({bytes + 2, n - 6}, out, total, channel)) return false;
+    U32 a = 1, b = 0;
+    for (size_t i = 0; i < total; ++i) {
+        a = (a + out[i]) % 65521;
+        b = (b + a) % 65521;
+    }
+    return (a | (b << 16)) == __builtin_bswap32(u32(bytes + n - 4));
+}
+} // namespace files

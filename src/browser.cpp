@@ -5,6 +5,11 @@
 #include <linux/inotify.h>
 namespace files {
 using namespace os;
+bool Browser::image_allowed(View file) const {
+    if (!screen.graphical || !image_policy) return false;
+    auto volume = volumes.containing(file);
+    return image_policy == 2 || (volume && !volume->remote && !volumes.clipped);
+}
 void Browser::check_places() {
     for (unsigned i = 0; i < 7; ++i) {
         auto &place = special[i];
@@ -169,6 +174,7 @@ void Browser::close_tab() {
     refresh(true);
 }
 void Browser::poll() {
+    if (images.collect()) redraw = true;
     if (volumes.changed()) {
         check_places();
         redraw = true;
@@ -667,7 +673,7 @@ int desktop(int argc, char **argv) {
             if (app.worker) wait(nullptr, 0, 20);
             continue;
         }
-        auto e = display.next(app.list().loading ? 12 : 100, app.screen);
+        auto e = display.next(app.list().loading || app.images.pid ? 12 : 100, app.screen);
         if (e.key) app.input_event(e);
     }
     app.save_view();

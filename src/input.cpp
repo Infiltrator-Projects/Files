@@ -17,6 +17,7 @@ constexpr Choice actions_list[] = {
     {ctrl('w') | shift, "Open folder in new window       Ctrl+Shift+W"},
     {meta('h'), "Hash or calculate folder size   Alt+H"},
     {meta('v'), "Verify SHA-256                  Alt+V"},
+    {meta('3'), "Thumbnail policy                Alt+3"},
     {meta('n'), "Create from template            Alt+N"},
     {meta('m'), "Batch rename                    Alt+M"},
     {meta(DeleteKey), "Empty Trash                     Alt+Delete"},
@@ -110,6 +111,7 @@ void Browser::inspect_item(bool preview) {
         schedule();
     }
     dialog = Dialog::Preview;
+    preview_image.path.reset();
     title.assign(base(target));
     body.reset();
     scroll = 0;
@@ -164,6 +166,13 @@ void Browser::inspect_item(bool preview) {
             Path original;
             if (original_path(target, original)) body.add("\nOriginal       ").add(original);
         }
+        return;
+    }
+    if (image_allowed(target) &&
+        (target.view().ends_with(".png") || target.view().ends_with(".bmp") ||
+         target.view().ends_with(".PNG") || target.view().ends_with(".BMP"))) {
+        preview_image = {target, id};
+        body.assign("Preparing image...");
         return;
     }
     auto input_file = os::open(target);
@@ -706,6 +715,13 @@ void Browser::input_event(Event event) {
         state.single_click = !state.single_click;
         notice(state.single_click ? "Single click enabled" : "Double click enabled");
         schedule();
+        return;
+    }
+    if (k == meta('3')) {
+        image_policy = (image_policy + 1) % 3;
+        notice(image_policy == 0   ? "Image thumbnails off"
+               : image_policy == 1 ? "Local thumbnails only"
+                                   : "Local and mounted network thumbnails");
         return;
     }
     if (k == meta('2')) {

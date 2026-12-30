@@ -13,7 +13,8 @@ trap cleanup EXIT
 export HOME="$root" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_DATA_HOME="$root/data"
 mkdir "$root/test"
 printf 'Files display acceptance\n' >"$root/test/sample.txt"
-FILES_DISPLAY_TRACE=1 "$bin" "$root/test" >"$root/stdout" 2>"$root/errors" &
+python3 tests/previews.py "$bin" "$root/test/zz-image.png"
+"$bin" "$root/test" >"$root/stdout" 2>"$root/errors" &
 pid=$!
 for n in {1..100}; do
     if ! kill -0 "$pid" 2>/dev/null; then cat "$root/errors"; exit 1; fi
@@ -52,7 +53,37 @@ for n in {1..100}; do
 done
 cmp "$root/outside file" "$root/test/outside file"
 echo "Passed desktop clipboard send, receive and paste confirmation"
-xdotool key F9 Tab ctrl+t ctrl+w F10 F10 ctrl+q
+sleep 0.4
+xdotool key ctrl+2 End F3
+python3 - "$wid" <<'IMAGE_PROBE'
+# Read two pixels from the disposable X server independently of the application's decoder.
+import ctypes as c
+import sys
+import time
+x = c.CDLL("libX11.so.6")
+x.XOpenDisplay.restype = c.c_void_p
+x.XGetImage.restype = c.c_void_p
+x.XGetPixel.restype = c.c_ulong
+display = c.c_void_p(x.XOpenDisplay(None))
+assert display
+window = c.c_ulong(int(sys.argv[1]))
+def sample(xpos):
+    image = c.c_void_p(x.XGetImage(display, window, xpos, 300, 1, 1, c.c_ulong(0xffffff), 2))
+    assert image
+    pixel = x.XGetPixel(image, 0, 0)
+    x.XDestroyImage(image)
+    return pixel
+for attempt in range(80):
+    pixels = sample(300), sample(640)
+    if pixels == (0xff0000, 0x0000ff):
+        break
+    time.sleep(.05)
+else:
+    raise RuntimeError(("image colours not rendered", pixels))
+x.XCloseDisplay(display)
+print("Passed independent X11 image pixel check")
+IMAGE_PROBE
+xdotool key Escape ctrl+1 F9 Tab ctrl+t ctrl+w F10 F10 ctrl+q
 for n in {1..100}; do
     if ! kill -0 "$pid" 2>/dev/null; then break; fi
     sleep 0.05
