@@ -68,6 +68,7 @@ cat >"$work/fixture.conf" <<CONFIG
     lock directory = $work/locks
     cache directory = $work/cache
     pid directory = $work/run
+    ncalrpc dir = $work/run/ncalrpc
     log file = $work/log
 [fixture]
     path = $work/share

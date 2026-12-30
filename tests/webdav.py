@@ -3,6 +3,8 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import os
+import pty
+import select
 import socket
 import subprocess
 import sys
@@ -13,6 +15,8 @@ import time
 exe = Path(sys.argv[1]).resolve(strict=True)
 contents = bytes(range(256)) * 32768
 tripped = threading.Event()
+stalled = threading.Event()
+resume = threading.Event()
 
 
 class Remote(BaseHTTPRequestHandler):
@@ -29,6 +33,9 @@ class Remote(BaseHTTPRequestHandler):
 
     def do_PROPFIND(self):
         self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if self.mode == "pause":
+            stalled.set()
+            resume.wait(timeout=20)
         if self.mode == "drop-list":
             return self.disconnect()
         directory = """<d:response><d:href>/</d:href><d:propstat><d:prop>
@@ -90,6 +97,34 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
     def copy(fail):
         return run("--file", "copy", "--contents", folder/"sample.txt", out, fail=fail)
 
+    def stalled_shell():
+        master, slave = pty.openpty()
+        Remote.mode = "pause"
+        app = subprocess.Popen([exe, "--accessible", folder], stdin=slave, stdout=slave,
+                               stderr=slave, env=env)
+        try:
+            assert stalled.wait(timeout=6), "Provider never received a directory request"
+            os.write(master, b"\x0c")  # Ctrl+L
+            reply = bytearray()
+            deadline = time.monotonic()+2
+            while b"entry  Location" not in reply:
+                assert time.monotonic() < deadline, reply[-500:]
+                if select.select([master], [], [], .1)[0]:
+                    reply.extend(os.read(master, 16384))
+            os.write(master, b"\x1b")
+            time.sleep(.12)
+            os.write(master, b"\x11")  # Ctrl+Q
+            assert app.wait(timeout=2) == 0
+            print("Passed live stalled enumeration, location entry and responsive window close")
+        finally:
+            Remote.mode = "online"
+            resume.set()
+            if app.poll() is None:
+                app.kill()
+                app.wait()
+            os.close(slave)
+            os.close(master)
+
     url = f"http://127.0.0.1:{server.server_port}/"
     provider = subprocess.Popen(["rclone", "mount", ":webdav:", folder, "--webdav-url", url,
                                  "--webdav-vendor", "other", "--config", "/dev/null",
@@ -114,6 +149,7 @@ with tempfile.TemporaryDirectory() as tmp, ThreadingHTTPServer(("127.0.0.1", 0),
         Remote.mode = "online"
         copy(False)
         assert (out/"sample.txt").read_bytes() == contents
+        stalled_shell()
         print("Passed mounted WebDAV, disconnect during listing and in-flight read, cleanup and verified retry")
     finally:
         Remote.mode = "online"

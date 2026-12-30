@@ -37,6 +37,19 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as home:
     assert invoke("--version").strip() == "Files "+identity["version"]
     print("Passed Common project identity, application ID, build profile and version")
 
+    unusual = root/"names"
+    unusual.mkdir()
+    for name in ("a\u202eb", "a\\u202eb", "c\u200bd", "e\u2069f", "g\u00a0h", "i\u034fj", "k\nl"):
+        (unusual/name).touch()
+    with open(os.fsencode(unusual)+b"/m\xffn", "wb"):
+        pass
+    exposed = invoke("--accessibility-tree", unusual)
+    for name in (r"a\u202eb", r"a\\u202eb", r"c\u200bd", r"e\u2069f", r"g\u00a0h",
+                 r"i\u034fj", r"k\x0al", r"m\xffn"):
+        assert name in exposed, (name, exposed)
+    assert not any(c in exposed for c in "\u202e\u200b\u2069\u00a0\u034f")
+    print("Passed distinguishable literal escapes, invalid bytes, bidi and invisible filename controls")
+
     src, out = root/"folder", root/"destination"
     src.mkdir()
     out.mkdir()

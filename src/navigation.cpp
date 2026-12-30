@@ -346,14 +346,15 @@ void Browser::offer_app(bool choose) {
         Text<32768> message;
         message.add(printable_path(apps.file.path)).add("\n").add(policy.type).add("\n\n");
         if (policy.origin)
-            message.add("Origin or quarantine marker present. Automatic opening disabled.\n");
-        if (policy.mismatch) message.add("The content and filename indicate different types.\n");
-        message.add("Enter or V   View without running\n");
+            message.add(tr("Origin or quarantine marker present. Automatic opening disabled.\n"));
+        if (policy.mismatch)
+            message.add(tr("The content and filename indicate different types.\n"));
+        message.add(tr("Enter or V   View without running\n"));
         if (policy.can_run)
-            message.add("R            Run this file as your account\n");
+            message.add(tr("R            Run this file as your account\n"));
         else
-            message.add("Execution is unavailable for this item.\n");
-        message.add("Esc          Cancel");
+            message.add(tr("Execution is unavailable for this item.\n"));
+        message.add(tr("Esc          Cancel"));
         show(Dialog::Program, "View or run", message);
         return;
     }
