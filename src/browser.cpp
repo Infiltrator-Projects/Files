@@ -73,6 +73,8 @@ void Browser::save_view() {
     schedule();
 }
 void Browser::refresh(bool switch_tab) {
+    down = 0;
+    dragging = band = deferred = false;
     last_click = 0;
     monitor.reset(int(sys(__NR_inotify_init1, O_CLOEXEC | O_NONBLOCK)));
     for (unsigned i = 0; i < 2; ++i) {
@@ -226,8 +228,16 @@ void Browser::capture(Op op, bool stash) {
         notice("An operation is already running.");
         return;
     }
-    auto &l = list();
     auto &r = stash ? clipboard : work;
+    if (!gather(r, op)) return;
+    if (stash) {
+        publish();
+        return;
+    }
+    capture_ready(op);
+}
+bool Browser::gather(Request &r, Op op) {
+    auto &l = list();
     r.op = op;
     r.count = 0;
     r.conflict = Conflict::Ask;
@@ -239,18 +249,18 @@ void Browser::capture(Op op, bool stash) {
         s.path.assign(path());
         if (os::stat(s.path, s.id) || !folder(s.id)) {
             notice("Choose a folder.");
-            return;
+            return false;
         }
         r.count = 1;
     } else {
         auto count = l.marked();
         if (count > batch_limit) {
             notice("Choose up to 512 items.");
-            return;
+            return false;
         }
         if (!l.size || l.loading || pane().recursive) {
             notice("Select items in their original folder first.");
-            return;
+            return false;
         }
         for (unsigned i = 0; i < l.size; i++)
             if (count ? l.item(i).marked : i == l.cursor) {
@@ -259,12 +269,10 @@ void Browser::capture(Op op, bool stash) {
                 s.id = l.item(i).id;
             }
     }
-    if (stash) {
-        Line m;
-        m.number(r.count).add(op == Op::Move ? " ready to move" : " ready to copy");
-        notice(m);
-        return;
-    }
+    return true;
+}
+void Browser::capture_ready(Op op) {
+    auto &r = work;
     if (r.count != 1 && op != Op::Batch && op != Op::Copy && op != Op::Move && op != Op::Trash &&
         op != Op::Delete && op != Op::Restore) {
         notice("Select a single item.");
@@ -422,7 +430,11 @@ void Browser::result() {
         if (!r.retained.empty()) details.add("\nRetained at    ").add(r.retained);
         show(Dialog::Info, "Operation stopped", details);
     } else {
-        if (work.op == Op::Move && clipboard.op == Op::Move) clipboard.count = 0;
+        if (work.op == Op::Move && clipboard.op == Op::Move && clipboard.count &&
+            clipboard.items[0].path.view() == work.items[0].path.view()) {
+            clipboard.count = 0;
+            exchange.release = exchange.owned;
+        }
         Line message;
         message.number(r.completed).add(" completed");
         if (r.skipped) message.add("    ").number(r.skipped).add(" skipped");
@@ -579,7 +591,7 @@ int desktop(int argc, char **argv) {
     if (!memory.p) return 1;
     auto &app = *::new (memory.p) Browser{};
     Display display;
-    if (!snapshot && !display.open(tty, app.screen)) {
+    if (!snapshot && !display.open(tty, app.screen, app.exchange)) {
         print("Files requires a local X11 display or an interactive terminal.\n", 2);
         app.~Browser();
         return 1;

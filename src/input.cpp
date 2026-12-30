@@ -37,6 +37,8 @@ constexpr Choice actions_list[] = {
     {F3, "Quick look                      Space"},
     {meta(Enter), "Properties                      Alt+Enter"},
     {ctrl('c'), "Copy                            Ctrl+C"},
+    {ctrl('c') | shift, "Copy as path                    Ctrl+Shift+C"},
+    {ctrl('c') | alt, "Copy as URI                     Ctrl+Alt+C"},
     {ctrl('x'), "Cut                             Ctrl+X"},
     {ctrl('v'), "Paste                           Ctrl+V"},
     {ctrl('y'), "Copy to folder                  Ctrl+Y"},
@@ -199,8 +201,25 @@ void Browser::input_event(Event event) {
     }
     if (key == Redraw) return;
     int hit = 0;
-    if (key == Click && event.y >= 0 && event.x >= 0 && event.x < screen.w && event.y < screen.h)
+    if ((key == Click || key == Motion || key == Release) && event.y >= 0 && event.x >= 0 &&
+        event.x < screen.w && event.y < screen.h)
         hit = screen.grid[event.y][event.x].hit;
+    if (key == Received) {
+        receive();
+        return;
+    }
+    if (key == PasteFailed) {
+        if (awaiting_paste) notice("No compatible file list on the desktop clipboard.");
+        awaiting_paste = false;
+        return;
+    }
+    if (key == Motion || key == Release) {
+        if (dialog == Dialog::None) pointer(event, hit);
+        return;
+    }
+    awaiting_paste = false;
+    down = 0;
+    dragging = deferred = band = false;
     if (dialog == Dialog::OpenWith) {
         if (k == Esc) {
             dialog = Dialog::None;
@@ -257,6 +276,10 @@ void Browser::input_event(Event event) {
             inspect_item(true);
             return;
         }
+        if (k == ctrl('c') && (dialog == Dialog::Info || dialog == Dialog::Preview)) {
+            publish(3);
+            return;
+        }
         if (dialog == Dialog::Help || dialog == Dialog::Info || dialog == Dialog::Preview) {
             if (k == Down || k == WheelDown || k == PgDown)
                 scroll += k == PgDown ? 10 : 2;
@@ -275,7 +298,7 @@ void Browser::input_event(Event event) {
                 scroll = max(0, scroll - (k == Up ? 1 : 10));
             return;
         }
-        if (dialog == Dialog::Trash || dialog == Dialog::Erase) {
+        if (dialog == Dialog::Trash || dialog == Dialog::Erase || dialog == Dialog::Transfer) {
             if (k == Enter || k == 'y') start();
             return;
         }
@@ -321,6 +344,17 @@ void Browser::input_event(Event event) {
             step(event.button == 8 ? -1 : 1);
             return;
         }
+        if (hit >= pane_hit && hit <= pane_hit + int(tab().split)) {
+            tab().active = unsigned(hit - pane_hit);
+            if (event.button == 1 && exchange.enabled) {
+                down = hit;
+                from_x = event.x;
+                from_y = event.y;
+                band = true;
+                list().clear();
+            }
+            return;
+        }
         if (hit >= crumb_hit) {
             unsigned part_id = unsigned(hit - crumb_hit);
             unsigned side = part_id / crumb_side;
@@ -340,10 +374,19 @@ void Browser::input_event(Event event) {
             if (ctrl_down) {
                 target.cursor = n;
                 target.item(n).marked = !target.item(n).marked;
+            } else if (event.button == 1 && exchange.enabled && target.item(n).marked && !ext) {
+                target.cursor = n;
+                deferred = true;
             } else if (event.button != 3 || !target.item(n).marked)
                 target.move(int(n), ext);
             if (event.button == 3) {
                 menu();
+                return;
+            }
+            if (event.button == 1 && exchange.enabled) {
+                down = hit;
+                from_x = event.x;
+                from_y = event.y;
                 return;
             }
             if (!ctrl_down && !ext &&
@@ -642,9 +685,7 @@ void Browser::input_event(Event event) {
         return;
     }
     if (k == meta('c') && !worker) {
-        capture(Op::Copy, true);
-        if (clipboard.count) {
-            work = clipboard;
+        if (gather(work, Op::Copy)) {
             work.destination.assign(path());
             work.conflict = Conflict::Keep;
             start();
@@ -782,7 +823,17 @@ void Browser::input_event(Event event) {
         prompt(Dialog::Finder, list_title, saved.rows[0].name);
         return;
     }
+    if (k == (ctrl('c') | shift) || k == (ctrl('c') | alt)) {
+        if (gather(clipboard, Op::Copy)) publish(k & shift ? 1 : 2);
+        return;
+    }
     if (k == ctrl('v')) {
+        if (exchange.enabled && !exchange.owned) {
+            awaiting_paste = exchange.request = true;
+            paste_target.assign(path());
+            notice("Reading the desktop clipboard...");
+            return;
+        }
         if (!clipboard.count) {
             notice("Copy or cut some items first.");
             return;

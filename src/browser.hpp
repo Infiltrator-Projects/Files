@@ -19,6 +19,7 @@ enum class Dialog {
     Soft,
     Trash,
     Erase,
+    Transfer,
     Conflict,
     Preview,
     Help,
@@ -42,6 +43,16 @@ struct Browser {
     Surface screen;
     List lists[2];
     Request work, clipboard;
+    Exchange exchange;
+    bool awaiting_paste{};
+    Path paste_target;
+    void publish(int format = 0);
+    void receive();
+    void transfer_prompt();
+    bool gather(Request &r, Op op);
+    int down{}, from_x{}, from_y{};
+    bool dragging{}, deferred{}, band{};
+    void pointer(Event event, int hit);
     Applications apps;
     Source undo_trash;
     void clear_trash();
@@ -103,6 +114,7 @@ struct Browser {
     void inspect_item(bool preview);
     void menu();
     void capture(Op operation, bool stash = false);
+    void capture_ready(Op op);
     void start();
     void result();
     void paint();
@@ -110,8 +122,8 @@ struct Browser {
     void draw_dialog();
 };
 inline constexpr int tab_hit = 1000, place_hit = 1100, pin_hit = 1200, recent_hit = 1300,
-                     menu_hit = 1400, row_hit = 1000000, side_stride = 100001, crumb_hit = 1210000,
-                     crumb_side = 4096;
+                     menu_hit = 1400, pane_hit = 1600, row_hit = 1000000, side_stride = 100001,
+                     crumb_hit = 1210000, crumb_side = 4096;
 inline constexpr int ctrl(int key) {
     return key | control;
 }

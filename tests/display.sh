@@ -31,6 +31,26 @@ for n in {1..100}; do
     sleep 0.05
 done
 test -d "$root/test/graphical"
+sleep 0.35
+xdotool key Home ctrl+c
+sleep 0.1
+test "$(timeout 5 xclip -o -selection clipboard -target text/uri-list | tr -d '\r')" = "file://$root/test/graphical"
+xdotool key ctrl+shift+c
+sleep 0.1
+test "$(timeout 5 xclip -o -selection clipboard -target UTF8_STRING)" = "$root/test/graphical"
+printf 'External paste\n' >"$root/outside file"
+printf 'file://%s/outside%%20file\r\n' "$root" | xclip -selection clipboard -in -target text/uri-list
+sleep 0.15
+xdotool key ctrl+v
+sleep 0.4
+test ! -e "$root/test/outside file"
+xdotool key Return
+for n in {1..100}; do
+    [[ -f "$root/test/outside file" ]] && break
+    sleep 0.05
+done
+cmp "$root/outside file" "$root/test/outside file"
+echo "Passed desktop clipboard send, receive and paste confirmation"
 xdotool key F9 Tab ctrl+t ctrl+w F10 F10 ctrl+q
 for n in {1..100}; do
     if ! kill -0 "$pid" 2>/dev/null; then break; fi

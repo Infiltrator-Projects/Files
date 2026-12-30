@@ -32,6 +32,10 @@ enum Key {
     F11,
     F12,
     Click,
+    Motion,
+    Release,
+    Received,
+    PasteFailed,
     WheelUp,
     WheelDown,
     Redraw,
@@ -80,7 +84,21 @@ struct Surface {
     U32 paper(Paint p) const;
     void dump() const;
 };
+struct Exchange {
+    static constexpr unsigned limit = 60000;
+    Text<limit + 1> plain, paths, gnome, received;
+    bool enabled{}, owned{}, publish{}, request{}, sending_files{}, release{};
+};
 class Display {
+    Exchange *exchange{};
+    U32 selection{}, targets{}, utf{}, uris{}, gnome{}, property_atom{}, wanted{};
+    U64 deadline{};
+    bool fetching{};
+    unsigned serial{};
+    U16 reply_id{};
+    void convert(U32 target);
+    Event selection_event(Byte *p);
+    void sync_exchange();
     os::Fd socket;
     U32 win{}, gc{}, close_atom{}, protocols{};
     Byte keys[256][8]{};
@@ -101,7 +119,7 @@ class Display {
     alignas(8) Byte saved[128]{};
 
   public:
-    bool open(bool force_tty, Surface &s);
+    bool open(bool force_tty, Surface &s, Exchange &clip);
     Event next(int timeout, Surface &s);
     bool render(const Surface &s);
     ~Display();

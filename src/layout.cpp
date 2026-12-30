@@ -36,7 +36,9 @@ void Browser::draw_list(unsigned side, int left, int width) {
     auto &s = screen;
     bool active = side == tab().active;
     auto style = active ? P::Focus : P::Muted;
-    s.bar(left, 4, width, style);
+    for (int y = 6; y < s.h - 2; ++y)
+        s.bar(left, y, width, P::Body, pane_hit + int(side));
+    s.bar(left, 4, width, style, pane_hit + int(side));
     crumbs(side, left, width);
     if (!p.filter.empty() || p.recursive) {
         s.bar(left, 5, width, P::Hint);
@@ -60,7 +62,7 @@ void Browser::draw_list(unsigned side, int left, int width) {
                    : l.error          ? describe(l.error)
                    : p.filter.empty() ? "This folder is empty"
                                       : "No matches";
-        s.draw(left + 3, 8, msg, l.error ? P::Warning : P::Muted, 0, width - 5);
+        s.draw(left + 3, 8, msg, l.error ? P::Warning : P::Muted, pane_hit + int(side), width - 5);
         return;
     }
     int cols =
@@ -144,7 +146,7 @@ void Browser::draw_dialog() {
     bool edit = dialog >= Dialog::PathEntry && dialog <= Dialog::Soft;
     edit |= dialog == Dialog::CopyTo || dialog == Dialog::MoveTo ||
             (dialog >= Dialog::Label && !choices && dialog != Dialog::BatchConfirm);
-    bool confirm = dialog == Dialog::Erase || dialog == Dialog::Trash;
+    bool confirm = dialog == Dialog::Erase || dialog == Dialog::Trash || dialog == Dialog::Transfer;
     int h = edit ? 7
                  : min(s.h - 4, confirm                  ? 12
                                 : dialog == Dialog::Menu ? int(action_count) + 5

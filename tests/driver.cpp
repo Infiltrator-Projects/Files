@@ -99,6 +99,43 @@ int interaction(int argc, char **argv) {
     enter(app, "newname");
     expect(app.list().select("newname") && app.list().select("item2"), "rename after sort");
     press(ctrl('c'));
+    expect(app.exchange.paths.view().ends_with("/item2\r\n") &&
+               app.exchange.gnome.view().starts_with("copy\nfile://"),
+           "publish file lists");
+    app.exchange.enabled = true;
+    auto find_hit = [&](int hit, int key) {
+        for (int y = 0; y < app.screen.h; y++)
+            for (int x = 0; x < app.screen.w; ++x)
+                if (app.screen.grid[y][x].hit == hit) return Event{key, x, y, 1};
+        expect(false, "no such drop target");
+        return Event{};
+    };
+    auto start_drag = find_hit(row_hit + int(app.list().cursor), Click);
+    auto folder_drop = find_hit(row_hit, Release);
+    app.input_event(start_drag);
+    app.input_event({Motion, folder_drop.x, folder_drop.y, 1});
+    app.input_event(folder_drop);
+    auto destination = join(location, "alpha");
+    expect(app.dialog == Dialog::Transfer && app.work.destination.view() == destination.view() &&
+               !app.worker,
+           "confirmed drop only");
+    press(Esc);
+    os::Info no_copy{};
+    expect(os::stat(join(destination, "item2"), no_copy) == -ENOENT, "drop cancelled");
+    app.exchange.owned = false;
+    press(ctrl('v'));
+    app.exchange.received.assign("file://another-host/report\r\n");
+    press(Received);
+    expect(app.dialog == Dialog::None && app.work.count == 0, "no remote authority from clipboard");
+    press(ctrl('v'));
+    app.exchange.received.reset();
+    app.exchange.received.add("cut\n").add(file_uri(join(location, "item2")));
+    press(Received);
+    expect(app.dialog == Dialog::Transfer && app.work.op == Op::Move && app.work.count == 1,
+           "review external cut");
+    press(Esc);
+    app.exchange.enabled = false;
+    app.exchange.owned = true;
     app.list().item(app.list().cursor).marked = true;
     expect(app.list().select("newname"), "compare target");
     app.list().item(app.list().cursor).marked = true;

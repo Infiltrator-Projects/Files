@@ -101,6 +101,7 @@ bool Display::flush() {
     return ok;
 }
 Byte *Display::request(unsigned op, size_t size, unsigned arg) {
+    ++serial;
     size = pad(size);
     if (size > sizeof buffer) quit(2);
     if (size + length > sizeof buffer) flush();
@@ -122,7 +123,7 @@ U32 Display::atom(View name) {
     Byte response[32];
     return reply(response) && load(response + 4) == 0 ? load(response + 8) : 0;
 }
-bool Display::open(bool force, Surface &s) {
+bool Display::open(bool force, Surface &s, Exchange &clip) {
     View display = env("DISPLAY");
     if (force || display.empty()) {
         if (!terminal_init()) return false;
@@ -183,7 +184,17 @@ bool Display::open(bool force, Surface &s) {
         __builtin_memcpy(keys[i], buffer + 4 * (i - first) * width, min(width, size_t(2)) * 4);
     protocols = atom("WM_PROTOCOLS");
     close_atom = atom("WM_DELETE_WINDOW");
-    if (!protocols || !close_atom) return false;
+    selection = atom("CLIPBOARD");
+    targets = atom("TARGETS");
+    utf = atom("UTF8_STRING");
+    uris = atom("text/uri-list");
+    gnome = atom("x-special/gnome-copied-files");
+    property_atom = atom("_FILES_PASTE");
+    if (!protocols || !close_atom || !selection || !targets || !utf || !uris || !gnome ||
+        !property_atom)
+        return false;
+    exchange = &clip;
+    clip.enabled = true;
     auto w = request(1, 40);
     store(w + 4, win);
     store(w + 8, root_id);
@@ -192,7 +203,7 @@ bool Display::open(bool force, Surface &s) {
     store(w + 22, 1, 2);
     store(w + 28, 2 | 2048);
     store(w + 32, 0x101318);
-    store(w + 36, 1 | 4 | 32768 | 131072);
+    store(w + 36, 1 | 4 | 8 | 256 | 32768 | 131072);
     auto pen = request(55, 20);
     store(pen + 4, gc);
     store(pen + 8, win);
@@ -277,12 +288,19 @@ Event Display::next(int timeout, Surface &s) {
         if (x != s.w || y != s.h) return {Redraw};
         return terminal_event(timeout);
     }
+    sync_exchange();
+    if (wanted && now() > deadline) {
+        wanted = 0;
+        return {PasteFailed};
+    }
     Poll poll{socket.n, 1, 0};
     if (wait(&poll, 1, timeout) < 1) return {};
     Byte p[32];
     if (!exact(socket.n, p, sizeof p)) return {Close};
     auto type = p[0] & 127;
+    if (type == 1 || (type >= 29 && type <= 31)) return selection_event(p);
     if (type == 0) {
+        if (p[1] == 3 && (p[10] == 18 || p[10] == 25)) return {};
         print("Files received an X11 protocol error.\n", 2);
         return {Close};
     }
@@ -298,6 +316,11 @@ Event Display::next(int timeout, Surface &s) {
     if (p[0] & 128) return {};
     unsigned state = load(p + 28, 2);
     int mods = (state & 4 ? control : 0) | (state & 8 ? alt : 0) | (state & 1 ? shift : 0);
+    if (type == 5 || type == 6) {
+        if (type == 5 && p[1] != 1) return {};
+        return {(type == 5 ? Release : Motion) | mods, int(load(p + 24, 2)) / cell_w,
+                int(load(p + 26, 2)) / cell_h, p[1]};
+    }
     if (type == 4)
         return {(p[1] == 4   ? WheelUp
                  : p[1] == 5 ? WheelDown
@@ -313,5 +336,111 @@ Event Display::next(int timeout, Surface &s) {
         return {code | mods};
     }
     return {};
+}
+} // namespace files
+namespace files {
+void Display::convert(U32 target) {
+    wanted = target;
+    deadline = now() + 2200;
+    auto p = request(24, 24);
+    store(p + 4, win);
+    store(p + 8, selection);
+    store(p + 12, target);
+    store(p + 16, property_atom);
+    flush();
+}
+void Display::sync_exchange() {
+    auto &c = *exchange;
+    if (c.publish || c.release) {
+        auto p = request(22, 16);
+        store(p + 4, c.publish ? win : 0);
+        store(p + 8, selection);
+        flush();
+        c.owned = c.publish;
+        c.publish = c.release = false;
+    }
+    if (c.request) {
+        c.request = false;
+        if (!wanted && !fetching) convert(gnome);
+    }
+}
+Event Display::selection_event(Byte *p) {
+    auto &c = *exchange;
+    auto kind = p[0] & 127;
+    if (kind == 29) {
+        if (p[0] == 29 && load(p + 8) == win && load(p + 12) == selection) c.owned = false;
+        return {};
+    }
+    if (kind == 30) {
+        if (p[0] != 30 || !c.owned || load(p + 8) != win || load(p + 16) != selection) return {};
+        U32 actor = load(p + 12), target = load(p + 20), property = load(p + 24);
+        if (!actor || actor == win) return {};
+        if (!property) property = target;
+        U32 supported[]{targets, utf, uris, gnome};
+        bool list = target == targets;
+        View bytes;
+        if (list)
+            bytes = View(reinterpret_cast<char *>(supported), c.sending_files ? sizeof supported : 8);
+        else if (target == utf)
+            bytes = c.plain;
+        else if (c.sending_files && target == uris)
+            bytes = c.paths;
+        else if (c.sending_files && target == gnome)
+            bytes = c.gnome;
+        if (!bytes.empty()) {
+            auto b = request(18, 24 + bytes.size());
+            store(b + 4, actor);
+            store(b + 8, property);
+            store(b + 12, list ? 4 : target);
+            b[16] = list ? 32 : 8;
+            store(b + 20, U32(bytes.size() / (list ? 4 : 1)));
+            __builtin_memcpy(b + 24, bytes.data(), bytes.size());
+        } else
+            property = 0;
+        auto notify = request(25, 44);
+        store(notify + 4, actor);
+        notify[12] = 31;
+        store(notify + 16, load(p + 4));
+        store(notify + 20, actor);
+        store(notify + 24, selection);
+        store(notify + 28, target);
+        store(notify + 32, property);
+        flush();
+        return {};
+    }
+    if (kind == 31) {
+        if (!wanted || fetching || load(p + 8) != win || load(p + 12) != selection ||
+            load(p + 16) != wanted)
+            return {};
+        if (load(p + 20) != property_atom) {
+            if (wanted == gnome) {
+                convert(uris);
+                return {};
+            }
+            wanted = 0;
+            return {PasteFailed};
+        }
+        auto b = request(20, 24, 1);
+        store(b + 4, win);
+        store(b + 8, property_atom);
+        store(b + 20, Exchange::limit / 4);
+        fetching = true;
+        reply_id = U16(serial);
+        flush();
+        return {};
+    }
+    size_t bytes = size_t(load(p + 4)) * 4;
+    if (bytes > sizeof buffer || (bytes && !exact(socket.n, buffer, bytes))) return {Close};
+    if (!fetching || load(p + 2, 2) != reply_id) return {};
+    fetching = false;
+    if (!wanted) return {};
+    auto goal = wanted;
+    wanted = 0;
+    auto n = load(p + 16);
+    if (p[1] != 8 || load(p + 8) != goal || load(p + 12) != 0 || !n || n > Exchange::limit ||
+        pad(n) != bytes)
+        return {PasteFailed};
+    c.received.assign(View(reinterpret_cast<char *>(buffer), n));
+    return {c.received.empty() ? PasteFailed : Received};
 }
 } // namespace files
