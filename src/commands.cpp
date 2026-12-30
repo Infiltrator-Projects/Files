@@ -43,8 +43,6 @@ int command(int argc, char **argv) {
                                              "Infiltrator Projects"};
         if (!infiltratr_project_info_is_valid(&info)) return error("Invalid build identity.");
         Text<2048> out;
-        if (arg(1) == "--list-formats" || arg(1) == "--list-format-choices" || arg(1) == "--format")
-            return format_cli(argc, argv);
         if (arg(1) == "--version")
             out.add(info.program_name).ch(' ').add(info.version).ch('\n');
         else

@@ -319,7 +319,8 @@ int desktop(int argc, char **argv) {
     windows.independent = argc > 1 && View(argv[1]) == "--window";
     auto root = windows.create(0, tty, snapshot, spoken);
     if (!root) {
-        print("Cannot create the Files window. Check memory and local X11 or terminal access.\n",
+        print("Cannot create the Files window. Check memory and local Wayland, X11 or terminal "
+              "access.\n",
               2);
         return 1;
     }

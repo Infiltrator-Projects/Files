@@ -144,8 +144,13 @@ jobs:
           git -C "$repo" fetch -q --depth=1 https://github.com/Infiltrator-Projects/Filesystem-FAT32.git 534d8c2077850410fb217b3806182b1afc81fe58
           git -C "$repo" checkout -q --detach FETCH_HEAD
           make -C "$repo"
+          ext=$(mktemp -d)
+          git -C "$ext" init -q
+          git -C "$ext" fetch -q --depth=1 https://github.com/Infiltrator-Projects/Filesystem-EXT2.git 98c1a2cd8a5f4311be50537863726b340d50bf3b
+          git -C "$ext" checkout -q --detach FETCH_HEAD
+          make -C "$ext"
           make -j3 build/portable/driver
-          sudo unshare --mount --propagation private xvfb-run -a bash tests/format.sh build/portable/files "$repo/build/FAT32.so" build/portable/driver
+          sudo unshare --mount --propagation private xvfb-run -a bash tests/format.sh build/portable/files "$repo/build/FAT32.so" build/portable/driver "$ext/build/EXT2.so"
       - name: Exercise real UDisks2 against a disposable loop image
         run: |
           bash tests/udisks.sh build/portable/files

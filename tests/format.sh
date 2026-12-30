@@ -6,6 +6,7 @@ set -euo pipefail
 exe=$(realpath "$1")
 module=$(realpath "$2")
 driver=$(realpath "$3")
+other=$(realpath "$4")
 root=$(mktemp -d)
 loop=
 client=
@@ -83,8 +84,13 @@ request(){
     xdotool type --delay 20 "$(basename "$target")"
     xdotool key Return
     sleep .4
-    # Only FAT32 is installed. Accept its default variant 32.
+    if [[ $# == 2 && $2 == 1 ]]; then xdotool key Down; fi
     xdotool key --delay 180 Return Return
+    if [[ $# == 2 ]]; then
+        sleep .2
+        xdotool type --delay 30 'TEST_EXT2'
+        xdotool key Return
+    fi
     sleep .2
     xdotool type --delay 25 "$1"
     xdotool key Return
@@ -97,16 +103,47 @@ umount "$root/view"
 [[ $(cat "$sys/../diskseq") == "$sequence" && $(losetup -n -O BACK-FILE "$loop") == "$root/disk" ]]
 request "ERASE $(basename "$target")"
 sleep 1
-xdotool key ctrl+q
-for n in {1..150}; do
-    if ! kill -0 "$client" 2>/dev/null; then break; fi
-    sleep .1
-done
-if kill -0 "$client" 2>/dev/null; then exit 1; fi
-wait "$client"
-client=
+stop_client(){
+    xdotool key ctrl+q
+    for n in {1..150}; do
+        if ! kill -0 "$client" 2>/dev/null; then break; fi
+        sleep .1
+    done
+    if kill -0 "$client" 2>/dev/null; then exit 1; fi
+    wait "$client"
+    client=
+}
+stop_client
 mount -o ro,nodev,nosuid,noexec -t vfat "$target" "$root/view"
 test ! -e "$root/view/qualified"
 umount "$root/view"
 fsck.fat -n "$target"
 echo 'Passed desktop Format Volume cancellation, selection and confirmed reformat on an isolated partition'
+
+# Install a second real first-party module. Select its row by ID even if
+# directory order differs. Write a label only accepted by this provider.
+install -m 0644 "$other" /System/Filesystems/EXT2.so
+choices=$("$exe" --list-format-choices)
+printf '%s\n' "$choices"
+[[ $(wc -l <<<"$choices") == 2 ]]
+which_row=$(awk -F '\t' '$1=="ext2" && $2=="EXT2.so" && $3==2 {print NR-1}' <<<"$choices")
+[[ $which_row == 0 || $which_row == 1 ]]
+[[ $(cat "$sys/../diskseq") == "$sequence" && $(losetup -n -O BACK-FILE "$loop") == "$root/disk" ]]
+"$exe" --window "$HOME" &
+client=$!
+wid=$(timeout 10 xdotool search --sync --onlyvisible --name '^Files$' | head -1)
+xdotool windowfocus --sync "$wid"
+request "ERASE $(basename "$target")" "$which_row"
+for n in {1..100}; do
+    if [[ $(blkid -p -s LABEL -o value "$target" || true) == TEST_EXT2 ]]; then break; fi
+    sleep .1
+done
+sleep 1
+stop_client
+[[ $(blkid -p -s LABEL -o value "$target") == TEST_EXT2 ]]
+[[ $(blkid -p -s TYPE -o value "$target") == ext2 ]]
+e2fsck -fn "$target"
+mount -o ro,nodev,nosuid,noexec -t ext2 "$target" "$root/view"
+test -d "$root/view"
+umount "$root/view"
+echo 'Passed desktop EXT2 selection with FAT32 installed, volume label, read-only check and kernel mount'

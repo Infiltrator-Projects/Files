@@ -151,6 +151,11 @@ struct Block {
             break;
         }
         if (!found) return -EOPNOTSUPP;
+        bool require_check = item.profile.flags & IFS_FS_FORMAT_REQUIRE_CHECK;
+        if (require_check && (!m.core->mount || !m.core->unmount || !m.volume->check ||
+                              !(m.core->header.capabilities & IFS_FS_CORE_MOUNT) ||
+                              !(m.volume->header.capabilities & IFS_FS_VOLUME_CHECK)))
+            return -EOPNOTSUPP;
         IfsFsHostRuntimeV2 host{};
         host.abi_version = IFS_FS_HOST_ABI_V2;
         host.structure_bytes = sizeof host;
@@ -176,16 +181,26 @@ struct Block {
         host.flush = nullptr;
         U32 detected{};
         if (m.core->probe(&host, &detected) != IFS_FS_OK) return -EIO;
-        if (detected == item.profile.probe_variant) return 0;
-        if (detected != item.alternate_probe_variant) return -EIO;
-        auto media = ifs_fs_volume_media_v2(m.api);
-        IfsFsMediaTargetV2 target{&host, variant};
-        IfsFsMediaInfoV2 result{};
-        result.structure_bytes = sizeof result;
-        return media && media->inspect && media->inspect(&target, &result) == IFS_FS_OK &&
-                       result.variant == variant
-                   ? 0
-                   : -EIO;
+        if (detected != item.profile.probe_variant) {
+            if (detected != item.alternate_probe_variant) return -EIO;
+            auto media = ifs_fs_volume_media_v2(m.api);
+            IfsFsMediaTargetV2 target{&host, variant};
+            IfsFsMediaInfoV2 result{};
+            result.structure_bytes = sizeof result;
+            if (!media || !media->inspect || media->inspect(&target, &result) != IFS_FS_OK ||
+                result.variant != variant)
+                return -EIO;
+        }
+        if (require_check) {
+            void *volume = nullptr;
+            IfsFsVolumeInfoV2 info{};
+            info.structure_bytes = sizeof info;
+            if (m.core->mount(&host, &volume, &info) != IFS_FS_OK || !volume) return -EIO;
+            uint64_t errors = 0;
+            auto checked = m.volume->check(volume, 0, &errors);
+            if (m.core->unmount(volume) != IFS_FS_OK || checked != IFS_FS_OK || errors) return -EIO;
+        }
+        return 0;
     }
 };
 bool attribute(View path, View key, U64 &value) {
