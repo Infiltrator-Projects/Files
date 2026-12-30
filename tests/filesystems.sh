@@ -66,9 +66,26 @@ for system in ext4 xfs btrfs vfat exfat ntfs3; do
     setpriv --reuid="$owner" --regid="$group" --clear-groups --no-new-privs mkdir "$mnt/test"
     stat -c '%a %u:%g %n' "$mnt/test"
     app --list "$mnt" | grep -F "$mnt/test"
+    # A source stamped at creation time can accidentally land on a precision
+    # boundary. Exercise both a whole even second and a fractional timestamp.
+    if [[ $system == vfat || $system == exfat || $system == ntfs3 ]]; then
+        touch -m -d '@1704067200' "$home/content"
+        if app --file copy "$home/content" "$mnt/test" 2>"$tmp/reason"; then
+            cmp "$home/content" "$mnt/test/content"
+            test "$(stat -c '%u %g %a %y' "$home/content")" = "$(stat -c '%u %g %a %y' "$mnt/test/content")"
+            echo "Verified strict whole-second copy on $system"
+            rm "$mnt/test/content"
+        else
+            test -z "$(ls -A "$mnt/test")"
+            cat "$tmp/reason"
+            echo "Whole-second metadata refused on $system"
+        fi
+    fi
+    touch -m -d '@1704067200.123456789' "$home/content"
     if app --file copy "$home/content" "$mnt/test" 2>"$tmp/reason"; then
         cmp "$home/content" "$mnt/test/content"
-        echo "Verified byte-for-byte copy on $system"
+        test "$(stat -c '%u %g %a %y' "$home/content")" = "$(stat -c '%u %g %a %y' "$mnt/test/content")"
+        echo "Verified byte-for-byte copy on $system with fractional timestamp and ownership"
         if [[ $system == ext4 || $system == xfs || $system == btrfs ]]; then
             app --file folder "$mnt/test/other"
             app --file copy "$mnt/test/content" "$mnt/test/other"
@@ -91,6 +108,7 @@ for system in ext4 xfs btrfs vfat exfat ntfs3; do
         app --file copy --contents "$home/content" "$mnt/test"
         cmp "$home/content" "$mnt/test/content"
         test -f "$home/content"
+        test "$(stat -c '%u %a' "$mnt/test/content")" = "$owner 600"
         echo "Verified private data export on $system"
     fi
     umount "$mnt"
