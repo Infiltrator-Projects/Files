@@ -71,6 +71,7 @@ void Browser::save_view() {
     schedule();
 }
 void Browser::refresh(bool switch_tab) {
+    last_click = 0;
     monitor.reset(int(sys(__NR_inotify_init1, O_CLOEXEC | O_NONBLOCK)));
     for (unsigned i = 0; i < 2; ++i) {
         List &l = lists[i];
@@ -177,6 +178,12 @@ void Browser::activate() {
     auto &l = list();
     if (!l.size) return;
     auto selected = l.full(l.cursor);
+    Info current{};
+    if (os::stat(selected, current) || !stable(current, l.item(l.cursor).id)) {
+        notice("The selected item changed. Refreshing.");
+        refresh();
+        return;
+    }
     if (pane().recursive) {
         go(parent(selected), base(selected));
         return;
@@ -209,6 +216,7 @@ void Browser::capture(Op op, bool stash) {
     r.op = op;
     r.count = 0;
     r.conflict = Conflict::Ask;
+    r.confirmed.conflicts = 0;
     r.destination.reset();
     r.parameter = 0;
     if (creating(op)) {
@@ -324,8 +332,9 @@ void Browser::start() {
 }
 void Browser::result() {
     auto &r = channel->result;
-    if (r.error == -EEXIST && !r.completed && !r.uncertain && work.conflict == Conflict::Ask &&
-        (work.op == Op::Copy || work.op == Op::Move)) {
+    if (r.error == -EEXIST && channel->observed.conflicts && !r.completed && !r.uncertain &&
+        work.conflict == Conflict::Ask && (work.op == Op::Copy || work.op == Op::Move)) {
+        work.confirmed = channel->observed;
         show(Dialog::Conflict, "Destination conflict",
              "K   Keep both\nS   Skip conflicts\nR   Replace existing items\n\nEsc cancels the "
              "batch.");

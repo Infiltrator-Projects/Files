@@ -70,6 +70,13 @@ int interaction(int argc, char **argv) {
     enter(app, "newname");
     expect(app.list().select("newname") && app.list().select("item2"), "rename after sort");
     press(ctrl('c'));
+    app.list().item(app.list().cursor).marked = true;
+    expect(app.list().select("newname"), "compare target");
+    app.list().item(app.list().cursor).marked = true;
+    press(F11);
+    expect(app.dialog == Dialog::Info && match(app.body, "identical"), "exact comparison");
+    press(Esc);
+    app.list().clear();
     press(F9);
     press(TabKey);
     expect(app.tab().active == 1, "split view focus");
@@ -81,6 +88,20 @@ int interaction(int argc, char **argv) {
     expect(app.dialog == Dialog::Conflict, "explicit conflict");
     press('k');
     expect(app.list().select("item2 (copy)"), "keep both");
+    press(ctrl('v'));
+    expect(app.dialog == Dialog::Conflict, "second explicit conflict");
+    press('r');
+    expect(app.dialog == Dialog::Erase, "replacement confirmation");
+    auto original = join(app.path(), "item2");
+    auto changed = os::open(original, O_WRONLY);
+    expect(changed && os::print("other writer", changed.n), "concurrent writer");
+    changed.reset();
+    press(Enter);
+    os::Info guarded{};
+    expect(app.dialog == Dialog::Info && !os::stat(original, guarded) && guarded.st_size == 12,
+           "replacement refused after destination changed");
+    press(Esc);
+    expect(app.list().select("item2 (copy)"), "reselect");
     press(F8);
     press(Esc);
     expect(app.list().select("item2 (copy)"), "cancel before trash");
@@ -96,6 +117,14 @@ int interaction(int argc, char **argv) {
     press(Enter);
     expect(!app.pane().recursive && app.list().name(app.list().cursor) == "item2 (copy)",
            "reveal hit");
+    press(ctrl('p'));
+    for (unsigned i = 0; i < app.state.recents; ++i)
+        expect(app.state.recent[i].view() != app.path(), "private location in Recent");
+    press(F4);
+    enter(app, "*");
+    expect(app.list().error == -EACCES && !app.list().size, "private root");
+    press(Esc);
+    press(ctrl('p'));
     press(F10);
     press(F10);
     press(F12);
@@ -110,9 +139,29 @@ int interaction(int argc, char **argv) {
     expect(restored.restore() && restored.tab().split && restored.tab().active == 1 &&
                restored.pinned == 1 && restored.pane().history.path() == app.path(),
            "session round trip");
+    // Close while the worker owns the transfer. The event loop must still
+    // wait for completion and leave a closed, inspectable journal.
+    press(TabKey);
+    expect(app.list().select("newname"), "close during transfer fixture");
+    press(ctrl('c'));
+    press(TabKey);
+    app.input_event({ctrl('v')});
+    expect(app.worker > 0, "transfer started");
+    app.input_event({Close});
+    expect(!app.running, "close accepted");
+    settle(app);
+    expect(!app.worker && app.channel->result.completed == 1 && !app.channel->result.error &&
+               !os::stat(join(app.path(), "newname"), guarded),
+           "transfer finished after close");
+    Journal journal;
+    unsigned count = 0;
+    os::Map pending(sizeof(Pending) * 64);
+    expect(pending.p && journal.open() &&
+               journal.inspect(reinterpret_cast<Pending *>(pending.p), count) && !count,
+           "no incomplete operation after close");
     app.~Browser();
-    std::puts(
-        "Passed workspace, selection, alerts, split panes, journalled paste and session restoration");
+    std::puts("Passed workspace, comparison, conflicts, privacy, session restoration and close "
+              "during copy");
     return 0;
 }
 } // namespace

@@ -4,7 +4,7 @@ set -euo pipefail
 exe=$(realpath "$1")
 root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
-export HOME="$root" XDG_STATE_HOME="$root/state" XDG_DATA_HOME="$root/data"
+export HOME="$root" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_DATA_HOME="$root/data"
 unset DISPLAY
 cd "$root"
 act() { "$exe" --file "$@" >/dev/null; }
@@ -45,6 +45,41 @@ reject "$exe" --find source 'text:preserve'
 grep -Fqx "$root/source/sub/after" out
 grep -Fq 'Incomplete' err
 check navigation
+privacy="$XDG_CONFIG_HOME/infiltrator/files"
+mkdir -m 700 -p "$privacy"
+printf '[Privacy]\nversion=1\ncount=1\nuri-0=file://%s/source/sub\n' "$root" >"$privacy/search-private.ini"
+"$exe" --find source '=after' >private
+test ! -s private
+reject "$exe" --find source/sub '=after'
+ln -s "$root" alias
+reject "$exe" --find alias/source '=after'
+test ! -s out
+printf '[Privacy]\nversion=1\ncount=1\n' >"$privacy/search-private.ini"
+reject "$exe" --find source '*'
+test ! -s out
+grep -Fq 'private exclusions' err
+"$exe" --list source >visible
+grep -q /sub visible
+rm "$privacy/search-private.ini"
+check privacy
+mkdir pairs
+printf 1234 >pairs/one
+printf 1234 >pairs/two
+printf 4321 >pairs/three
+printf single >pairs/only
+ln pairs/only pairs/alias
+"$exe" --compare pairs/one pairs/two |grep -qx Identical
+if "$exe" --compare pairs/one pairs/three >result; then exit 1; else test "$?" = 2; fi
+grep -qx Different result
+"$exe" --find pairs 'dup:' >result
+test "$(wc -l <result)" = 2
+grep -Fqx "$root/pairs/one" result
+grep -Fqx "$root/pairs/two" result
+"$exe" --find pairs "uid:$(id -u)" >result
+test "$(wc -l <result)" = 5
+"$exe" --find pairs "before:1" >result
+test ! -s result
+check comparisons
 act copy source output
 cmp source/sub/after output/source/sub/after
 test "$(readlink output/source/sub/cycle)" = ..

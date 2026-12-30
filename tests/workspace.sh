@@ -6,5 +6,5 @@ root=$(mktemp -d)
 trap 'rm -rf -- "$root"' EXIT
 cd "$root"
 mkdir source
-export HOME="$root" XDG_STATE_HOME="$root/state" XDG_DATA_HOME="$root/data"
+export HOME="$root" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_DATA_HOME="$root/data"
 "$driver" --qualify "$root/source"

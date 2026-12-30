@@ -26,5 +26,7 @@ jobs:
         run: xvfb-run -a bash tests/display.sh build/portable/files
       - name: Train and verify the native package
         run: make -j3 native-deb
+      - name: Test the core with address and undefined behaviour sanitizers
+        run: make sanitise
       - name: Check packed checksums
         run: for sum in dist/*.sha256; do sha256sum --check "$sum"; done

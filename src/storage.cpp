@@ -6,6 +6,8 @@ View describe(long status) {
     switch (-status) {
     case 0:
         return "Completed";
+    case EUCLEAN:
+        return "Cannot read private exclusions. Search and Recent are disabled";
     case EEXIST:
         return "A destination already exists";
     case ENOENT:
@@ -270,18 +272,40 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
         }
         long rc = os::stat(p.output, p.previous);
         if (rc && rc != -ENOENT) return rc;
+        if (r.conflict == Conflict::Replace && r.confirmed.conflicts) {
+            const auto &old = r.confirmed.entries[i];
+            if (!same(r.confirmed.directory, p.directory_id) || r.confirmed.present[i] != (!rc) ||
+                (!rc && (!stable(old, p.previous) || old.st_ctime != p.previous.st_ctime ||
+                         old.st_ctime_nsec != p.previous.st_ctime_nsec)))
+                return -ESTALE;
+        }
         bool repeated = duplicate(plans, i, p.output);
         if (!rc || repeated) {
-            if (r.conflict == Conflict::Ask) return -EEXIST;
+            if (r.conflict == Conflict::Ask) {
+                if (r.op != Op::Copy && r.op != Op::Move) return -EEXIST;
+                auto &seen = progress.observed;
+                if (seen.conflicts && !same(seen.directory, p.directory_id)) return -ESTALE;
+                seen.directory = p.directory_id;
+                seen.present[i] = !rc;
+                seen.entries[i] = p.previous;
+                ++seen.conflicts;
+                continue;
+            }
             if (r.conflict == Conflict::Skip) {
                 p.skip = true;
                 continue;
             }
             if (r.conflict == Conflict::Replace) {
                 if (repeated || !(r.op == Op::Copy || r.op == Op::Move)) return -EEXIST;
-                for (unsigned j = 0; j < r.count; j++)
+                for (unsigned j = 0; j < r.count; j++) {
                     if (same(p.previous, r.items[j].id) || beneath(r.items[j].path, p.output))
                         return -EINVAL;
+                    if (folder(p.previous)) {
+                        auto source_parent = directory(parent(r.items[j].path));
+                        if (!source_parent || check_parent(source_parent.n, p.previous))
+                            return -EINVAL;
+                    }
+                }
                 p.exists = true;
             } else {
                 Name original(base(p.output));
@@ -304,7 +328,7 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
             }
         }
     }
-    return 0;
+    return progress.observed.conflicts ? -EEXIST : 0;
 }
 Path trash_info(View path) {
     Name n(base(path));
@@ -424,6 +448,12 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
         return -EIO;
     }
     if (p.exists) {
+        if (info(out.n, next.c(), current) || !stable(p.previous, current) ||
+            current.st_ctime != p.previous.st_ctime ||
+            current.st_ctime_nsec != p.previous.st_ctime_nsec) {
+            cleanup();
+            return -ESTALE;
+        }
         if ((rc = move(out.n, next.c(), q.fd.n, "old"))) {
             cleanup();
             return rc;

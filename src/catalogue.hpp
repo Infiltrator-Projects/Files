@@ -44,6 +44,7 @@ struct Catalogue {
     char names[space];
     View name(unsigned i) const { return {names + rows[i].offset, rows[i].length}; }
     void scan(View root, View query, const Options &options, bool recursive);
+    void duplicates(int root);
     void sort(unsigned *order, unsigned n, const Options &options) const;
 };
 struct List {
@@ -56,6 +57,7 @@ struct List {
     long error{};
     Path focus, location;
     Name restore[batch_limit];
+    os::Info marked_ids[batch_limit];
     unsigned saved{};
     bool start(View root, View query, const Options &options, bool recursive);
     bool collect(const Options &options);
@@ -106,6 +108,7 @@ struct Workspace {
     Pane &pane() { return tab().pane(); }
     bool add(View path);
     void remember(View path);
+    void filter_recent();
     bool store() const;
     bool restore();
 };

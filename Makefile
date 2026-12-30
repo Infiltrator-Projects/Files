@@ -56,6 +56,15 @@ clean:
 -include $(OBJECTS:.o=.d)
 
 
+# Hosted diagnostics run outside the production and PGO object directories.
+.PHONY: sanitise
+sanitise: common-check
+	mkdir -p build/diagnostics
+	$(CC) -std=c11 -Icommon/include -fsanitize=address,undefined -c common/src/design.c -o build/diagnostics/design.o
+	$(CXX) -std=c++20 -O0 -g -fno-omit-frame-pointer -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all -Icommon/include -Isrc tests/driver.cpp $(filter-out src/runtime.cpp,$(SOURCES)) build/diagnostics/design.o -o build/diagnostics/driver
+	bash tests/workspace.sh build/diagnostics/driver
+	bash tests/acceptance.sh build/diagnostics/driver
+
 .PHONY: native-deb
 native-deb:
 	rm -rf build/aggressive

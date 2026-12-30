@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "catalogue.hpp"
+#include "privacy.hpp"
 namespace files {
 using namespace os;
 bool Workspace::add(View p) {
@@ -18,7 +19,18 @@ bool Workspace::add(View p) {
     }
     return true;
 }
+void Workspace::filter_recent() {
+    Privacy policy;
+    unsigned kept = 0;
+    for (unsigned i = 0; i < recents; ++i)
+        if (policy.permits_recent(recent[i])) {
+            if (kept != i) recent[kept] = recent[i];
+            ++kept;
+        }
+    recents = kept;
+}
 void Workspace::remember(View path) {
+    if (!Privacy{}.permits_recent(path)) return;
     if (!path.starts_with('/') || path.size() > 4095) return;
     unsigned n = 0;
     while (n < recents && recent[n].view() != path)
@@ -57,6 +69,11 @@ bool Workspace::store() const {
         total += row.used;
         return row.good && total <= max_session && print(row, dest.n);
     };
+    Privacy policy;
+    unsigned allowed = 0;
+    bool include[24]{};
+    for (unsigned i = 0; i < recents; ++i)
+        if ((include[i] = policy.permits_recent(recent[i]))) ++allowed;
     auto emit = [&] {
         Record r("Files2\t");
         r.number(count)
@@ -65,7 +82,7 @@ bool Workspace::store() const {
             .ch('\t')
             .number(pinned)
             .ch('\t')
-            .number(recents)
+            .number(allowed)
             .ch('\t')
             .number(appearance)
             .ch('\t')
@@ -76,6 +93,7 @@ bool Workspace::store() const {
         if (!save(r)) return false;
         for (unsigned i = 0; i < pinned + recents; i++) {
             r.reset();
+            if (i >= pinned && !include[i - pinned]) continue;
             encode(r, i < pinned ? bookmarks[i] : recent[i - pinned]);
             if (!save(r)) return false;
         }
@@ -93,10 +111,13 @@ bool Workspace::store() const {
                 for (unsigned k = 0; k < h.length; k++) {
                     auto &visit = h.visits[k];
                     r.reset();
-                    r.number(visit.first).ch('\t');
-                    encode(r, visit.focus);
+                    const bool visible = policy.permits(visit.directory);
+                    r.number(visible ? visit.first : 0).ch('\t');
+                    if (visible && !visit.focus.empty() &&
+                        policy.permits(join(visit.directory, visit.focus)))
+                        encode(r, visit.focus);
                     r.ch('\t');
-                    encode(r, visit.directory);
+                    encode(r, visible ? visit.directory.view() : View("/"));
                     if (!save(r)) return false;
                 }
             }
@@ -160,6 +181,7 @@ bool Workspace::restore() {
     active = at;
     pinned = b;
     recents = r;
+    filter_recent();
     appearance = int(light);
     options = {bool(flags & 1), bool(flags & 2), bool(flags & 4), bool(flags & 8), Order(sort)};
     sidebar = flags & 16;

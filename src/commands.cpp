@@ -21,6 +21,7 @@ int command(int argc, char **argv) {
               "  --snapshot [PATH]            Render the browser as text\n"
               "  --list [PATH] [--all]       Browse a folder\n"
               "  --find PATH NAME            Search below PATH\n"
+              "  --compare LEFT RIGHT        Check exact file contents\n"
               "  --pending                   Show interrupted operations\n"
               "  --file ACTION [ARGS...]     Journal a file operation\n"
               "  folder|new-file PATH, sparse PATH BYTES, permissions PATH MODE\n"
@@ -28,6 +29,15 @@ int command(int argc, char **argv) {
               "  copy|move [--keep|--skip|--replace] SOURCE... DIRECTORY\n"
               "  zip|extract SOURCE DIRECTORY, delete --permanent PATH...\n");
         return 0;
+    }
+    if (arg(1) == "--compare") {
+        Source x, y;
+        if (argc != 4 || !x.capture(path(2, true)) || !y.capture(path(3, true)))
+            return error("Choose two files.");
+        auto result = compare(x, y, false);
+        if (result < 0) return error(describe(result));
+        print(result ? "Identical\n" : "Different\n");
+        return result ? 0 : 2;
     }
     if (arg(1) == "--pending") {
         Journal log;

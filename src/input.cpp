@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "browser.hpp"
 
+#include "privacy.hpp"
 namespace files {
 using namespace os;
 namespace {
@@ -9,6 +10,7 @@ struct Choice {
     View text;
 };
 constexpr Choice actions_list[] = {
+    {F11, "Compare two files               F11"},
     {F2, "Rename                          F2"},
     {F3, "Quick look                      Space"},
     {meta(Enter), "Properties                      Alt+Enter"},
@@ -31,6 +33,7 @@ constexpr Choice actions_list[] = {
     {F4, "Search in subfolders            F4"},
     {F9, "Split view                      F9"},
     {ctrl('d'), "Toggle bookmark                 Ctrl+D"},
+    {ctrl('p'), "Toggle private folder           Ctrl+P"},
     {F10, "Change appearance               F10"},
     {F1, "Keyboard shortcuts              F1"}};
 constexpr View help =
@@ -42,7 +45,10 @@ constexpr View help =
     "Find\n"
     "Ctrl+F filters this folder. F4 searches below it. Esc clears.\n"
     "Use =name, *.txt, file:notes, dir:work, text:words or >4096 and <4096 for size.\n"
+    "Use dup: for duplicates, uid:1000, since: or before: with Unix seconds.\n"
+    "F11 compares two selected files.\n"
     "Enter reveals a search result in its parent folder.\n\n"
+    "Ctrl+P excludes this folder from search and Recent, or removes its exclusion.\n"
     "Organise\n"
     "Insert toggles selection. Shift+arrows extends it. Ctrl+A selects all.\n"
     "Ctrl+C / X / V copies, cuts and pastes inside Files. F2 renames.\n"
@@ -211,8 +217,13 @@ void Browser::input_event(Event event) {
         if (dialog == Dialog::Conflict) {
             if (k == 'r') {
                 work.conflict = Conflict::Replace;
-                show(Dialog::Erase, "Replace the existing destinations?",
-                     "Existing items will be removed after the new items have been published.");
+                Text<32768> details("Replacing a folder removes its contents. Conflicts in ");
+                details.add(work.destination).add("\n");
+                for (unsigned i = 0; i < work.count && details.used < 30000; ++i) {
+                    if (!work.confirmed.present[i]) continue;
+                    details.add("\n").add(base(work.items[i].path));
+                }
+                show(Dialog::Erase, "Replace existing items?", details);
             } else if (k == 'k' || k == 's') {
                 work.conflict = k == 'k' ? Conflict::Keep : Conflict::Skip;
                 start();
@@ -359,6 +370,25 @@ void Browser::input_event(Event event) {
         activate();
         return;
     }
+    if (k == F11) {
+        if (l.marked() != 2) {
+            notice("Mark two regular files for comparison.");
+            return;
+        }
+        Source objects[2];
+        unsigned next = 0;
+        for (unsigned i = 0; i < l.size; ++i)
+            if (l.item(i).marked) {
+                objects[next].path = l.full(i);
+                objects[next++].id = l.item(i).id;
+            }
+        auto result = compare(objects[0], objects[1], true);
+        show(Dialog::Info, "File comparison",
+             result < 0 ? describe(result)
+             : result   ? "The contents are byte-for-byte identical."
+                        : "The contents differ.");
+        return;
+    }
     if (k == F1) {
         show(Dialog::Help, "Files   /   Keyboard shortcuts", help);
         return;
@@ -390,6 +420,21 @@ void Browser::input_event(Event event) {
     if (k == Insert && l.size) {
         l.item(l.cursor).marked = !l.item(l.cursor).marked;
         if (l.cursor + 1 < l.size) l.cursor++;
+        return;
+    }
+    if (k == ctrl('p')) {
+        Privacy current;
+        if (!current.valid)
+            notice(describe(-EUCLEAN));
+        else if (!current.toggle(path()))
+            notice("Unable to change exclusions. Check parent exclusions and permissions.");
+        else {
+            state.filter_recent();
+            refresh();
+            notice(current.permits(path()) ? "Folder excluded from search and Recent."
+                                           : "Folder exclusion removed.");
+            schedule();
+        }
         return;
     }
     if (k == ctrl('b')) {

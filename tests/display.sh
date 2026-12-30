@@ -9,7 +9,7 @@ cleanup() {
     rm -rf -- "$root"
 }
 trap cleanup EXIT
-export HOME="$root" XDG_STATE_HOME="$root/state" XDG_DATA_HOME="$root/data"
+export HOME="$root" XDG_CONFIG_HOME="$root/config" XDG_STATE_HOME="$root/state" XDG_DATA_HOME="$root/data"
 mkdir "$root/test"
 printf 'Files display acceptance\n' >"$root/test/sample.txt"
 "$bin" "$root/test" >"$root/stdout" 2>"$root/errors" &

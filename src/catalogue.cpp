@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "catalogue.hpp"
 #include "commands.hpp"
+#include "privacy.hpp"
 namespace files {
 using namespace os;
 bool glob(View text, View pattern) {
@@ -29,11 +30,35 @@ bool glob(View text, View pattern) {
 namespace {
 struct Query {
     View needle;
+    const Privacy *privacy{};
+    View scope;
     bool recursive = false;
-    enum Mode { Contains, Exact, Pattern, Content, Directory, Regular, Larger, Smaller } mode{};
+    enum Mode {
+        Contains,
+        Exact,
+        Pattern,
+        Content,
+        Directory,
+        Regular,
+        Larger,
+        Smaller,
+        Duplicates,
+        Owner,
+        Since,
+        Before
+    } mode{};
     U64 bound{};
     explicit Query(View q, bool deep) : needle(q), recursive(deep) {
-        if (q.starts_with("text:")) {
+        if (q.starts_with("dup:")) {
+            mode = Duplicates;
+            needle.remove_prefix(4);
+        } else if (q.starts_with("uid:") && parse(part(q, 4), bound))
+            mode = Owner;
+        else if (q.starts_with("since:") && parse(part(q, 6), bound))
+            mode = Since;
+        else if (q.starts_with("before:") && parse(part(q, 7), bound))
+            mode = Before;
+        else if (q.starts_with("text:")) {
             mode = Content;
             needle.remove_prefix(5);
         } else if (q.starts_with("dir:")) {
@@ -58,6 +83,13 @@ struct Query {
             return glob(name, needle);
         case Directory:
             return folder(s) && match(name, needle);
+        case Owner:
+            return s.st_uid == bound;
+        case Since:
+            return U64(s.st_mtime) >= bound;
+        case Before:
+            return U64(s.st_mtime) < bound;
+        case Duplicates:
         case Regular:
             return regular(s) && match(name, needle);
         case Larger:
@@ -114,8 +146,19 @@ bool descend(Catalogue &c, Directory &d, const Query &q, const Options &options,
             ++c.skipped;
             continue;
         }
+        if (q.privacy && q.privacy->count) {
+            Path absolute(q.scope);
+            if (q.scope != "/") absolute.ch('/');
+            absolute.add(relative);
+            if (!absolute.good) {
+                ++c.skipped;
+                continue;
+            }
+            if (!q.privacy->permits(absolute)) continue;
+        }
         if (q.accepts(d.fd.n, raw, s, c.skipped)) {
-            if (c.space - c.used <= relative.used || (q.recursive && c.count == 500)) {
+            if (c.space - c.used <= relative.used ||
+                (q.mode == Query::Duplicates ? c.count == 4096 : q.recursive && c.count == 500)) {
                 c.error = -E2BIG;
                 return false;
             }
@@ -156,8 +199,22 @@ void Catalogue::scan(View root, View query, const Options &options, bool recursi
         error = d.fd.n;
     else if (!inspect(d.fd.n, s))
         error = -EIO;
-    else
-        descend(*this, d, Query(query, recursive), options, {}, s.st_dev, 0);
+    else {
+        Query q(query, recursive);
+        if (recursive || !query.empty()) {
+            Privacy policy;
+            q.privacy = &policy;
+            q.scope = root;
+            if (!policy.valid)
+                error = -EUCLEAN;
+            else if (!policy.permits_directory(d.fd.n, root))
+                error = -EACCES;
+            else
+                descend(*this, d, q, options, {}, s.st_dev, 0);
+        } else
+            descend(*this, d, q, options, {}, s.st_dev, 0);
+    }
+    if (query.starts_with("dup:")) duplicates(d.fd.n);
     __atomic_store_n(&ready, 1, __ATOMIC_RELEASE);
 }
 void Catalogue::sort(unsigned *indices, unsigned n, const Options &opts) const {
@@ -258,7 +315,10 @@ bool List::start(View root, View query, const Options &options, bool recursive) 
     saved = 0;
     if (location.view() == root)
         for (unsigned i = 0; i < size && saved < batch_limit; i++)
-            if (item(i).marked && leaf(name(i))) restore[saved++].assign(name(i));
+            if (item(i).marked && leaf(name(i))) {
+                marked_ids[saved] = item(i).id;
+                restore[saved++].assign(name(i));
+            }
     cancel();
     location.assign(root);
     cursor = anchor = 0;
@@ -319,7 +379,7 @@ bool List::collect(const Options &options) {
             auto slot = hash(value);
             while (table[slot]) {
                 if (value == restore[table[slot] - 1].view()) {
-                    item(i).marked = true;
+                    item(i).marked = stable(item(i).id, marked_ids[table[slot] - 1]);
                     break;
                 }
                 slot = (slot + 1) % 1024;

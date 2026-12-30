@@ -15,7 +15,7 @@ make -j3 check
 build/portable/files "$HOME"
 ```
 
-`make deb` builds, unpacks, audits and tests the portable trial package. `make native-deb` trains a separate profiling harness, then builds and checks a CPU-specific package. The harness links the host runtime for testing and training only. The installed program has its own entry point. Both trial versions sort below release 0.1.85. Both install to `/Programs/files`. Run from the build directory to keep an existing installation untouched.
+`make deb` builds, unpacks, audits and tests the portable trial package. `make native-deb` trains a separate profiling harness, then builds and checks a CPU-specific package. The harness links the host runtime for testing and training only. The installed program has its own entry point. The optional `make sanitise` target runs a separate hosted address and undefined behaviour check. Both trial versions sort below release 0.1.85. Both install to `/Programs/files`. Run from the build directory to keep an existing installation untouched.
 
 ## Browse
 
@@ -28,6 +28,8 @@ Open folders or local `file:///` URIs as arguments. With no arguments Files rest
 | New tab, close tab, split, switch pane | Ctrl+T, Ctrl+W, F9, Tab |
 | Details, icons, compact, hidden items | Ctrl+1, Ctrl+2, Ctrl+3, Ctrl+H |
 | Filter the current folder, search below it | Ctrl+F, F4 |
+| Mark this folder as private or remove its exclusion | Ctrl+P |
+| Compare two marked files | F11 |
 | Select, extend, select all | Insert, Shift+arrows, Ctrl+A |
 | Copy, cut, paste within Files | Ctrl+C, Ctrl+X, Ctrl+V |
 | New folder, new file, rename | F7, Ctrl+N, F2 |
@@ -35,6 +37,10 @@ Open folders or local `file:///` URIs as arguments. With no arguments Files rest
 | Actions, help, exit | F12, F1, Ctrl+Q |
 
 `--list PATH --all` includes hidden entries. Search accepts a substring, `=name`, `*.txt`, `dir:work`, `file:notes`, `text:needle`, `>4096` or `<4096`. Matching folds ASCII case. A partial search reports that it was incomplete. The search stays on the starting device and skips symlink traversal.
+
+Search also accepts `uid:1000`, `since:` and `before:` with Unix seconds. Use `dup:` to find duplicates or `dup:report` to limit candidates by name. Files groups regular files by size before reading them. A matching fingerprint must pass a full byte comparison. F11 compares two marked regular files up to 8 MiB each. The command `--compare LEFT RIGHT` streams larger files and exits with 0 for equal, 2 for different or 1 on error.
+
+The search and Recent exclusion file is `$XDG_CONFIG_HOME/infiltrator/files/search-private.ini`, normally under `~/.config`. Files reads the previous local URI format. Invalid settings or unsupported entries disable search and Recent. Ordinary browsing and explicit bookmarks remain available. Exclusions are a discovery preference. They do not encrypt data or remove operational evidence from the journal.
 
 ## File operations
 

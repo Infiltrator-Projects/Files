@@ -31,7 +31,16 @@ struct Source {
         return leaf(base(path)) && path.view().starts_with('/') && !os::stat(path, id);
     }
 };
+int compare(const Source &left, const Source &right, bool interactive);
+// The UI must not extend an earlier replacement decision to a different
+// object or to a new collision that appeared while a dialog was open.
+struct Destinations {
+    os::Info directory{}, entries[batch_limit]{};
+    bool present[batch_limit]{};
+    unsigned conflicts{};
+};
 struct Request {
+    Destinations confirmed;
     Op op{};
     Conflict conflict{};
     Path destination;
@@ -46,6 +55,7 @@ struct Outcome {
     bool uncertain{};
 };
 struct Channel {
+    Destinations observed;
     alignas(8) U64 bytes;
     alignas(4) unsigned completed, stop, ready;
     Outcome result;
