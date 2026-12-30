@@ -33,7 +33,9 @@ def terminal(directory, env):
     def hear(needle):
         text = bytearray()
         limit = time.monotonic()+4
-        while time.monotonic() < limit and select.select([master], [], [], 0.3)[0]:
+        while time.monotonic() < limit:
+            if not select.select([master], [], [], 0.2)[0]:
+                continue
             text.extend(os.read(master, 16384))
             if needle in text:
                 break
@@ -50,6 +52,28 @@ def terminal(directory, env):
         os.write(master, b"\x11")
         assert p.wait(timeout=3) == 0
         print("Passed control and row names, focus, no escape output and folder operation")
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+        os.close(slave)
+        os.close(master)
+    master, slave = pty.openpty()
+    p = subprocess.Popen([exe, "--accessible", directory], env=dict(env, LC_ALL="de_DE.UTF-8"),
+                         stdin=slave, stdout=slave, stderr=slave)
+    try:
+        hear(b"new-folder, focused")
+        os.write(master, b"\x1bOP")
+        hear("Strg+F filtert diesen Ordner".encode())
+        os.write(master, b"\x1b")
+        time.sleep(0.1)
+        os.write(master, b"\x1b[18~")
+        hear("Neuer Ordner".encode())
+        os.write(master, b"\x1b")
+        time.sleep(0.1)
+        os.write(master, b"\x11")
+        assert p.wait(timeout=3) == 0
+        print("Passed Common German help and folder entry prompt")
     finally:
         if p.poll() is None:
             p.kill()

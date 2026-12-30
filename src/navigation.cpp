@@ -145,11 +145,11 @@ void Browser::open_file(bool choose) {
     }
     if (!choose || !apps.count) {
         inspect_item(true);
-        if (choose) title.assign("No associated program   /   Preview");
+        if (choose) title.assign(tr("No associated program   /   Preview"));
         return;
     }
     dialog = Dialog::OpenWith;
-    title.assign("Open with    /    Ctrl+Enter sets the default");
+    title.assign(tr("Open with    /    Ctrl+Enter sets the default"));
     body.reset();
     scroll = 0;
     for (unsigned i = 0; i < apps.count; ++i)

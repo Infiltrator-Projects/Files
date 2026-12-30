@@ -78,7 +78,7 @@ void Browser::init(int argc, char **argv, int start_index, bool snapshot) {
                         .add(records[i].destination)
                         .add("\n\n");
             dialog = Dialog::Info;
-            title.assign("Unfinished operations   /   Check both locations before proceeding");
+            title.assign(tr("Unfinished operations   /   Check both locations before proceeding"));
         }
     }
 }
@@ -331,9 +331,9 @@ void Browser::prompt(Dialog which, View heading, View initial) {
     redraw = true;
 }
 void Browser::show(Dialog which, View heading, View message) {
-    title.assign(tr(heading));
+    title.assign(which == Dialog::Preview ? heading : tr(heading));
     dialog = which;
-    body.assign(message);
+    body.assign(which == Dialog::Info || which == Dialog::Help ? tr(message) : message);
     scroll = 0;
     redraw = true;
 }
@@ -617,7 +617,7 @@ void Browser::result() {
     save_view();
     if (r.error) {
         Text<32768> details;
-        details.add(describe(r.error));
+        details.add(tr(describe(r.error)));
         if (r.uncertain) details.add("\nInspect the source and destination.");
         if (r.completed) details.add("\nAlready completed    ").number(r.completed);
         if (!r.retained.empty()) details.add("\nRetained at    ").add(r.retained);
@@ -639,9 +639,9 @@ void Browser::result() {
             exchange.release = exchange.owned;
         }
         Line message;
-        message.number(r.completed).add(" completed");
-        if (work.contents_only) message.add(" without source attributes");
-        if (r.skipped) message.add("    ").number(r.skipped).add(" skipped");
+        message.number(r.completed).add(tr(" completed"));
+        if (work.contents_only) message.add(tr(" without source attributes"));
+        if (r.skipped) message.add("    ").number(r.skipped).add(tr(" skipped"));
         notice(message);
         for (unsigned i = 0; i <= unsigned(tab().split); i++) {
             auto &h = tab().panes[i].history;

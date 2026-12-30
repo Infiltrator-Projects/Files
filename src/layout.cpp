@@ -49,12 +49,12 @@ void Browser::draw_list(unsigned side, int left, int width) {
     crumbs(side, left, width);
     if (!p.filter.empty() || p.recursive) {
         s.bar(left, 5, width, P::Hint);
-        Line text(p.recursive ? "Search   " : "Filter   ");
+        Line text(tr(p.recursive ? "Search   " : "Filter   "));
         text.add(p.filter);
         s.draw(left + 2, 5, text, P::Accent, Esc, width - 5);
     } else {
         s.bar(left, 5, width, P::Hint);
-        s.draw(left + 2, 5, "Name", P::Hint, ctrl('4'));
+        s.draw(left + 2, 5, tr("Name"), P::Hint, ctrl('4'));
         if (p.mode == ViewMode::Details) fields(left, 5, width, nullptr, {}, P::Hint, 0);
     }
     // Reserve a provisional row until the final name is accepted. Cancelling
@@ -70,7 +70,7 @@ void Browser::draw_list(unsigned side, int left, int width) {
     if (!l.size) {
         if (draft) return;
         View msg = l.loading          ? tr("Reading folder...")
-                   : l.error          ? describe(l.error)
+                   : l.error          ? tr(describe(l.error))
                    : p.filter.empty() ? tr("This folder is empty")
                                       : tr("No matches");
         s.draw(left + 3, 8, msg, l.error ? P::Warning : P::Muted, pane_hit + int(side), width - 5);
@@ -124,7 +124,7 @@ void Browser::draw_list(unsigned side, int left, int width) {
             s.draw(x + 2, y + 1,
                    os::folder(f) ? "[ Folder ]"
                    : os::link(f) ? "[ Link ]"
-                                 : kind,
+                                 : tr(kind),
                    selected || e.marked ? paint : P::Accent, hit, w - 4);
             if (rename && w >= 14) {
                 paint_field(x + 1, y + lines - 2, w - 2);
@@ -350,23 +350,24 @@ void Browser::paint() {
     auto &l = list();
     Line details;
     if (worker && !platform_action.empty()) {
-        details.add("Waiting for desktop authorisation    ").add(platform_action);
+        details.add(tr("Waiting for desktop authorisation    ")).add(platform_action);
     } else if (worker) {
         if (__atomic_load_n(&channel->scheduled, __ATOMIC_ACQUIRE))
-            details.add("Waiting for storage   ");
-        if (waiting) details.number(waiting).add(" waiting    ");
+            details.add(tr("Waiting for storage   "));
+        if (waiting) details.number(waiting).add(tr(" waiting    "));
         auto planned = __atomic_load_n(&channel->planned, __ATOMIC_ACQUIRE);
-        details.add(inspecting ? View("Inspecting") : verbs[unsigned(work.op)])
+        details.add(tr(inspecting ? View("Inspecting") : verbs[unsigned(work.op)]))
             .add("    ")
             .number(__atomic_load_n(&channel->completed, __ATOMIC_ACQUIRE))
             .ch('/')
             .number(planned ? planned : work.count)
             .add("    ")
             .add(summary(__atomic_load_n(&channel->bytes, __ATOMIC_RELAXED)))
-            .add(__atomic_load_n(&channel->paused, __ATOMIC_ACQUIRE) ? "    Paused   Space resumes"
+            .add(__atomic_load_n(&channel->paused, __ATOMIC_ACQUIRE)
+                     ? tr("    Paused   Space resumes")
                  : __atomic_load_n(&channel->flushing, __ATOMIC_ACQUIRE)
-                     ? "    Flushing to disk"
-                     : "    Space pauses   Esc cancels");
+                     ? tr("    Flushing to disk")
+                     : tr("    Space pauses   Esc cancels"));
     } else if (!status.empty())
         details.add(part(status, 0, 500));
     else if (l.loading)
