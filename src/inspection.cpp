@@ -208,6 +208,7 @@ void describe_attributes(View path, const Info &id, Report &out) {
         .add(file_uri(path))
         .add("\nAccessed       ")
         .add(timestamp(id.st_atime))
+        .add(" UTC")
         .add("\nHard links     ")
         .number(id.st_nlink);
     if (!regular(id) && !folder(id)) return;

@@ -49,12 +49,12 @@ void Browser::draw_list(unsigned side, int left, int width) {
         s.bar(left, 5, width, P::Hint);
         s.draw(left + 2, 5, "Name", P::Hint, ctrl('4'));
         if (p.mode == ViewMode::Details) {
-            if (width > 77) s.draw(left + width - 45, 5, "Type", P::Hint, ctrl('7'));
-            if (width > 52) s.draw(left + width - 34, 5, "Size", P::Hint, ctrl('5'));
-            if (width > 36)
-                s.draw(left + width - 20, 5,
-                       state.options.sort == Order::Created ? "Created (UTC)" : "Modified (UTC)",
-                       P::Hint, ctrl('6'));
+            if (width > 83) s.draw(left + width - 51, 5, "Type", P::Hint, ctrl('7'));
+            if (width > 58) s.draw(left + width - 40, 5, "Size", P::Hint, ctrl('5'));
+            if (width > 42)
+                s.draw(left + width - 26, 5,
+                       state.options.sort == Order::Created ? "Created" : "Modified", P::Hint,
+                       ctrl('6'));
         }
     }
     if (!l.size) {
@@ -128,22 +128,22 @@ void Browser::draw_list(unsigned side, int left, int width) {
                                         : "  ",
                    paint, hit);
             int tail = p.mode != ViewMode::Details ? 1
-                       : width > 77                ? 46
-                       : width > 52                ? 35
-                       : width > 36                ? 21
+                       : width > 83                ? 52
+                       : width > 58                ? 41
+                       : width > 42                ? 27
                                                    : 1;
             s.draw(x + 4, y, name, paint, hit, w - tail - 5);
             if (p.mode == ViewMode::Details) {
                 auto dim = (selected || e.marked) ? paint : P::Muted;
-                if (width > 77) s.draw(x + w - 45, y, kind, dim, hit, 9);
-                if (width > 52 && os::regular(f))
-                    s.draw(x + w - 34, y, summary(f.st_size), dim, hit, 12);
-                if (width > 36)
-                    s.draw(x + w - 20, y,
+                if (width > 83) s.draw(x + w - 51, y, kind, dim, hit, 9);
+                if (width > 58 && os::regular(f))
+                    s.draw(x + w - 40, y, summary(f.st_size), dim, hit, 12);
+                if (width > 42)
+                    s.draw(x + w - 26, y,
                            state.options.sort == Order::Created
-                               ? (e.birth_known ? timestamp(e.birth) : Line("Unknown"))
-                               : timestamp(f.st_mtime),
-                           dim, hit, 18);
+                               ? (e.birth_known ? presentation.show(e.birth) : Line("Unknown"))
+                               : presentation.show(long(f.st_mtime)),
+                           dim, hit, 24);
             }
         }
     }

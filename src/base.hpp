@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <string_view>
 #include <infiltratr/utf8.h>
+#include <infiltratr/temporal.h>
 
 namespace files {
 using View = std::string_view;
@@ -243,30 +244,26 @@ inline int natural(View a, View b) {
     if (x < a.size() || y < b.size()) return x < a.size() ? 1 : -1;
     return a.compare(b);
 }
-inline Line timestamp(U64 seconds) {
+inline Line timestamp(std::int64_t seconds) {
+    if (seconds < -62135596800LL || seconds > 253402300799LL) return Line("-");
+    std::int64_t days = seconds / 86400;
+    auto phase = seconds % 86400;
+    if (phase < 0) {
+        --days;
+        phase += 86400;
+    }
+    std::int32_t year, month, day;
+    infiltratr_temporal_jdn_to_gregorian(2440588 + days, &year, &month, &day);
     Line out;
-    if (seconds > 253402300799ULL) {
-        out.add("-");
-        return out;
-    }
-    unsigned days = unsigned(seconds / 86400), year = 1970, month = 0;
-    auto leap = [](unsigned y) { return y % 4 == 0 && (y % 100 != 0 || y % 400 == 0); };
-    while (days >= 365u + leap(year)) {
-        days -= 365u + leap(year);
-        ++year;
-    }
-    unsigned months[] = {31, 28u + leap(year), 31, 30, 31, 30, 31, 31, 30, 31, 30, 31};
-    while (days >= months[month])
-        days -= months[month++];
-    out.number(year)
+    out.number(year, 10, 4)
         .ch('-')
-        .number(month + 1, 10, 2)
+        .number(month, 10, 2)
         .ch('-')
-        .number(days + 1, 10, 2)
+        .number(day, 10, 2)
         .ch(' ')
-        .number(seconds / 3600 % 24, 10, 2)
+        .number(phase / 3600, 10, 2)
         .ch(':')
-        .number(seconds / 60 % 60, 10, 2);
+        .number(phase / 60 % 60, 10, 2);
     return out;
 }
 } // namespace files

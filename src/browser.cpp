@@ -36,6 +36,7 @@ void Browser::init(int argc, char **argv, int start_index, bool snapshot) {
     special[6] = trash_folder();
     user_folders(special);
     volumes.scan();
+    presentation.load();
     check_places();
     if (!snapshot && !secondary) (void)state.restore();
     if (start_index < argc) {
@@ -452,11 +453,11 @@ void Browser::result() {
                 .add("\n  From   ")
                 .add(summary(src.id.st_size))
                 .add("   ")
-                .add(timestamp(src.id.st_mtime));
+                .add(presentation.show(long(src.id.st_mtime), true));
             comparison.add("\n  To     ")
                 .add(summary(dst.st_size))
                 .add("   ")
-                .add(timestamp(dst.st_mtime))
+                .add(presentation.show(long(dst.st_mtime), true))
                 .ch('\n');
         }
         show(Dialog::Conflict, "Destination conflict", comparison);

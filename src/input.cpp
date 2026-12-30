@@ -135,14 +135,14 @@ void Browser::inspect_item(bool preview) {
             .add(" / ")
             .number(id.st_gid)
             .add("\nModified       ")
-            .add(timestamp(id.st_mtime))
+            .add(presentation.show(long(id.st_mtime), true))
             .add("\nDevice         ")
             .number(id.st_dev)
             .add("\nInode          ")
             .number(id.st_ino);
         auto &row = l.item(l.cursor);
         body.add("\nCreated        ")
-            .add(row.birth_known ? timestamp(row.birth).view() : View("Unknown"));
+            .add(row.birth_known ? presentation.show(row.birth, true).view() : View("Unknown"));
         if (auto v = volumes.containing(target)) {
             body.add("\nMounted at     ")
                 .add(v->root)
@@ -153,6 +153,8 @@ void Browser::inspect_item(bool preview) {
                 .add(v->removable ? " (removable)" : "");
         }
         describe_attributes(target, id, body);
+        if (presentation.fallback)
+            body.add("\nDisplay        Gregorian fallback. System provider unavailable.");
         Labels labels;
         if (!labels.load() && !labels.lookup(target).empty())
             body.add("\nTags           ").add(labels.lookup(target));
@@ -760,6 +762,7 @@ void Browser::input_event(Event event) {
     if (k == F5 || k == ctrl('r') || k == ctrl('h') || k == ctrl('g') ||
         (k >= ctrl('4') && k <= ctrl('8'))) {
         save_view();
+        if (k == F5) presentation.load();
         auto &o = state.options;
         if (k == ctrl('h')) o.hidden = !o.hidden;
         if (k == ctrl('g')) o.folders_first = !o.folders_first;

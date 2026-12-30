@@ -2,6 +2,7 @@
 #pragma once
 #include "surface.hpp"
 #include "volumes.hpp"
+#include "presentation.hpp"
 #include "commands.hpp"
 #include "launch.hpp"
 
@@ -44,6 +45,7 @@ enum class Dialog {
 struct Browser {
     Workspace state;
     Volumes volumes;
+    Presentation presentation;
     bool visible[7]{};
     void check_places();
     Surface screen;

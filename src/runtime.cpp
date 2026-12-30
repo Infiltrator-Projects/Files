@@ -38,6 +38,19 @@ extern "C" {
         if (x[i] != y[i]) return x[i] - y[i];
     return 0;
 }
+[[gnu::used, gnu::externally_visible]] int strcmp(const char *x, const char *y) noexcept {
+    while (*x && *x == *y) {
+        ++x;
+        ++y;
+    }
+    return static_cast<unsigned char>(*x) - static_cast<unsigned char>(*y);
+}
+[[gnu::used, gnu::externally_visible]] char *strchr(const char *x, int value) noexcept {
+    do {
+        if (*x == char(value)) return const_cast<char *>(x);
+    } while (*x++);
+    return nullptr;
+}
 [[gnu::used, gnu::externally_visible]] size_t strlen(const char *s) noexcept {
     size_t n = 0;
     while (s[n])

@@ -28,7 +28,9 @@ else
 $(error Unknown profile)
 endif
 SOURCES := $(wildcard src/*.cpp)
-OBJECTS := $(patsubst src/%.cpp,$(OUT)/%.o,$(SOURCES)) $(OUT)/design.o
+COMMON_UNITS := design arithmetic temporal config core
+COMMON_OBJECTS := $(addprefix $(OUT)/common-,$(addsuffix .o,$(COMMON_UNITS)))
+OBJECTS := $(patsubst src/%.cpp,$(OUT)/%.o,$(SOURCES)) $(COMMON_OBJECTS)
 .PHONY: all check common-check clean deb
 all: $(OUT)/files
 common-check:
@@ -36,15 +38,15 @@ common-check:
 	@if test -e common/.git; then test "$$(git -C common rev-parse HEAD)" = "$(COMMON_REVISION)"; fi
 $(OUT):
 	mkdir -p $@
-$(OUT)/design.o: common/src/design.c Makefile | $(OUT) common-check
-	$(CC) -std=c11 $(BASE) $(TUNE) -MMD -MP -c $< -o $@
+$(OUT)/common-%.o: common/src/%.c src/common_ascii.h Makefile | $(OUT) common-check
+	$(CC) -std=c11 $(BASE) $(TUNE) -include src/common_ascii.h -MMD -MP -c $< -o $@
 $(OUT)/%.o: src/%.cpp Makefile | $(OUT) common-check
 	$(CXX) $(CXXFLAGS) $(TUNE) $(if $(filter runtime,$*),,$(INSTRUMENT)) -MMD -MP -c $< -o $@
 $(OUT)/files: $(OBJECTS) tools/audit.sh
 	$(CXX) $(LINK) $(TUNE) $(OBJECTS) -o $@
 	bash tools/audit.sh $@
 $(OUT)/driver: $(filter-out $(OUT)/runtime.o,$(OBJECTS)) tests/driver.cpp
-	$(CXX) $(CXXFLAGS) $(TUNE) $(INSTRUMENT) -no-pie $^ -o $@
+	$(CXX) $(CXXFLAGS) $(TUNE) $(INSTRUMENT) -no-pie -Wl,--gc-sections $^ -o $@
 check: $(OUT)/files $(OUT)/driver
 	bash tests/workspace.sh $(OUT)/driver
 	bash tools/audit.sh $<
@@ -60,8 +62,8 @@ clean:
 .PHONY: sanitise
 sanitise: common-check
 	mkdir -p build/diagnostics
-	$(CC) -std=c11 -Icommon/include -fsanitize=address,undefined -c common/src/design.c -o build/diagnostics/design.o
-	$(CXX) -std=c++20 -O0 -g -fno-omit-frame-pointer -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all -Icommon/include -Isrc tests/driver.cpp $(filter-out src/runtime.cpp,$(SOURCES)) build/diagnostics/design.o -o build/diagnostics/driver
+	for unit in $(COMMON_UNITS); do $(CC) -std=c11 -Icommon/include -include src/common_ascii.h -ffunction-sections -fdata-sections -fsanitize=address,undefined -c common/src/$$unit.c -o build/diagnostics/common-$$unit.o || exit 1; done
+	$(CXX) -std=c++20 -O0 -g -fno-omit-frame-pointer -no-pie -fsanitize=address,undefined -fno-sanitize-recover=all -Icommon/include -Isrc tests/driver.cpp $(filter-out src/runtime.cpp,$(SOURCES)) -Wl,--gc-sections $(addprefix build/diagnostics/common-,$(addsuffix .o,$(COMMON_UNITS))) -o build/diagnostics/driver
 	bash tests/workspace.sh build/diagnostics/driver
 	bash tests/acceptance.sh build/diagnostics/driver
 

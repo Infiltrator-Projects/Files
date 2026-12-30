@@ -45,6 +45,22 @@ reject "$exe" --find source 'text:preserve'
 grep -Fqx "$root/source/sub/after" out
 grep -Fq 'Incomplete' err
 check navigation
+mkdir -p "$XDG_CONFIG_HOME/infiltrator" dates
+touch -d '@-1' dates/old
+touch -d '@1704067200' dates/new
+pref="$XDG_CONFIG_HOME/infiltrator/presentation.conf"
+printf 'version=3\nclock-mode=standard-12\ncalendar=gregorian\nshow-seconds=true\nlocation-configured=false\nlatitude=0\nlongitude=0\n' >"$pref"
+TZ=UTC "$exe" --snapshot dates > date-view
+grep -F '1969-12-31 11:59:59 PMZ' date-view
+if [[ -f /usr/share/zoneinfo/Australia/Melbourne ]]; then
+    TZ=Australia/Melbourne "$exe" --snapshot dates > date-view
+    grep -F '2024-01-01 11:00:00 AM' date-view
+fi
+printf 'version=3\nclock-mode=standard-12\n' >"$pref"
+TZ=UTC "$exe" --snapshot dates > date-view
+grep -F '1969-12-31 23:59Z' date-view
+rm "$pref"
+check presentation
 privacy="$XDG_CONFIG_HOME/infiltrator/files"
 mkdir -m 700 -p "$privacy"
 printf '[Privacy]\nversion=1\ncount=1\nuri-0=file://%s/source/sub\n' "$root" >"$privacy/search-private.ini"
