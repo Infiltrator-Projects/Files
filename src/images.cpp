@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "images.hpp"
+#include "raster_formats.hpp"
 #include "providers.hpp"
 #include <linux/filter.h>
 #include <linux/seccomp.h>
@@ -19,31 +19,31 @@ Byte predictor(unsigned mode, int a, int b, int c) {
     auto da = distance(b - c), db = distance(a - c), dc = distance(a + b - 2 * c);
     return Byte(da <= db && da <= dc ? a : db <= dc ? b : c);
 }
-struct Decoded {
-    size_t width{}, height{}, stride{}, components{};
-    unsigned kind{};
-    const Byte *data{}, *palette{}, *alpha{};
+struct Decoded : ImagePlane {
+    const Byte *palette{}, *alpha{};
     size_t colours{}, transparency{};
-    bool bitmap{}, reverse{};
-    Map decoded;
-    bool limits() const {
-        return width && height && width <= 16384 && height <= 16384 && width * height <= 16000000;
-    }
     bool bmp(const Byte *p, size_t n) {
-        if (n < 54 || p[0] != 'B' || p[1] != 'M' || le(p + 14) < 40 || le(p + 30) != 0 ||
-            p[26] != 1 || p[27] || p[29] || (p[28] != 24 && p[28] != 32))
-            return false;
-        size_t start = le(p + 10);
-        width = le(p + 18);
-        auto h = le(p + 22);
-        reverse = !(h >> 31);
-        height = reverse ? h : 0u - h;
-        components = p[28] / 8;
-        if (!limits() || start > n || start < 14ULL + le(p + 14)) return false;
-        stride = (width * components + 3) & ~size_t(3);
-        data = p + start;
-        bitmap = true;
-        return height * stride <= n - start;
+        return n >= 54 && p[0] == 'B' && p[1] == 'M' && le(p + 10) >= 14 &&
+               dib(p + 14, n - 14, le(p + 10) - 14, false);
+    }
+    bool icon(const Byte *p, size_t n) {
+        if (n < 22 || le(p) != 65536) return false;
+        unsigned total = p[4] + 256u * p[5];
+        if (!total || total > 256 || 6 + 16 * total > n) return false;
+        size_t offset = 0, size = 0, score = 0;
+        for (unsigned i = 0; i < total; ++i) {
+            auto entry = p + 6 + i * 16;
+            size_t pos = le(entry + 12), bytes = le(entry + 8);
+            if (pos < 6 + 16 * total || pos > n || bytes > n - pos || bytes < 8) return false;
+            size_t rank =
+                (entry[0] ? entry[0] : 256) * (entry[1] ? entry[1] : 256) * 256 + entry[6];
+            if (rank > score) {
+                offset = pos;
+                size = bytes;
+                score = rank;
+            }
+        }
+        return p[offset] == 137 ? png(p + offset, size) : dib(p + offset, size, 0, true);
     }
     // GIF sub-blocks are a continuous least-significant-bit-first LZW stream.
     // Decode the first frame only and expand interlaced rows into canvas order.
@@ -274,8 +274,7 @@ struct Decoded {
         return pos == raw;
     }
     U32 colour(size_t x, size_t y) const {
-        auto p = data + stride * (reverse ? height - y - 1 : y) + x * components;
-        if (bitmap) return U32(p[0]) | (U32(p[1]) << 8) | (U32(p[2]) << 16);
+        auto p = data + stride * y + x * components;
         unsigned a = 255;
         if (kind == 3) {
             if (*p < transparency) a = alpha[*p];
@@ -354,12 +353,14 @@ bool same_version(const Info &a, const Info &b) {
 }
 } // namespace
 bool image_name(View path) { return preview_provider(path) != Decoder::None; }
-bool Raster::decode(const Byte *bytes, size_t length) {
+bool Raster::decode(const Byte *bytes, size_t length, bool targa) {
     if (bytes && length >= 2 && bytes[0] == 255 && bytes[1] == 216)
         return jpeg_thumbnail(bytes, length, *this);
     Decoded in;
     if (!bytes || length > 16 * 1024 * 1024 ||
-        (!in.bmp(bytes, length) && !in.gif(bytes, length) && !in.png(bytes, length)))
+        (targa ? !in.tga(bytes, length)
+               : (!in.bmp(bytes, length) && !in.gif(bytes, length) && !in.png(bytes, length) &&
+                  !in.icon(bytes, length) && !in.pnm(bytes, length) && !in.tiff(bytes, length))))
         return false;
     if (in.width * max_h >= in.height * max_w) {
         width = max_w;
@@ -376,7 +377,7 @@ bool Raster::decode(const Byte *bytes, size_t length) {
     return true;
 }
 const Raster *Images::lookup(const Source &file) {
-    if (!regular(file.id) || file.id.st_size < 22 || file.id.st_size > 16 * 1024 * 1024)
+    if (!regular(file.id) || file.id.st_size < 7 || file.id.st_size > 16 * 1024 * 1024)
         return nullptr;
     auto provider = preview_provider(file.path);
     if (provider == Decoder::None) return nullptr;
@@ -414,6 +415,7 @@ const Raster *Images::lookup(const Source &file) {
             !pread(f.n, contents.p, contents.size, 0) || !inspect(f.n, after) ||
             !same_version(before, after) || !isolate())
             quit(1);
+        if (contents.size < 22 && provider != Decoder::Pnm && provider != Decoder::Tga) quit(1);
         if (provider == Decoder::Pdf) quit(pdf_thumbnail(contents, out) ? 0 : 1);
         if (provider == Decoder::Motion) quit(Avi{}.render(contents, out) ? 0 : 1);
         if (provider == Decoder::OpenDocument || provider == Decoder::Office) {
@@ -426,12 +428,15 @@ const Raster *Images::lookup(const Source &file) {
             quit(out.decode(image.p, image.size - 1) ? 0 : 1);
         }
         auto bytes = contents.p;
-        if ((provider == Decoder::Gif && (bytes[0] != 'G' || bytes[1] != 'I')) ||
+        if ((provider == Decoder::Pnm && bytes[0] != 'P') ||
+            (provider == Decoder::Tiff && (bytes[0] != 'I' && bytes[0] != 'M')) ||
+            (provider == Decoder::Icon && le(bytes) != 65536) ||
+            (provider == Decoder::Gif && (bytes[0] != 'G' || bytes[1] != 'I')) ||
             (provider == Decoder::Bitmap && (bytes[0] != 'B' || bytes[1] != 'M')) ||
             (provider == Decoder::Jpeg && (bytes[0] != 0xff || bytes[1] != 0xd8)) ||
             (provider == Decoder::Png && (bytes[0] != 0x89 || bytes[1] != 'P')))
             quit(1);
-        quit(out.decode(contents.p, contents.size) ? 0 : 1);
+        quit(out.decode(contents.p, contents.size, provider == Decoder::Tga) ? 0 : 1);
     }
     return nullptr;
 }

@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+#include "images.hpp"
+namespace files {
+struct ImagePlane {
+    size_t width{}, height{}, stride{}, components{};
+    unsigned kind{};
+    const Byte *data{};
+    os::Map decoded;
+    bool limits() const {
+        return width && height && width <= 16384 && height <= 16384 && width * height <= 16000000;
+    }
+    bool allocate(size_t channels);
+    bool pnm(const Byte *p, size_t n);
+    bool tga(const Byte *p, size_t n);
+    bool tiff(const Byte *p, size_t n);
+    bool dib(const Byte *p, size_t n, size_t offset, bool icon);
+};
+} // namespace files

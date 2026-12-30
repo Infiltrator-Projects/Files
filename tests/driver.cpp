@@ -1100,6 +1100,27 @@ int main(int argc, char **argv, char **env) {
         notify_completion(false);
         return 0;
     }
+    if (argc == 3 && files::View(argv[1]) == "--check-exclusive") {
+        using namespace files;
+        FormatRequest request;
+        View node = argv[2];
+        expect(node.starts_with("/dev/loop") && node.ends_with("p1") && !request.identify(node) &&
+                   request.bytes == 2147483648ULL,
+               "expected loop fixture");
+        os::Fd grant;
+        auto error = exclusive_partition(node, grant);
+        if (error) std::fprintf(stderr, "Exclusive UDisks2 descriptor returned %ld\n", error);
+        expect(!error && grant, "read and write grant");
+        os::Info actual{}, expected{};
+        expect(!os::stat(node, expected) && os::inspect(grant.n, actual) &&
+                   os::same(actual, expected) &&
+                   (os::sys(__NR_fcntl, grant.n, F_GETFL, 0) & O_ACCMODE) == O_RDWR,
+               "descriptor identity");
+        auto second = os::open(node, O_RDWR | O_EXCL);
+        expect(!second && second.n == -EBUSY, "OS must enforce the exclusive claim");
+        std::puts("Passed real UDisks2 OpenDevice and exclusive descriptor handoff");
+        return 0;
+    }
     if (argc == 2 && files::View(argv[1]) == "--check-wayland") {
         using namespace files;
         int sockets[2];

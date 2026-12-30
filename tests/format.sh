@@ -5,6 +5,7 @@ set -euo pipefail
 [[ $EUID == 0 && $(readlink /proc/self/ns/mnt) != "$(readlink /proc/1/ns/mnt)" ]]
 exe=$(realpath "$1")
 module=$(realpath "$2")
+driver=$(realpath "$3")
 root=$(mktemp -d)
 loop=
 client=
@@ -51,6 +52,11 @@ reject "${run[@]}" "$target" "$major" "$minor" "$((sequence+1))"
 reject "${run[@]}" "${partition[@]}" "" 2147483648
 reject "$exe" --format fat32 Alias.so 32 "${partition[@]}"
 reject "$exe" --format fat32 FAT32.so 16 "${partition[@]}"
+udevadm settle
+udisksctl info --block-device "$target" | grep 'org.freedesktop.UDisks2.Block'
+mkdir -p "$root/broker"
+HOME="$root/broker" XDG_STATE_HOME="$root/broker" "$driver" --check-exclusive "$target"
+grep -q $'open-exclusive\t.*\taccepted$' "$root/broker/files/device-requests.log"
 cmp -n 4096 "$target" /dev/zero
 "${run[@]}" "${partition[@]}"
 mkdir "$root/view"

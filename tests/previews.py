@@ -52,6 +52,37 @@ with tempfile.TemporaryDirectory() as root:
         actual=subprocess.check_output([exe,'--thumbnail',path],timeout=8)
         assert actual==b'P6\n192 96\n255\n'+(red*96+blue*96)*96
     print('Passed GIF, packed palette, Adam7 and 16-bit PNG')
+    def ico(image, depth):
+        return struct.pack('<HHHBBBBHHII',0,1,1,2,1,0,0,1,depth,len(image),22)+image
+    def tiff(method, strip, order='<'):
+        fields = [(256,2),(257,1),(258,0),(259,method),(262,2),(273,0),(277,3),(278,1),(279,len(strip))]
+        offset = 8+2+len(fields)*12+4
+        body = struct.pack(order+'H',len(fields))
+        for tag,value in fields:
+            if tag==258:
+                body += struct.pack(order+'HHII',tag,3,3,offset)
+            else:
+                body += struct.pack(order+'HHII',tag,4,1,offset+6 if tag==273 else value)
+        return ((b'II' if order=='<' else b'MM')+struct.pack(order+'HI',42,8)+body+
+                struct.pack(order+'IHHH',0,8,8,8)+strip)
+    tga = struct.pack('<BBB9xHHBB',0,0,10,2,1,24,32)+b'\x01'+red[::-1]+blue[::-1]
+    icon_bitmap=struct.pack('<IiiHHII16x',40,2,2,1,32,0,8)+red[::-1]+b'\xff'+blue[::-1]+b'\xff'
+    indexed_bmp=(struct.pack('<2sI4xI', b'BM',66,62)+struct.pack('<IiiHHII16x',40,2,1,1,1,0,4)+
+                  red[::-1]+b'\0'+blue[::-1]+b'\0\x40\0\0\0')
+    codes = ''.join(f'{v:09b}' for v in [256,*red,*blue,257])
+    for suffix, data in [('bmp', indexed_bmp),('tiff',tiff(1,red+blue,'>')),
+                         ('tif',tiff(32773,b'\x05'+red+blue)),('tiff',tiff(8,zlib.compress(red+blue))),
+                         ('tif',tiff(5,int(codes,2).to_bytes(len(codes)//8,'big'))),
+                         ('ico',ico(samples[0],32)),('ico',ico(icon_bitmap,32)),('tga',tga),
+                         ('ppm',b'P6\n2 1\n255\n'+red+blue),
+                         ('pnm',b'P3\n# palette\n2 1\n15\n15 0 0 0 0 15\n')]:
+        path=Path(root,'matrix.'+suffix)
+        path.write_bytes(data)
+        actual=subprocess.check_output([exe,'--thumbnail',path],timeout=8)
+        assert actual==b'P6\n192 96\n255\n'+(red*96+blue*96)*96, suffix
+        path.write_bytes(data[:len(data)//2])
+        assert subprocess.run([exe,'--thumbnail',path],capture_output=True,timeout=8).returncode==1
+    print('Passed TIFF strips, packed BMP, embedded icons, TGA RLE, ASCII and binary PNM')
     for data in (samples[0][:-2], samples[0][:-1]+b'x',
                  png(2,1,3,b'\0\0\1',chunk(b'PLTE',red)),
                  png(2,1,2,b'\5'+red+blue),png(65536,1000,2,b'\0')):

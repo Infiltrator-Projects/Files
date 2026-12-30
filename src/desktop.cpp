@@ -207,7 +207,7 @@ bool valid_remote(View uri) {
 }
 // Ask the existing OS broker for an exclusive descriptor only. Formatting
 // and the read-only verification still go through the selected Common module.
-long exclusive_partition(View device, Fd &out) {
+static long broker_partition(View device, Fd &out) {
     if (!device.starts_with("/dev/") || !leaf(part(device, 5))) return -EINVAL;
     Path object("/org/freedesktop/UDisks2/block_devices/");
     for (char c : part(device, 5)) {
@@ -236,6 +236,20 @@ long exclusive_partition(View device, Fd &out) {
         return -EBADMSG;
     out.reset(bus.received.release());
     return 0;
+}
+long exclusive_partition(View device, Fd &out) {
+    Info node{};
+    if (!device.starts_with("/dev/") || !leaf(part(device, 5)) || os::stat(device, node) ||
+        type(node) != 0060000)
+        return -ENODEV;
+    DeviceAudit audit;
+    if (!audit.begin() || !audit.record("open-exclusive", device, node.st_rdev, true)) return -EIO;
+    auto rc = broker_partition(device, out);
+    if (!audit.record("open-exclusive", device, node.st_rdev, false, rc)) {
+        out.reset();
+        return -EUCLEAN;
+    }
+    return rc;
 }
 bool device_action(View v) {
     return v == "mount" || v == "unmount" || v == "eject" || v == "power-off";
