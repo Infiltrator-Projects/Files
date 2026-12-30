@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "bus.hpp"
+#include "descriptor.hpp"
 namespace files::desktop_bus {
 using namespace os;
 void Message::raw(const void *p, size_t n) {
@@ -11,8 +12,7 @@ void Message::raw(const void *p, size_t n) {
     used += n;
 }
 void Message::align(unsigned n) {
-    while (good && used % n)
-        byte(0);
+    while (good && used % n) byte(0);
 }
 void Message::set(size_t at, U32 v) {
     if (at > used || used - at < 4)
@@ -80,7 +80,9 @@ long Bus::transfer(void *p, size_t n, bool send) {
         long rc = wait(&item, 1, int(deadline - tick));
         if (rc == -EINTR) continue;
         if (rc <= 0) return rc ? rc : -ETIMEDOUT;
-        rc = send ? sys(__NR_sendto, fd.n, bytes, n, 0x4000, nullptr, 0) : read(fd.n, bytes, n);
+        rc = send          ? sys(__NR_sendto, fd.n, bytes, n, 0x4000, nullptr, 0)
+             : descriptors ? exchange_fd(fd.n, bytes, n, received, false)
+                           : read(fd.n, bytes, n);
         if (rc == -EINTR || rc == -EAGAIN) continue;
         if (rc <= 0) return rc ? rc : -ECONNRESET;
         n -= size_t(rc);
@@ -118,8 +120,7 @@ long Bus::connect(bool system, unsigned timeout, View override_address) {
     if (rc) return rc == -ENOENT ? -EOPNOTSUPP : rc;
     Line uid, auth("AUTH EXTERNAL ");
     uid.number(sys(__NR_geteuid));
-    for (char c : uid.view())
-        auth.number(Byte(c), 16, 2);
+    for (char c : uid.view()) auth.number(Byte(c), 16, 2);
     auth.add("\r\n");
     Byte zero{};
     if ((rc = transfer(&zero, 1, true)) || (rc = transfer(auth.data, auth.used, true))) return rc;
@@ -130,6 +131,17 @@ long Bus::connect(bool system, unsigned timeout, View override_address) {
         response.ch(ch);
     }
     if (!response.view().starts_with("OK ")) return -EACCES;
+    if (descriptors) {
+        char request[] = "NEGOTIATE_UNIX_FD\r\n";
+        if ((rc = transfer(request, sizeof request - 1, true))) return rc;
+        response.reset();
+        while (response.good && !response.view().ends_with("\r\n")) {
+            char ch;
+            if ((rc = transfer(&ch, 1, false))) return rc;
+            response.ch(ch);
+        }
+        if (response.view() != "AGREE_UNIX_FD\r\n") return -EOPNOTSUPP;
+    }
     char begin[] = "BEGIN\r\n";
     if ((rc = transfer(begin, 7, true))) return rc;
     Message empty;
@@ -144,6 +156,8 @@ long Bus::connect(bool system, unsigned timeout, View override_address) {
 }
 long Bus::receive(Reply &reply) {
     reply = {};
+    received.reset();
+    U32 expected_fds = 0;
     auto rc = transfer(wire.data, 16, false);
     if (rc) return rc;
     Reader head{wire.data, 16};
@@ -166,7 +180,7 @@ long Bus::receive(Reply &reply) {
         if (type == "u") {
             auto n = head.take<U32>();
             if (id == 5) reply.reply = n;
-            if (id == 9 && n) return -EOPNOTSUPP;
+            if (id == 9) expected_fds = n;
         } else if (type == "s" || type == "o" || type == "g") {
             auto value = head.str(type == "g");
             if (id == 1) reply.path = value;
@@ -179,6 +193,7 @@ long Bus::receive(Reply &reply) {
             return -EBADMSG;
         if (!head.good) return -EBADMSG;
     }
+    if (expected_fds != (received ? 1u : 0u)) return -EBADMSG;
     reply.body = {wire.data + 16 + skip, length};
     return 0;
 }

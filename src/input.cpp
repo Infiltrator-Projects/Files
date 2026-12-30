@@ -15,7 +15,7 @@ struct Choice {
 };
 constexpr Choice actions_list[] = {
     {ctrl('o'), "Open with                       Ctrl+O"},
-    {meta('w'), "New window here                 Alt+W"},
+    {ctrl('n'), "New window here                 Ctrl+N"},
     {meta('w') | shift, "Move tab to next window         Alt+Shift+W"},
     {meta('e'), "Terminal here                   Alt+E"},
     {meta('e') | shift, "Terminal in selected folder     Alt+Shift+E"},
@@ -25,6 +25,9 @@ constexpr Choice actions_list[] = {
     {meta('4'), "Detail columns                  Alt+4"},
     {meta('5'), "Folder opening behaviour        Alt+5"},
     {meta('p'), "Toggle preview pane             Alt+P"},
+    {meta('j') | shift, "Format Volume                   Alt+Shift+J"},
+    {meta('t') | shift, "Export tag catalogue            Alt+Shift+T"},
+    {meta('i') | shift, "Import tag catalogue            Alt+Shift+I"},
     {meta('j'), "Inspect removable media         Alt+J"},
     {ctrl('9'), "Gallery                         Ctrl+9"},
     {meta('6'), "Thumbnail size                  Alt+6"},
@@ -60,7 +63,7 @@ constexpr Choice actions_list[] = {
     {ctrl('y'), "Copy to folder                  Ctrl+Y"},
     {F6, "Move to folder                  F6"},
     {F7, "New folder                      F7"},
-    {ctrl('n'), "New empty file                  Ctrl+N"},
+    {meta(ctrl('n')), "New empty file                  Ctrl+Alt+N"},
     {ctrl('s'), "New sparse file                 Ctrl+S"},
     {ctrl('k'), "Create symbolic link            Ctrl+K"},
     {ctrl('j'), "Create hard link                Ctrl+J"},
@@ -422,7 +425,7 @@ void Browser::input_event(Event event) {
             retry_transfer();
             return;
         }
-        if (dialog == Dialog::Menu) {
+        if (dialog == Dialog::Menu || dialog == Dialog::FormatChoices) {
             if (key == Click && hit >= menu_hit && hit < menu_hit + int(action_count)) {
                 menu_pos = unsigned(hit - menu_hit);
                 k = Enter;
@@ -436,6 +439,10 @@ void Browser::input_event(Event event) {
                 return;
             }
             if (k != Enter) return;
+            if (dialog == Dialog::FormatChoices) {
+                format_step(dialog);
+                return;
+            }
             auto next = actions[menu_pos];
             dialog = Dialog::None;
             input_event({next});
@@ -457,6 +464,11 @@ void Browser::input_event(Event event) {
                 dismiss();
                 request_service("sign-in", uri);
             }
+            return;
+        }
+        if (dialog == Dialog::Devices && k == 'f') {
+            prompt(Dialog::FormatDevice, "Format Volume    /    Enter an unmounted partition",
+                   "/dev/");
             return;
         }
         if (dialog == Dialog::Devices && (k == 'm' || k == 'u' || k == 'e' || k == 'p')) {
@@ -638,11 +650,23 @@ void Browser::input_event(Event event) {
         }
         if (hit >= tab_hit && hit < tab_hit + int(state.count)) {
             save_view();
-            state.active = unsigned(hit - tab_hit);
-            refresh(true);
+            unsigned selected = unsigned(hit - tab_hit);
+            if (state.active != selected) {
+                state.active = selected;
+                refresh(true);
+            }
+            if (event.button == 1 && exchange.enabled) {
+                down = hit;
+                from_x = event.x;
+                from_y = event.y;
+            }
             return;
         }
         if (hit > 0) input_event({hit});
+        return;
+    }
+    if (valid_remote(path()) && (k == Enter || k == F5)) {
+        open_location(path());
         return;
     }
     if (worker && k == ' ') {
@@ -711,9 +735,9 @@ void Browser::input_event(Event event) {
         request_window(path(), true);
         return;
     }
-    if (k == meta('w') || k == (ctrl('w') | shift)) {
+    if (k == ctrl('n') || k == meta('w') || k == (ctrl('w') | shift)) {
         Path target(path());
-        if (k != meta('w')) {
+        if (k == (ctrl('w') | shift)) {
             if (!l.size || !folder(l.item(l.cursor).id)) {
                 notice("Select a folder.");
                 return;
@@ -902,8 +926,21 @@ void Browser::input_event(Event event) {
         schedule();
         return;
     }
+    if (k == (meta('j') | shift)) {
+        prompt(Dialog::FormatDevice, "Format Volume    /    Enter an unmounted partition", "/dev/");
+        return;
+    }
+    if (k == (meta('t') | shift)) {
+        prompt(Dialog::TagExport, "Export tag catalogue to a new TSV file", "tags.tsv");
+        return;
+    }
+    if (k == (meta('i') | shift)) {
+        prompt(Dialog::TagImport, "Import and merge tags from TSV", "tags.tsv");
+        return;
+    }
     if (k == meta('j')) {
-        show(Dialog::Devices, "Media    /    M Mount   U Unmount   E Eject   P Power off", {});
+        show(Dialog::Devices,
+             "Media    /    M Mount   U Unmount   E Eject   P Power off   F Format", {});
         devices_due = 0;
         return;
     }
@@ -1208,7 +1245,7 @@ void Browser::input_event(Event event) {
     case ctrl('n') | shift:
         capture(Op::Folder);
         break;
-    case ctrl('n'):
+    case meta(ctrl('n')):
         capture(Op::Empty);
         break;
     case ctrl('s'):

@@ -5,12 +5,13 @@
 namespace files {
 using namespace os;
 namespace {
-constexpr U64 max_file = 256ULL << 20, max_archive = 1ULL << 30, max_index = 16ULL << 20;
+constexpr U64 max_file = 1ULL << 30, max_archive = 8ULL << 30, max_index = 16ULL << 20;
 constexpr unsigned max_entries = 50000;
+constexpr U64 max_container = max_archive + (128ULL << 20);
 constexpr U16 u16(const Byte *s) { return U16(s[0] | (s[1] << 8)); }
 constexpr U32 u32(const Byte *s) { return U32(u16(s)) | (U32(u16(s + 2)) << 16); }
 constexpr U64 u64(const Byte *s) { return U64(u32(s)) | (U64(u32(s + 4)) << 32); }
-void put(Byte *p, U32 n, int bytes = 4) {
+void put(Byte *p, U64 n, int bytes = 4) {
     for (int i = 0; i < bytes; i++, n >>= 8) p[i] = Byte(n);
 }
 constexpr U32 crc_value(U32 v) {
@@ -395,7 +396,7 @@ long gzip_tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &cha
         at += 2;
     }
     size_t length = u32(data + end + 4);
-    if (length < 1024 || length > max_file || at >= end) return -EBADMSG;
+    if (length < 1024 || length > max_container || at >= end) return -EBADMSG;
     Map output(length);
     if (!output.p) return -ENOMEM;
     if (!inflate({data + at, end - at}, output.p, length, channel) ||
@@ -446,7 +447,6 @@ long unpack_zip(Map &m, int root, Text<32768> *listing, Channel &channel, Select
     U64 count = u16(e + 10), start = u32(e + 16), directory_size = u32(e + 12);
     if (u32(e + 4) || u16(e + 8) != count) return -EBADMSG;
     if (pos >= 20 && u32(e - 20) == 0x07064b50) {
-        if (existing) return -EOPNOTSUPP;
         U64 offset = u64(e - 12);
         if (u32(e - 16) || u32(e - 4) != 1 || pos < 76 || offset > pos - 76) return -EBADMSG;
         const Byte *record = m.p + offset;
@@ -544,7 +544,7 @@ long unpack(int fd, int root, Text<32768> *listing, Channel &channel, Selection 
             Existing *existing = nullptr) {
     Info file{};
     if (!inspect(fd, file) || !regular(file) || file.st_size < 22 ||
-        U64(file.st_size) > max_archive)
+        U64(file.st_size) > max_container)
         return -EINVAL;
     Map m(size_t(file.st_size));
     if (!m.p || !pread(fd, m.p, m.size, 0)) return -EIO;
@@ -554,7 +554,7 @@ long unpack(int fd, int root, Text<32768> *listing, Channel &channel, Selection 
                                 6);
     if (xz || !__builtin_memcmp(m.p, "BZh", 3)) {
         if (existing) return -EOPNOTSUPP;
-        Map output(max_file);
+        Map output(max_container);
         if (!output.p) return -ENOMEM;
         size_t length = 0;
         auto decoder = xz ? unpack_xz : unpack_bzip;
@@ -669,17 +669,17 @@ struct Writer {
         if (!label.good) return -ENAMETOOLONG;
         if (!label.empty()) {
             if (!safe(label) || ++count > max_entries || !index.p ||
-                used + 46 + label.used > max_index)
+                used + 46 + label.used + 12 > max_index)
                 return -E2BIG;
             size_t size = folder(s) ? 0 : size_t(s.st_size);
             Map bytes;
             if (size && (!bytes.get(size) || !pread(input.n, bytes.p, size, 0))) return -EIO;
             if ((expanded += size) > max_archive ||
-                offset + size + 30 + label.used + max_index > max_archive)
+                offset + size + 30 + label.used + max_index > max_container)
                 return -E2BIG;
             Byte local[30]{};
             put(local, 0x04034b50);
-            put(local + 4, 20, 2);
+            put(local + 4, offset >= ~0u ? 45 : 20, 2);
             put(local + 6, 2048, 2);
             put(local + 12, 33, 2);
             put(local + 14, checksum(bytes.p, size));
@@ -691,7 +691,16 @@ struct Writer {
             put(central + 4, 0x314, 2);
             __builtin_memcpy(central + 6, local + 4, 26);
             put(central + 38, folder(s) ? 16 : 0);
-            put(central + 42, U32(offset));
+            put(central + 42, min<U64>(offset, ~0u));
+            if (offset >= ~0u) {
+                put(central + 4, 0x32d, 2);
+                put(central + 30, 12, 2);
+                auto extra = central + 46 + label.used;
+                put(extra, 1, 2);
+                put(extra + 2, 8, 2);
+                put(extra + 4, offset, 8);
+                used += 12;
+            }
             __builtin_memcpy(central + 46, label.c(), label.used);
             used += 46 + label.used;
             if (!write(fd, local, sizeof local) || !write(fd, label.c(), label.used) ||
@@ -743,18 +752,31 @@ long zip_write(int dir, const char *name, int stage, Channel &progress, int orig
     }
     if (auto rc = w.append(dir, name, folder(root) && original < 0 ? View{} : View(name), 0))
         return rc;
-    if (w.offset + w.used + 22 + existing.comment.used > max_archive) return -E2BIG;
+    if (w.offset + w.used + 98 + existing.comment.used > max_container) return -E2BIG;
+    if (!write(out.n, w.index.p, w.used)) return -EIO;
+    if (w.offset >= ~0u) {
+        Byte trailer[76]{};
+        put(trailer, 0x06064b50);
+        put(trailer + 4, 44, 8);
+        put(trailer + 12, 45, 2);
+        put(trailer + 14, 45, 2);
+        put(trailer + 24, w.count, 8);
+        put(trailer + 32, w.count, 8);
+        put(trailer + 40, w.used, 8);
+        put(trailer + 48, w.offset, 8);
+        put(trailer + 56, 0x07064b50);
+        put(trailer + 64, w.offset + w.used, 8);
+        put(trailer + 72, 1);
+        if (!write(out.n, trailer, sizeof trailer)) return -EIO;
+    }
     Byte end[22]{};
     put(end, 0x06054b50);
     put(end + 8, w.count, 2);
     put(end + 10, w.count, 2);
     put(end + 12, U32(w.used));
-    put(end + 16, U32(w.offset));
+    put(end + 16, min<U64>(w.offset, ~0u));
     put(end + 20, U32(existing.comment.used), 2);
-    return write(out.n, w.index.p, w.used) && write(out.n, end, sizeof end) &&
-                   print(existing.comment, out.n) && out.sync()
-               ? 0
-               : -EIO;
+    return write(out.n, end, sizeof end) && print(existing.comment, out.n) && out.sync() ? 0 : -EIO;
 }
 // This path runs after the preview worker closes all descriptors.
 bool document_cover(Map &contents, Map &picture, bool office) {

@@ -100,6 +100,10 @@ void Browser::pointer(Event event, int hit) {
     int origin = down;
     if (release) down = 0;
     if (event.x != from_x || event.y != from_y) dragging = true;
+    if (origin >= tab_hit && origin < tab_hit + int(state.count)) {
+        if (release) dragging = false;
+        return;
+    }
     if (origin >= pin_hit && origin < pin_hit + int(state.pinned)) {
         if (!release) return;
         unsigned from = unsigned(origin - pin_hit);

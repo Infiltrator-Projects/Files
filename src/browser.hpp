@@ -8,6 +8,7 @@
 #include "presentation.hpp"
 #include "commands.hpp"
 #include "launch.hpp"
+#include "format.hpp"
 
 namespace files {
 enum class Dialog {
@@ -54,7 +55,15 @@ enum class Dialog {
     Member,
     Append,
     Password,
-    Indexed
+    Indexed,
+    TagExport,
+    TagImport,
+    FormatDevice,
+    FormatChoices,
+    FormatVariant,
+    FormatFlags,
+    FormatLabel,
+    FormatConfirm
 };
 struct Browser {
     Workspace state;
@@ -161,6 +170,9 @@ struct Browser {
     Channel *channel{};
     long worker{}, notifier{};
     U64 worker_started{}, last_notification{};
+    FormatList formats;
+    FormatRequest formatting;
+    void format_step(Dialog which);
     Name platform_action;
     Path platform_target;
     Secret password;
@@ -217,7 +229,7 @@ struct Browser {
     void draw_list(unsigned side, int left, int width);
     void draw_dialog();
 };
-inline constexpr int tab_hit = 900, place_hit = 1100, pin_hit = 1200, recent_hit = 1300,
+inline constexpr int tab_hit = 900, place_hit = 1100, pin_hit = 1200, recent_hit = 1350,
                      menu_hit = 1400, pane_hit = 1600, volume_hit = 1700, row_hit = 1000000,
                      side_stride = 100001, crumb_hit = 1210000, crumb_side = 4096;
 inline constexpr Op drop_operation(int key) {

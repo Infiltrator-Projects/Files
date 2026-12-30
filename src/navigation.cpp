@@ -12,7 +12,7 @@ void Browser::pin(View target, bool edit) {
     unsigned i = 0;
     while (i < state.pinned && state.bookmarks[i].view() != p.view()) ++i;
     if (i == state.pinned) {
-        if (i >= 32) {
+        if (i >= 128) {
             notice("Bookmark list full.");
             return;
         }

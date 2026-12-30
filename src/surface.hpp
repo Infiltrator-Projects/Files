@@ -104,7 +104,7 @@ struct Surface {
     void dump() const;
 };
 struct Exchange {
-    static constexpr unsigned limit = 60000;
+    static constexpr unsigned limit = 256 * 1024;
     Text<limit + 1> plain, paths, gnome, received;
     bool enabled{}, owned{}, publish{}, request{}, sending_files{}, release{}, allow_drop{};
 };
@@ -112,7 +112,13 @@ class Display {
     Exchange *exchange{};
     U32 selection{}, targets{}, utf{}, uris{}, gnome{}, property_atom{}, wanted{};
     U64 deadline{};
-    bool fetching{};
+    bool fetching{}, incremental{};
+    U32 incr{}, wm_state{}, wm_horizontal{}, wm_vertical{};
+    U16 wm_reply{};
+    bool wm_pending{};
+    Workspace *workspace{};
+    unsigned pending_width{}, pending_height{};
+    void inspect_geometry();
     unsigned serial{};
     U16 reply_id{}, drop_sequence{};
     U32 desktop_root{}, frame_id{};
@@ -157,6 +163,7 @@ class Display {
     alignas(8) Byte saved[128]{};
 
   public:
+    void restore_geometry(Workspace &state);
     bool offer(U32 peer, View paths);
     bool represents(U32 window) const { return window && (window == win || window == frame_id); }
     int descriptor() const { return tty ? 0 : socket.n; }

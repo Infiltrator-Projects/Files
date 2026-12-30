@@ -52,7 +52,8 @@ struct Reply {
     Reader body{nullptr, 0};
 };
 struct Bus {
-    os::Fd fd;
+    os::Fd fd, received;
+    bool descriptors{};
     Message wire;
     U32 serial{};
     U64 deadline{};

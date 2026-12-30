@@ -133,6 +133,14 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends xfsprogs btrfs-progs dosfstools exfatprogs ntfs-3g
           sudo unshare --mount --propagation private bash tests/filesystems.sh build/portable/files "$(id -u)" "$(id -g)"
+      - name: Exercise the selected first-party Common v2 provider on a disposable partition
+        run: |
+          repo=$(mktemp -d)
+          git -C "$repo" init -q
+          git -C "$repo" fetch -q --depth=1 https://github.com/Infiltrator-Projects/Filesystem-FAT32.git 534d8c2077850410fb217b3806182b1afc81fe58
+          git -C "$repo" checkout -q --detach FETCH_HEAD
+          make -C "$repo"
+          sudo unshare --mount --propagation private bash tests/format.sh build/portable/files "$repo/build/FAT32.so"
       - name: Exercise real UDisks2 against a disposable loop image
         run: |
           sudo apt-get install -y --no-install-recommends udisks2

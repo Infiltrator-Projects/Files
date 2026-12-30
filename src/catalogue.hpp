@@ -180,17 +180,18 @@ struct Columns {
     bool read(View config);
     Line config() const;
 };
+struct Volumes;
 struct Workspace {
     Columns fields;
     unsigned image_policy = 1, thumbnail = 1;
     struct BookmarkIdentity {
         U64 device{}, inode{};
-    } pinned_ids[32];
+    } pinned_ids[128];
     static constexpr unsigned limit = 128;
     Tab tabs[limit];
     unsigned count{}, active{};
-    Path bookmarks[32], recent[24];
-    Name labels[32];
+    Path bookmarks[128], recent[24];
+    Name labels[128];
     unsigned width = 22, density = 1;
     bool single_click = false, preview_pane = false;
     unsigned open_policy{};
@@ -198,7 +199,7 @@ struct Workspace {
         Path folder;
         ViewMode mode{};
     };
-    FolderView views[64];
+    FolderView views[128];
     unsigned remembered{};
     ViewMode default_view{};
     ViewMode view(View folder) const;
@@ -213,7 +214,9 @@ struct Workspace {
     bool add(View path);
     void remember(View path);
     void filter_recent();
-    bool store() const;
+    unsigned window_width{}, window_height{};
+    bool maximized{};
+    bool store(const Volumes *mounts = nullptr) const;
     bool restore();
     bool parse_session(View raw);
 };

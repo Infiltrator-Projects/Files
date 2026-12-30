@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "commands.hpp"
+#include "format.hpp"
 #include "desktop.hpp"
 #include "images.hpp"
 #include "index.hpp"
@@ -23,6 +24,8 @@ int error(View msg) {
 } // namespace
 int command(int argc, char **argv) {
     auto arg = [&](int i) { return i < argc ? View(argv[i]) : View{}; };
+    if (arg(1) == "--list-formats" || arg(1) == "--list-format-choices" || arg(1) == "--format")
+        return format_cli(argc, argv);
     if (arg(1) == "--version" || arg(1) == "--build-info") {
         constexpr InfiltratrProjectInfo info{sizeof(InfiltratrProjectInfo),
                                              INFILTRATR_PROJECT_INFO_ABI,
@@ -40,6 +43,8 @@ int command(int argc, char **argv) {
                                              "Infiltrator Projects"};
         if (!infiltratr_project_info_is_valid(&info)) return error("Invalid build identity.");
         Text<2048> out;
+        if (arg(1) == "--list-formats" || arg(1) == "--list-format-choices" || arg(1) == "--format")
+            return format_cli(argc, argv);
         if (arg(1) == "--version")
             out.add(info.program_name).ch(' ').add(info.version).ch('\n');
         else
@@ -118,6 +123,9 @@ int command(int argc, char **argv) {
               "  --indexed QUERY             Search all indexed locations\n"
               "  --compare LEFT RIGHT        Check exact file contents\n"
               "  --sha256 PATH | --verify PATH DIGEST | --tree-size FOLDER\n"
+              "  --list-formats | --list-format-choices\n"
+              "  --format FORMAT_ID MODULE.so VARIANT /dev/PARTITION MAJOR MINOR DISK_SEQUENCE "
+              "[LABEL [FLAGS]]\n"
               "  --tag LABELS PATH... | --tags-export | --tags-import TSV\n"
               "  --save-search NAME ROOT QUERY | --search NAME | --drop-search NAME\n"
               "  --pending                   Show interrupted operations\n"

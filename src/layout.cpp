@@ -157,7 +157,8 @@ void Browser::draw_list(unsigned side, int left, int width) {
 void Browser::draw_dialog() {
     auto &s = screen;
     int w = min(104, s.w - 6), x = (s.w - w) / 2;
-    bool choices = dialog == Dialog::Menu || dialog == Dialog::OpenWith;
+    bool choices =
+        dialog == Dialog::Menu || dialog == Dialog::OpenWith || dialog == Dialog::FormatChoices;
     bool edit = dialog >= Dialog::PathEntry && dialog <= Dialog::Soft;
     edit |= dialog == Dialog::CopyTo || dialog == Dialog::MoveTo ||
             (dialog >= Dialog::Label && !choices && dialog != Dialog::BatchConfirm);

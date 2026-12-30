@@ -222,6 +222,10 @@ bool Display::open(bool force, Surface &s, Exchange &clip, bool spoken) {
     uris = atom("text/uri-list");
     gnome = atom("x-special/gnome-copied-files");
     property_atom = atom("_FILES_PASTE");
+    incr = atom("INCR");
+    wm_state = atom("_NET_WM_STATE");
+    wm_horizontal = atom("_NET_WM_STATE_MAXIMIZED_HORZ");
+    wm_vertical = atom("_NET_WM_STATE_MAXIMIZED_VERT");
     drag.aware = atom("XdndAware");
     drag.enter = atom("XdndEnter");
     drag.leave = atom("XdndLeave");
@@ -247,7 +251,7 @@ bool Display::open(bool force, Surface &s, Exchange &clip, bool spoken) {
     store(w + 22, 1, 2);
     store(w + 28, 2 | 2048);
     store(w + 32, 0x101318);
-    store(w + 36, 1 | 4 | 8 | 256 | 32768 | 131072 | (1u << 21));
+    store(w + 36, 1 | 4 | 8 | 256 | 32768 | 131072 | (1u << 21) | (1u << 22));
     auto pen = request(55, 20);
     store(pen + 4, gc);
     store(pen + 8, win);
@@ -404,6 +408,41 @@ bool Display::render(const Surface &s) {
     }
     return flush();
 }
+void Display::restore_geometry(Workspace &state) {
+    if (tty || !connected) return;
+    workspace = &state;
+    if (state.window_width && state.window_height) {
+        auto resize = request(12, 20);
+        store(resize + 4, win);
+        store(resize + 8, 12, 2);
+        store(resize + 12, state.window_width);
+        store(resize + 16, state.window_height);
+    }
+    if (state.maximized) {
+        auto send = request(25, 44);
+        store(send + 4, desktop_root);
+        store(send + 8, (1u << 19) | (1u << 20));
+        send[12] = 33;
+        send[13] = 32;
+        store(send + 16, win);
+        store(send + 20, wm_state);
+        store(send + 24, 1);
+        store(send + 28, wm_horizontal);
+        store(send + 32, wm_vertical);
+        store(send + 36, 1);
+    }
+    flush();
+}
+void Display::inspect_geometry() {
+    if (!workspace || wm_pending) return;
+    auto get = request(20, 24);
+    store(get + 4, win);
+    store(get + 8, wm_state);
+    store(get + 12, 4);
+    store(get + 20, 128);
+    wm_reply = U16(serial);
+    wm_pending = flush();
+}
 Event Display::next(int timeout, Surface &s) {
     if (tty) {
         int x = s.w, y = s.h;
@@ -414,6 +453,7 @@ Event Display::next(int timeout, Surface &s) {
     sync_exchange();
     if (drag.state != Drag::Idle && now() > drag.until) end_drag(false);
     if (wanted && now() > deadline) {
+        incremental = false;
         wanted = 0;
         return {PasteFailed};
     }
@@ -439,7 +479,33 @@ Event Display::next(int timeout, Surface &s) {
     }
     if ((type == 1 || type == 0) && drag.state == Drag::Checking && load(p + 2, 2) == drag.serial)
         return drag_reply(p);
-    if (type == 1 || (type >= 29 && type <= 31)) {
+    if (type == 28 && p[0] == 28 && load(p + 4) == win && load(p + 8) == wm_state) {
+        inspect_geometry();
+        return {};
+    }
+    if (type == 1 && wm_pending && load(p + 2, 2) == wm_reply) {
+        wm_pending = false;
+        Byte states[512];
+        size_t bytes = size_t(load(p + 4)) * 4;
+        if (bytes > sizeof states || (bytes && !exact(socket.n, states, bytes))) return {Close};
+        bool x = false, y = false;
+        if (p[1] == 32 && load(p + 8) == 4)
+            for (size_t i = 0; i < bytes; i += 4) {
+                x |= load(states + i) == wm_horizontal;
+                y |= load(states + i) == wm_vertical;
+            }
+        workspace->maximized = x && y;
+        if (!x && !y && pending_width >= 240 && pending_height >= 160 && pending_width <= 8192 &&
+            pending_height <= 8192) {
+            workspace->window_width = pending_width;
+            workspace->window_height = pending_height;
+        }
+        pending_width = pending_height = 0;
+        return {Redraw};
+    }
+    if (type == 1 || (type >= 29 && type <= 31) ||
+        (type == 28 && p[0] == 28 && incremental && !fetching && !p[16] && load(p + 4) == win &&
+         load(p + 8) == property_atom)) {
         bool receiving = drag.state == Drag::Receiving;
         auto event = selection_event(p);
         if (receiving && (event.key == Received || event.key == PasteFailed)) {
@@ -465,6 +531,9 @@ Event Display::next(int timeout, Surface &s) {
     if (type == 22) {
         pw = int(load(p + 20, 2));
         ph = int(load(p + 22, 2));
+        pending_width = pw;
+        pending_height = ph;
+        inspect_geometry();
         s.resize(pw / cell_w, ph / cell_h);
         return {Redraw};
     }
@@ -639,6 +708,7 @@ void Display::drag_event(Byte *p) {
         end_drag(false);
 }
 void Display::convert(U32 target) {
+    incremental = false;
     wanted = target;
     deadline = now() + 2200;
     auto p = request(24, 24);
@@ -702,13 +772,19 @@ Event Display::selection_event(Byte *p) {
         else if (c.sending_files && target == gnome)
             bytes = c.gnome;
         if (!bytes.empty()) {
-            auto b = request(18, 24 + bytes.size());
-            store(b + 4, actor);
-            store(b + 8, property);
-            store(b + 12, list ? 4 : target);
-            b[16] = list ? 32 : 8;
-            store(b + 20, U32(bytes.size() / (list ? 4 : 1)));
-            __builtin_memcpy(b + 24, bytes.data(), bytes.size());
+            unsigned mode = 0;
+            while (!bytes.empty()) {
+                size_t n = min<size_t>(bytes.size(), 60000);
+                auto b = request(18, 24 + n, mode);
+                store(b + 4, actor);
+                store(b + 8, property);
+                store(b + 12, list ? 4 : target);
+                b[16] = list ? 32 : 8;
+                store(b + 20, U32(n / (list ? 4 : 1)));
+                __builtin_memcpy(b + 24, bytes.data(), n);
+                bytes.remove_prefix(n);
+                mode = 2;
+            }
         } else
             property = 0;
         auto notify = request(25, 44);
@@ -735,6 +811,8 @@ Event Display::selection_event(Byte *p) {
             wanted = 0;
             return {PasteFailed};
         }
+    }
+    if (kind == 31 || kind == 28) {
         auto b = request(20, 24, 1);
         store(b + 4, win);
         store(b + 8, property_atom);
@@ -745,7 +823,10 @@ Event Display::selection_event(Byte *p) {
         return {};
     }
     size_t bytes = size_t(load(p + 4)) * 4;
-    if (bytes > sizeof buffer || (bytes && !exact(socket.n, buffer, bytes))) return {Close};
+    Map large;
+    if (bytes > Exchange::limit || (bytes > sizeof buffer && !large.get(bytes))) return {Close};
+    Byte *payload = large.p ? large.p : buffer;
+    if (bytes && !exact(socket.n, payload, bytes)) return {Close};
     if (!fetching || load(p + 2, 2) != reply_id) return {};
     fetching = false;
     if (!wanted) return {};
@@ -756,16 +837,34 @@ Event Display::selection_event(Byte *p) {
         if (p[1] == 32 && load(p + 8) == 4 && !load(p + 12) && bytes == size_t(n) * 4) {
             bool has_native = false;
             for (unsigned i = 0; i < n; ++i)
-                if (load(buffer + 4 * i) == gnome) has_native = true;
+                if (load(payload + 4 * i) == gnome) has_native = true;
             convert(has_native ? gnome : uris);
         } else
             convert(uris);
         return {};
     }
-    if (p[1] != 8 || load(p + 8) != goal || load(p + 12) != 0 || !n || n > Exchange::limit ||
-        pad(n) != bytes)
+    if (!incremental && p[1] == 32 && load(p + 8) == incr && n == 1 && bytes == 4 &&
+        !load(p + 12)) {
+        if (load(payload) > Exchange::limit) return {PasteFailed};
+        c.received.reset();
+        incremental = true;
+        wanted = goal;
+        deadline = now() + 3000;
+        return {};
+    }
+    if (p[1] != 8 || load(p + 8) != goal || load(p + 12) || n > Exchange::limit ||
+        pad(n) != bytes) {
+        incremental = false;
         return {PasteFailed};
-    c.received.assign(View(reinterpret_cast<char *>(buffer), n));
+    }
+    if (!incremental) c.received.reset();
+    if (n) c.received.add(View(reinterpret_cast<char *>(payload), n));
+    if (incremental && n && c.received.good) {
+        wanted = goal;
+        deadline = now() + 3000;
+        return {};
+    }
+    incremental = false;
     return {c.received.empty() ? PasteFailed : Received};
 }
 } // namespace files

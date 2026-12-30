@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Read-only migration of the GTK release's GKeyFile session. Only local
-// navigation state is eligible. Never initiate a mount, run an action or
+// Read-only migration of the GTK release's GKeyFile session. Credential-free
+// remote locations are stored as URIs. Never initiate a mount, run an action or
 // apply a partial session because one of the remaining groups was corrupt.
 #include "catalogue.hpp"
 #include "privacy.hpp"
+#include "desktop.hpp"
 
 namespace files {
 using namespace os;
@@ -49,6 +50,10 @@ bool next_location(View &list, Path &path) {
             ch = ';';
         }
         uri.ch(ch);
+    }
+    if (uri.good && valid_remote(uri)) {
+        path.assign(uri);
+        return path.good;
     }
     if (!uri.good || !uri.view().starts_with("file:///") ||
         uri.view().find_first_of("?#") != View::npos)
@@ -114,10 +119,12 @@ bool import_previous(Workspace &out) {
         unsigned mode{}, position{};
         if (!tab.read(raw, name, {"uri", "view", "history", "index", "selection"}) ||
             !number(tab.keys[1], mode, 2) || !number(tab.keys[3], position, 127) ||
-            !tab.keys[0].starts_with("file:///"))
+            (!tab.keys[0].starts_with("file:///") && !valid_remote(tab.keys[0])))
             return false;
-        auto current = argument("/", tab.keys[0]);
-        if (current.empty() || !privacy.permits(current) || !workspace.add(current)) return false;
+        auto current = valid_remote(tab.keys[0]) ? Path(tab.keys[0]) : argument("/", tab.keys[0]);
+        if (current.empty() || (!valid_remote(current) && !privacy.permits(current)) ||
+            !workspace.add(current))
+            return false;
         auto &pane = workspace.pane();
         pane.mode = ViewMode(mode);
         auto &history = pane.history;
@@ -127,7 +134,7 @@ bool import_previous(Workspace &out) {
         while (!locations.empty()) {
             Path path;
             if (entries >= History::limit || !next_location(locations, path) ||
-                !privacy.permits(path))
+                (!valid_remote(path) && !privacy.permits(path)))
                 return false;
             if (entries == position && path.view() != current.view()) return false;
             if (!history.visits[history.length++].set(path)) return false;
@@ -145,6 +152,9 @@ bool import_previous(Workspace &out) {
         if (!pane.selection.assign(names.view())) return false;
     }
     if (!raw.empty()) return false;
+    workspace.window_width = width;
+    workspace.window_height = height;
+    workspace.maximized = session.keys[5] == "true";
     workspace.active = active;
     out = workspace;
     return true;

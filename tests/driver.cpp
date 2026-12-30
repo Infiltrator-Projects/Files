@@ -299,6 +299,29 @@ int interaction(int argc, char **argv) {
     app.input_event({'2'});
     expect(app.input.view() == "X.tx2", "edit selection and UTF-8 backspace");
     press(Esc);
+    app.exchange.enabled = true;
+    press(ctrl('n'));
+    expect(app.target_window.view() == app.path() && !app.transfer_tab,
+           "Ctrl+N opens a new window");
+    app.target_window.reset();
+    app.exchange.enabled = false;
+    press(meta('j') | shift);
+    expect(app.dialog == Dialog::FormatDevice, "Format Volume prompt");
+    enter(app, "not-a-block-device");
+    expect(!app.worker && app.dialog == Dialog::None,
+           "format refuses invalid device before workers");
+    press(meta('t') | shift);
+    expect(app.dialog == Dialog::TagExport, "export tag catalogue prompt");
+    auto exported = join(cwd, "export.tsv");
+    app.input = exported;
+    press(Enter);
+    os::Info tsv{};
+    expect(!os::stat(exported, tsv) && tsv.st_size && !(tsv.st_mode & 077), "private TSV export");
+    press(meta('i') | shift);
+    expect(app.dialog == Dialog::TagImport, "import tag catalogue prompt");
+    app.input = exported;
+    press(Enter);
+    expect(app.status.view() == "Tag catalogue imported.", "TSV import");
     press(ctrl('t') | shift);
     expect(app.state.count == 1, "no closed tabs initially");
     press(ctrl('d') | shift);
@@ -348,9 +371,9 @@ int interaction(int argc, char **argv) {
            "history selection");
     press(meta(Right));
     press(Back);
-    press(ctrl('n'));
+    press(meta(ctrl('n')));
     enter(app, "item10");
-    press(ctrl('n'));
+    press(meta(ctrl('n')));
     enter(app, "item2");
     expect(app.list().name(1) == "item2", "natural numeric filename order");
     expect(app.list().select("alpha"), "choose search scope");
@@ -614,6 +637,7 @@ int interaction(int argc, char **argv) {
         expect(migration.p, "previous session memory");
         auto &old = *::new (migration.p) Workspace{};
         expect(import_previous(old) && old.count == 2 && old.active == 1 &&
+                   old.window_width == 900 && old.window_height == 600 && !old.maximized &&
                    old.pane().mode == ViewMode::Compact && old.pane().history.length == 3 &&
                    old.pane().history.path() == "/tmp/a;b" &&
                    old.pane().history.visits[1].focus() == "file" &&
@@ -646,6 +670,15 @@ int interaction(int argc, char **argv) {
                    old.pane().history.step(127) && old.pane().history.path() == "/tmp/127" &&
                    old.pane().history.step(-42),
                "128 tabs and history visits from main");
+        for (unsigned i = 0; i < 128; i++) {
+            auto &where = old.bookmarks[i];
+            where.assign("/tmp/pin-").number(i);
+            old.labels[i].assign("name-").number(i);
+            old.set_view(where, ViewMode(i % 4));
+        }
+        old.pinned = 128;
+        old.maximized = true;
+        expect(old.tabs[1].pane().history.go("smb://server/share/a%20b"), "remote session tab");
         SelectionNames full;
         for (unsigned i = 0; i < 1024; ++i) {
             Name leaf_name("saved-");
@@ -656,7 +689,14 @@ int interaction(int argc, char **argv) {
                "save main-sized workspace and selections");
         WorkspaceCandidate check;
         expect(check.value && check.value->restore() && check.value->count == 128 &&
-                   check.value->active == 127 && check.value->pane().history.path() == "/tmp/85" &&
+                   check.value->active == 127 && check.value->window_width == 900 &&
+                   check.value->window_height == 600 && check.value->maximized &&
+                   check.value->pinned == 128 && check.value->remembered == 128 &&
+                   check.value->bookmarks[127].view() == "/tmp/pin-127" &&
+                   check.value->labels[127].view() == "name-127" &&
+                   check.value->view("/tmp/pin-127") == ViewMode::Gallery &&
+                   check.value->tabs[1].pane().history.path() == "smb://server/share/a%20b" &&
+                   check.value->pane().history.path() == "/tmp/85" &&
                    check.value->pane().history.length == 128 &&
                    check.value->pane().selection.view() == View("file\0item2\0", 11) &&
                    check.value->tabs[0].pane().selection.view() == full.view(),
@@ -699,9 +739,9 @@ int interaction(int argc, char **argv) {
         expect(app.state.store(), "restore valid fixture");
     }
     press(TabKey);
-    press(ctrl('n'));
+    press(meta(ctrl('n')));
     enter(app, "queue-one");
-    press(ctrl('n'));
+    press(meta(ctrl('n')));
     enter(app, "queue-two");
     expect(app.list().select("queue-one"), "select first transfer");
     press(ctrl('c'));

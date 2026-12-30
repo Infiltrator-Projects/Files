@@ -41,7 +41,11 @@ xdotool key ctrl+shift+c
 sleep 0.1
 test "$(timeout 5 xclip -o -selection clipboard -target UTF8_STRING)" = "$root/test/graphical"
 printf 'External paste\n' >"$root/outside file"
-printf 'file://%s/outside%%20file\r\n' "$root" | xclip -selection clipboard -in -target text/uri-list
+python3 - "$root" <<'LONG_SELECTION' | xclip -selection clipboard -in -target text/uri-list
+import sys
+uri=f"file://{sys.argv[1]}/outside%20file\r\n"
+print("#"+"x"*(262144-len(uri)-3)+"\r\n"+uri,end="")
+LONG_SELECTION
 sleep 0.15
 xdotool key ctrl+v
 sleep 0.4
@@ -128,7 +132,8 @@ echo "Passed X11 confirmed file drop between separate windows"
 xdotool windowfocus --sync "$other"
 sleep 0.35
 # Leaving the first window open, send the sole tab back and restore its history.
-xdotool key alt+shift+w
+xdotool mousemove --window "$other" 70 83 mousedown 1
+xdotool mousemove --window "$wid" 120 83 mouseup 1
 for n in {1..100}; do
     if ! xdotool search --onlyvisible --name '^Files$' 2>/dev/null | grep -qx "$other"; then break; fi
     sleep 0.05

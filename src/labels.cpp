@@ -96,8 +96,7 @@ long Labels::put(View path, View label) {
     if (!valid(label) || !path.starts_with('/') || resolve("/", path).view() != path)
         return -EINVAL;
     unsigned i = 0;
-    while (i < count && rows[i].path.view() != path)
-        ++i;
+    while (i < count && rows[i].path.view() != path) ++i;
     if (i == count) {
         if (count == 512) return -E2BIG;
         rows[count++].path.assign(path);
@@ -195,7 +194,7 @@ bool Labels::has(View path, View label, bool exact) const {
     }
     return false;
 }
-long Labels::persist(bool output) {
+long Labels::persist(bool output, int fd) {
     Map m(sizeof(Text<limit + 1>));
     if (!m.p) return -ENOMEM;
     auto &buffer = *::new (m.p) Text<limit + 1>(header);
@@ -213,8 +212,22 @@ long Labels::persist(bool output) {
             if (!buffer.good) return -E2BIG;
         }
     }
-    if (output) return print(buffer) ? 0 : -EIO;
+    if (output) return print(buffer, fd) ? 0 : -EIO;
     return storage.save(tags, buffer);
+}
+long Labels::export_file(View path) {
+    if (auto rc = load()) return rc;
+    auto dir = os::directory(parent(path));
+    Name name(base(path));
+    if (!dir || !leaf(name)) return -EINVAL;
+    auto file = openat(dir.n, name.c(), O_WRONLY | O_CREAT | O_EXCL);
+    if (!file) return file.n;
+    long rc = persist(true, file.n);
+    if (!rc && file.sync() && dir.sync()) return 0;
+    Info saved{}, visible{};
+    if (inspect(file.n, saved) && !info(dir.n, name.c(), visible) && same(saved, visible))
+        sys(__NR_unlinkat, dir.n, name.c(), 0);
+    return rc ? rc : -EIO;
 }
 long Labels::import(View path) {
     auto f = os::open(path);
@@ -275,8 +288,7 @@ long Searches::update(View title, View root, View query, bool recursive, bool hi
     if (!valid(title)) return -EINVAL;
     if (auto rc = load(true)) return rc;
     unsigned i = 0;
-    while (i < count && rows[i].name.view() != title)
-        ++i;
+    while (i < count && rows[i].name.view() != title) ++i;
     if (remove) {
         if (i == count) return -ENOENT;
         --count;

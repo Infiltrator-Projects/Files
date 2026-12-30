@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The clock and calendar packages are optional, first-party Linux resources.
-// Only the two fixed Common ABI-1 entry points in the system resource trees
+// Fixed temporal ABI-1 and filesystem ABI-2 symbols in protected system trees
 // are accepted. No application path, search path, dependency resolution,
 // initialisers, text relocations or executable anonymous pages are involved.
 #include "presentation.hpp"
+#include "format.hpp"
+#include <infiltratr/filesystem_module_v2.h>
 #include "../common/src/temporal_module_internal.h"
 #include <elf.h>
 namespace files {
@@ -60,7 +62,7 @@ struct Resource {
         auto end = tail.find('\0');
         return end == View::npos ? View{} : part(tail, 0, end);
     }
-    bool headers(int fd, bool clock) {
+    bool headers(int fd, bool clock, bool filesystem = false) {
         Info info{};
         if (!installed(fd, false) || !inspect(fd, info) || info.st_size < 4096 ||
             U64(info.st_size) > limit || !file.get(size_t(info.st_size)) ||
@@ -152,7 +154,7 @@ struct Resource {
             auto &sym = symbols[i];
             auto id = name(sym);
             if (sym.st_shndx == SHN_UNDEF) {
-                if (clock || ELF64_ST_BIND(sym.st_info) != STB_WEAK ||
+                if (filesystem || clock || ELF64_ST_BIND(sym.st_info) != STB_WEAK ||
                     (id != "getenv" && id != "nl_langinfo"))
                     return false;
                 continue;
@@ -162,7 +164,10 @@ struct Resource {
                 sym.st_value >= code->p_vaddr + code->p_filesz ||
                 sym.st_size > code->p_vaddr + code->p_filesz - sym.st_value)
                 return false;
-            if (id == INFILTRATR_TEMPORAL_RESOURCE_METADATA_SYMBOL && !metadata)
+            if (filesystem) {
+                if (id != IFS_FS_COMMON_EXPORT_V2 || provider) return false;
+                provider = sym.st_value;
+            } else if (id == INFILTRATR_TEMPORAL_RESOURCE_METADATA_SYMBOL && !metadata)
                 metadata = sym.st_value;
             else if (id == (clock ? INFILTRATR_TEMPORAL_CLOCK_PROVIDER_SYMBOL
                                   : INFILTRATR_TEMPORAL_CALENDAR_PROVIDER_SYMBOL) &&
@@ -171,7 +176,7 @@ struct Resource {
             else
                 return false;
         }
-        return metadata && provider;
+        return (filesystem || metadata) && provider;
     }
     bool attach(int fd, Map &image) const {
         if (!image.get(extent)) return false;
@@ -252,6 +257,11 @@ bool select(Presentation &v, bool clock) {
     return false;
 }
 } // namespace
+void *bind_formatter(int fd, Map &image) {
+    Resource resource;
+    if (!resource.headers(fd, false, true) || !resource.attach(fd, image)) return nullptr;
+    return image.p + resource.provider;
+}
 void Presentation::select_resources() {
     clock = nullptr;
     calendar = nullptr;

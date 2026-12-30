@@ -2,6 +2,7 @@
 #include "catalogue.hpp"
 #include "privacy.hpp"
 #include "desktop.hpp"
+#include "volumes.hpp"
 namespace files {
 using namespace os;
 ViewMode Workspace::view(View path) const {
@@ -12,8 +13,8 @@ ViewMode Workspace::view(View path) const {
 void Workspace::set_view(View path, ViewMode mode) {
     unsigned i = 0;
     while (i < remembered && views[i].folder.view() != path) ++i;
-    if (i == remembered && remembered < 64) ++remembered;
-    for (i = min(i, 63u); i; i--) views[i] = views[i - 1];
+    if (i == remembered && remembered < 128) ++remembered;
+    for (i = min(i, 127u); i; i--) views[i] = views[i - 1];
     views[0].folder.assign(path);
     views[0].mode = mode;
 }
@@ -30,7 +31,8 @@ void Workspace::swap_pins(unsigned a, unsigned b) {
     labels[b] = n;
 }
 bool Workspace::add(View p) {
-    if (count == limit || !p.starts_with('/') || p.size() >= 4096) return false;
+    if (count == limit || (!p.starts_with('/') && !valid_remote(p)) || p.size() >= 4096)
+        return false;
     Tab next;
     if (!next.panes[0].history.go(p)) return false;
     next.panes[0].mode = view(p);
@@ -71,7 +73,7 @@ bool read_path(View value, Path &p) {
     return decode(p, value) && p.view().starts_with('/') && resolve("/", p).view() == p.view();
 }
 } // namespace
-bool Workspace::store() const {
+bool Workspace::store(const Volumes *mounts) const {
     if (!can_save || !count || active >= count) return false;
     auto path = state();
     if (!private_dir(path)) return false;
@@ -129,13 +131,17 @@ bool Workspace::store() const {
                 for (unsigned k = 0; k < h.length; k++) {
                     auto &visit = h.visits[k];
                     r.reset();
-                    const bool visible = policy.permits(visit.directory());
+                    auto location = visit.directory();
+                    bool remote = valid_remote(location);
+                    const bool visible = remote || policy.permits(location);
+                    Path uri;
+                    if (mounts && !remote && visible) uri = mounts->uri(location);
                     r.number(visible ? visit.first : 0).ch('\t');
                     if (visible && !visit.focus().empty() &&
-                        policy.permits(join(visit.directory(), visit.focus())))
+                        (remote || policy.permits(join(location, visit.focus()))))
                         encode(r, visit.focus());
                     r.ch('\t');
-                    encode(r, visible ? visit.directory() : View("/"));
+                    encode(r, visible ? (uri.empty() ? location : uri.view()) : View("/"));
                     if (!save(r)) return false;
                 }
             }
@@ -186,12 +192,14 @@ bool Workspace::store() const {
             for (unsigned j = 0; j <= unsigned(t.split); ++j) {
                 const auto &pane = t.panes[j];
                 View names = pane.selection.view();
-                if (names.empty() || !policy.permits(pane.history.path())) continue;
+                bool remote = valid_remote(pane.history.path());
+                if (names.empty() || (!remote && !policy.permits(pane.history.path()))) continue;
                 SelectionNames permitted;
                 while (!names.empty()) {
                     View item = field(names, '\0');
                     auto full = join(pane.history.path(), item);
-                    if (full.good && !full.empty() && policy.permits(full) && !permitted.add(item))
+                    if (full.good && !full.empty() && (remote || policy.permits(full)) &&
+                        !permitted.add(item))
                         return false;
                 }
                 if (!permitted.count) continue;
@@ -209,6 +217,15 @@ bool Workspace::store() const {
                     if (!save(r)) return false;
                 }
             }
+        }
+        if (window_width && window_height) {
+            r.assign("Window\t")
+                .number(window_width)
+                .ch('\t')
+                .number(window_height)
+                .ch('\t')
+                .number(maximized);
+            if (!save(r)) return false;
         }
         return true;
     };
@@ -242,7 +259,7 @@ bool Workspace::parse_session(View raw) {
     auto line = field(raw, '\n');
     unsigned nt, at, b, r, light, sort, flags;
     if (field(line) != "Files2" || !take_number(line, nt, limit) || !nt ||
-        !take_number(line, at, nt - 1) || !take_number(line, b, 32) || !take_number(line, r, 24) ||
+        !take_number(line, at, nt - 1) || !take_number(line, b, 128) || !take_number(line, r, 24) ||
         !take_number(line, light, 2) || !take_number(line, sort, 4) ||
         !take_number(line, flags, 191) || !line.empty())
         return false;
@@ -278,7 +295,9 @@ bool Workspace::parse_session(View raw) {
                 Name focus;
                 if (!take_number(line, v.first, Catalogue::capacity) ||
                     !decode(focus, field(line)) || (!focus.empty() && !leaf(focus)) ||
-                    !read_path(line, directory) || !v.set(directory, focus))
+                    (!read_path(line, directory) &&
+                     !(decode(directory, line) && valid_remote(directory))) ||
+                    !v.set(directory, focus))
                     return false;
             }
         }
@@ -289,7 +308,7 @@ bool Workspace::parse_session(View raw) {
         if (field(line) != "Layout" || !take_number(line, w, 44) || w < 14 ||
             !take_number(line, density_value, 3) || !density_value ||
             !take_number(line, click, 1) || !take_number(line, mode, 3) ||
-            !take_number(line, amount, 64) || !line.empty())
+            !take_number(line, amount, 128) || !line.empty())
             return false;
         for (unsigned i = 0; i < b; ++i) {
             if (raw.empty() || !decode(labels[i], field(raw, '\n'))) return false;
@@ -321,6 +340,16 @@ bool Workspace::parse_session(View raw) {
                 }
                 while (!raw.empty()) {
                     line = field(raw, '\n');
+                    if (line.starts_with("Window\t")) {
+                        field(line);
+                        unsigned full{};
+                        if (!take_number(line, window_width, 8192) || window_width < 240 ||
+                            !take_number(line, window_height, 8192) || window_height < 160 ||
+                            !take_number(line, full, 1) || !line.empty() || !raw.empty())
+                            return false;
+                        maximized = full;
+                        break;
+                    }
                     unsigned tab_index{}, side{}, items{};
                     if (field(line) != "Selection" || !take_number(line, tab_index, nt - 1) ||
                         !take_number(line, side, unsigned(tabs[tab_index].split)) ||

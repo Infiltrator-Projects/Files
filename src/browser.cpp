@@ -143,6 +143,17 @@ void Browser::refresh(bool switch_tab) {
         if (switch_tab) l.location.reset();
         l.first = h.visits[h.pos].first;
         l.focus.assign(h.visits[h.pos].focus());
+        if (valid_remote(h.path())) {
+            auto local = volumes.local(h.path());
+            auto &visit = h.visits[h.pos];
+            if (local.empty() || !visit.set(local, visit.focus())) {
+                l.cancel();
+                l.location.assign(h.path());
+                l.error = -ENOTCONN;
+                if (i == tab().active) notice("Remote tab offline. Press Enter to reconnect.");
+                continue;
+            }
+        }
         l.start(h.path(), p.filter, state.options, p.recursive, monitor.n, &p.scope, nullptr,
                 switch_tab ? p.selection.view() : View{});
     }
@@ -354,7 +365,10 @@ void Browser::poll() {
                     notice(r.target);
                 volumes.scan();
                 check_places();
-                if (connected && !r.error && r.target.view().starts_with('/'))
+                if (connected && !r.error && valid_remote(path()) &&
+                    path() == platform_target.view())
+                    refresh(true);
+                else if (connected && !r.error && r.target.view().starts_with('/'))
                     go(r.target);
                 else
                     refresh();
@@ -385,7 +399,7 @@ void Browser::poll() {
     if (dirty && !secondary && now() >= save_at && !worker && dialog == Dialog::None) {
         save_view();
         dirty = false;
-        if (!state.store()) notice("Session could not be saved.");
+        if (!state.store(&volumes)) notice("Session could not be saved.");
     }
 }
 void Browser::request_window(View location, bool transfer) {
@@ -644,7 +658,9 @@ void Browser::start() {
         return;
     }
     if (!worker) {
-        if (!platform_action.empty())
+        if (platform_action.view() == "format")
+            channel->result.error = formatting.execute(channel->result.target, true);
+        else if (!platform_action.empty())
             channel->result.error =
                 platform_request(platform_action, platform_target, channel->result.target);
         else if (work.op == Op::Delete && !work.count && trash_selection.count)
@@ -788,6 +804,10 @@ void Browser::result() {
 void Browser::complete() {
     auto which = dialog;
     dialog = Dialog::None;
+    if (which >= Dialog::FormatDevice) {
+        format_step(which);
+        return;
+    }
     if (input.empty() && which != Dialog::Indexed && which != Dialog::Tags &&
         which != Dialog::Filter && which != Dialog::Search && which != Dialog::OpenWith) {
         notice("Enter a valid value.");
@@ -831,6 +851,19 @@ void Browser::complete() {
             notice("Detail columns updated.");
         } else
             notice("Expected type:11,size:14,date:26 or other field widths from 6 to 48.");
+        return;
+    }
+    if (which == Dialog::TagExport || which == Dialog::TagImport) {
+        Labels labels;
+        auto dest = argument(path(), input, true);
+        auto rc = which == Dialog::TagExport ? labels.export_file(dest) : labels.import(dest);
+        if (rc)
+            notice(describe(rc));
+        else {
+            notice(which == Dialog::TagExport ? tr("Tag catalogue exported.")
+                                              : tr("Tag catalogue imported."));
+            refresh();
+        }
         return;
     }
     if (which == Dialog::Tags) {

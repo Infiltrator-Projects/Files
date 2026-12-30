@@ -205,6 +205,38 @@ bool valid_remote(View uri) {
     }
     return true;
 }
+// Ask the existing OS broker for an exclusive descriptor only. Formatting
+// and the read-only verification still go through the selected Common module.
+long exclusive_partition(View device, Fd &out) {
+    if (!device.starts_with("/dev/") || !leaf(part(device, 5))) return -EINVAL;
+    Path object("/org/freedesktop/UDisks2/block_devices/");
+    for (char c : part(device, 5)) {
+        if (digit(c) || (lower(c) >= 'a' && lower(c) <= 'z'))
+            object.ch(c);
+        else
+            object.ch('_').number(Byte(c), 16, 2);
+    }
+    Bus bus;
+    bus.descriptors = true;
+    if (auto rc = bus.connect(true, 120000, "unix:path=/run/dbus/system_bus_socket")) return rc;
+    Message args;
+    args.str("rw");
+    args.align(4);
+    auto length = args.used;
+    args.dict();
+    auto start = args.used;
+    args.str("flags");
+    args.sig("i");
+    args.word(O_EXCL | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    args.set(length, args.used - start);
+    Reply reply;
+    if (auto rc = bus.call(udisks, object, block, "OpenDevice", "sa{sv}", args, reply, true))
+        return rc;
+    if (reply.signature != "h" || reply.body.take<U32>() || !reply.body.done() || !bus.received)
+        return -EBADMSG;
+    out.reset(bus.received.release());
+    return 0;
+}
 bool device_action(View v) {
     return v == "mount" || v == "unmount" || v == "eject" || v == "power-off";
 }

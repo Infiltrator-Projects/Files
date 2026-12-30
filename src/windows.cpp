@@ -41,7 +41,7 @@ struct Windows {
         if (!snapshot && !rows[i]->present(tty)) discard(i);
         return rows[i];
     }
-    void route(unsigned from) {
+    void route(unsigned from, Window *destination = nullptr) {
         Browser &sender = rows[from]->app;
         auto path = sender.target_window;
         sender.target_window.reset();
@@ -55,7 +55,7 @@ struct Windows {
         if (move) {
             for (unsigned n = 1; n < limit; n++) {
                 auto peer = rows[(from + n) % limit];
-                if (!peer || !peer->app.running) continue;
+                if (!peer || !peer->app.running || (destination && peer != destination)) continue;
                 auto &candidate = peer->app;
                 if (candidate.dialog != Dialog::None || candidate.worker || candidate.waiting ||
                     candidate.state.count >= Workspace::limit || candidate.awaiting_paste)
@@ -63,7 +63,7 @@ struct Windows {
                 receiver = &candidate;
                 break;
             }
-            if (!receiver && sender.state.count == 1) {
+            if (!receiver && (destination || sender.state.count == 1)) {
                 sender.notice("Open another tab or an available window first.");
                 return;
             }
@@ -130,17 +130,30 @@ struct Windows {
                 next->secondary = false;
                 next->schedule();
             } else if (!independent)
-                (void)app.state.store();
+                (void)app.state.store(&app.volumes);
         }
         discard(i);
     }
-    void drop(Window &from, const Event &event) {
+    void drop(unsigned index, const Event &event) {
+        Window &from = *rows[index];
         auto &source = from.app;
+        bool tab = source.down == tab_hit + int(source.state.active) &&
+                   source.dialog == Dialog::None && !source.worker;
         bool active = source.down >= row_hit && source.down < crumb_hit &&
                       source.dialog == Dialog::None && !source.worker;
         source.down = 0;
         source.band = source.dragging = source.deferred = false;
         source.last_click = 0;
+        if (tab) {
+            for (auto *peer : rows) {
+                if (!peer || peer == &from || !peer->display.represents(event.scalar)) continue;
+                source.request_window(source.path(), true);
+                if (!source.target_window.empty()) route(index, peer);
+                return;
+            }
+            source.notice("Drop on an available Files window.");
+            return;
+        }
         if (!active) return;
         for (auto *peer : rows) {
             if (!peer || peer == &from || !peer->display.represents(event.scalar)) continue;
@@ -204,7 +217,7 @@ struct Windows {
                     auto event = window.display.next(0, app.screen);
                     if (event.key) {
                         if ((event.key & 65535) == WindowDrop)
-                            drop(window, event);
+                            drop(i, event);
                         else
                             app.input_event(event);
                         delay = 0;
@@ -243,6 +256,7 @@ int desktop(int argc, char **argv) {
     auto &app = root->app;
     app.secondary = windows.independent;
     app.init(argc, argv, (tty || snapshot || app.secondary) ? 2 : 1, snapshot);
+    if (!snapshot) root->display.restore_geometry(app.state);
     if (snapshot) {
         while (app.list().loading) {
             app.poll();

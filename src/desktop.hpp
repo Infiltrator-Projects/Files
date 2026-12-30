@@ -4,6 +4,7 @@
 namespace files {
 bool valid_remote(View uri);
 long system_colour(unsigned &scheme);
+long exclusive_partition(View device, os::Fd &out);
 bool device_action(View verb);
 long platform_request(View verb, View target, Path &answer);
 View platform_error(long code);
