@@ -369,7 +369,46 @@ bool cursor_frame(View list, View &frame, bool frames = false) {
     }
     return true;
 }
-bool embedded(View s, Decoder type, View &frame) {
+struct ClassicIcon {
+    View channels, mask;
+    unsigned side{};
+    bool decode(ImagePlane &image) const {
+        size_t area = side * side;
+        if (!side || channels.empty() || (!mask.empty() && mask.size() != area)) return false;
+        image.width = image.height = side;
+        if (!image.allocate(4)) return false;
+        auto rgb = channels;
+        auto out = image.decoded.p;
+        if (side == 128 && rgb.size() != 4 * area) {
+            if (!rgb.starts_with(View("\0\0\0\0", 4))) return false;
+            rgb.remove_prefix(4);
+        }
+        if (rgb.size() == 4 * area) {
+            for (size_t i = 0; i < area; ++i)
+                for (unsigned c = 0; c < 3; ++c) out[4 * i + c] = Byte(rgb[4 * i + 1 + c]);
+        } else {
+            // Compressed icons have three separate runs of channel data.
+            for (unsigned c = 0; c < 3; ++c) {
+                size_t i = 0;
+                while (i < area) {
+                    if (rgb.empty()) return false;
+                    unsigned code = Byte(rgb[0]);
+                    rgb.remove_prefix(1);
+                    unsigned count = code < 128 ? code + 1 : code - 125;
+                    unsigned consumed = code < 128 ? count : 1;
+                    if (count > area - i || consumed > rgb.size()) return false;
+                    for (unsigned j = 0; j < count; ++j)
+                        out[4 * (i++) + c] = Byte(rgb[code < 128 ? j : 0]);
+                    rgb.remove_prefix(consumed);
+                }
+            }
+            if (!rgb.empty()) return false;
+        }
+        for (size_t i = 0; i < area; ++i) out[4 * i + 3] = mask.empty() ? 255 : Byte(mask[i]);
+        return true;
+    }
+};
+bool embedded(View s, Decoder type, View &frame, ClassicIcon &classic) {
     if (s.size() < 12) return false;
     auto bytes = [](View v) { return reinterpret_cast<const Byte *>(v.data()); };
     if (type == Decoder::Ani) {
@@ -382,12 +421,20 @@ bool embedded(View s, Decoder type, View &frame) {
         s.remove_prefix(8);
     }
     U64 score = 0;
+    ClassicIcon sizes[] = {{{}, {}, 16}, {{}, {}, 32}, {{}, {}, 48}, {{}, {}, 128}};
     while (!s.empty()) {
         if (s.size() < 8) return false;
         size_t n = be(bytes(s) + (mac ? 4 : 0));
         if (!n && !mac) n = s.size();
         if (n < 8 || n > s.size()) return false;
         auto tag = part(s, mac ? 0 : 4, 4), body = part(s, 8, n - 8);
+        if (mac) {
+            for (unsigned i = 0; i < 4; ++i) {
+                auto key = View("slht")[i];
+                if (tag[0] == 'i' && tag[1] == key && tag.ends_with("32")) sizes[i].channels = body;
+                if (tag[0] == key && tag.ends_with("8mk")) sizes[i].mask = body;
+            }
+        }
         if (mac && tag.starts_with("ic") && body.size() >= 33 &&
             body.starts_with("\x89PNG\r\n\032\n")) {
             auto w = be(bytes(body) + 16), h = be(bytes(body) + 20);
@@ -402,21 +449,39 @@ bool embedded(View s, Decoder type, View &frame) {
             frame = body;
         s.remove_prefix(n);
     }
-    return !frame.empty();
+    if (mac)
+        for (auto &option : sizes)
+            if (!option.channels.empty() && option.side * option.side > score) {
+                classic = option;
+                frame = {};
+                score = option.side * option.side;
+            }
+    return !frame.empty() || classic.side;
 }
 } // namespace
 bool Raster::decode(const Byte *bytes, size_t length, Decoder decoder) {
     if (!bytes || length > 32 * 1024 * 1024) return false;
     View source(reinterpret_cast<const char *>(bytes), length);
     Decoded in;
+    ClassicIcon classic;
     if (decoder == Decoder::Ani || decoder == Decoder::Qtif || decoder == Decoder::Icns) {
         View frame;
-        if (!embedded(source, decoder, frame)) return false;
+        if (!embedded(source, decoder, frame, classic)) return false;
         bytes = reinterpret_cast<const Byte *>(frame.data());
         length = frame.size();
         decoder = decoder == Decoder::Ani ? Decoder::Icon : Decoder::None;
     }
-    if (decoder == Decoder::Xpm) {
+    if (decoder == Decoder::Svg) {
+        Map xml;
+        if (source.starts_with("\037\213")) {
+            if (!inflate_gzip(bytes, length, xml, 32 * 1024 * 1024)) return false;
+            source = View(reinterpret_cast<const char *>(xml.p), xml.size);
+        }
+        return svg_thumbnail(source, *this);
+    }
+    if (classic.side) {
+        if (!classic.decode(in)) return false;
+    } else if (decoder == Decoder::Xpm) {
         if (!in.xpm(source)) return false;
     } else if (decoder == Decoder::Xbm) {
         if (!in.xbm(source)) return false;

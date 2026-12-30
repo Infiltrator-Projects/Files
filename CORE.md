@@ -93,7 +93,7 @@ Existing ZIP entries are verified and retained, including their compression and 
 
 ### Providers, language and accessibility
 
-`--providers` lists thumbnail registrations. For an extension whose bytes are PNG, use a declaration such as `--provider-add 1:preview:custom:myimage:png`. Version 1 accepts only declarative aliases for built-in preview decoders. The decoder IDs are `png`, `jpeg`, `gif`, `bmp`, `tiff`, `pnm`, `tga`, `ico`, `xpm`, `xbm`, `ani`, `icns`, `qtif`, `mjpeg`, `odf`, `ooxml` and `pdf`. The child reads a bounded input and drops filesystem and network access before processing its bytes. Use `--provider-disable ID`, `--provider-enable ID` or `--provider-remove ID`. Built-ins may be disabled. F5 reloads the registry in an open window.
+`--providers` lists thumbnail registrations. For an extension whose bytes are PNG, use a declaration such as `--provider-add 1:preview:custom:myimage:png`. Version 1 accepts only declarative aliases for built-in preview decoders. The decoder IDs are `png`, `jpeg`, `gif`, `bmp`, `tiff`, `pnm`, `tga`, `ico`, `xpm`, `xbm`, `ani`, `icns`, `qtif`, `svg` (including SVGZ), `mjpeg`, `odf`, `ooxml` and `pdf`. The child reads a bounded input and drops filesystem and network access before processing its bytes. Use `--provider-disable ID`, `--provider-enable ID` or `--provider-remove ID`. Built-ins may be disabled. F5 reloads the registry in an open window.
 
 The message locale follows LC_ALL, LC_MESSAGES and LANG in order. Filename weights follow LC_ALL, LC_COLLATE and LANG. Supported Latin letter weights include Swedish, Danish, Norwegian and Spanish tailoring. Other locales use the deterministic numeric comparator. This implementation covers a subset of Unicode collation.
 

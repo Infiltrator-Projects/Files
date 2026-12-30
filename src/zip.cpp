@@ -379,9 +379,9 @@ long tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &channel,
     }
     return -EBADMSG;
 }
-long gzip_tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &channel,
-              Selection &selection) {
-    if (n < 18 || data[2] != 8 || data[3] & 224) return -EBADMSG;
+long gzip_data(const Byte *data, size_t n, Byte *output, size_t capacity, size_t &length,
+               const Channel &channel) {
+    if (n < 18 || data[0] != 31 || data[1] != 139 || data[2] != 8 || data[3] & 224) return -EBADMSG;
     size_t at = 10, end = n - 8;
     if (data[3] & 4) {
         if (end - at < 2) return -EBADMSG;
@@ -401,13 +401,18 @@ long gzip_tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &cha
     // Gzip ISIZE is the byte count modulo 2^32. Bound the decoder independently
     // and validate the reported low word and CRC over the complete output.
     if (at >= end) return -EBADMSG;
+    if (!inflate({data + at, end - at}, output, capacity, channel, &length) ||
+        U32(length) != u32(data + end + 4) || checksum(output, length) != u32(data + end))
+        return channel.cancelled() ? -ECANCELED : -EBADMSG;
+    return 0;
+}
+long gzip_tar(Byte *data, size_t n, int root, Text<32768> *listing, Channel &channel,
+              Selection &selection) {
     size_t length{};
     Map output(max_container);
     if (!output.p) return -ENOMEM;
-    if (!inflate({data + at, end - at}, output.p, max_container, channel, &length) ||
-        length < 1024 || U32(length) != u32(data + end + 4) ||
-        checksum(output.p, length) != u32(data + end))
-        return channel.cancelled() ? -ECANCELED : -EBADMSG;
+    if (auto error = gzip_data(data, n, output.p, max_container, length, channel)) return error;
+    if (length < 1024) return -EBADMSG;
     return tar(output.p, length, root, listing, channel, selection);
 }
 // ZIP64 extends only saturated fields, in a fixed order. Validate the
@@ -921,6 +926,13 @@ U32 crc32_bytes(const Byte *bytes, size_t n) { return checksum(bytes, n); }
 bool unpack_deflate(const Byte *input, size_t size, Byte *output, size_t length,
                     const Channel &job) {
     return inflate({input, size}, output, length, job);
+}
+bool inflate_gzip(const Byte *bytes, size_t n, os::Map &out, size_t limit) {
+    if (n < 18) return false;
+    size_t size = u32(bytes + n - 4), used{};
+    Channel job{};
+    return size && size <= limit && out.get(size) && !gzip_data(bytes, n, out.p, size, used, job) &&
+           used == size;
 }
 bool inflate_zlib(const Byte *bytes, size_t n, Byte *out, size_t total) {
     if (n < 6 || (bytes[0] & 15) != 8 || (bytes[0] >> 4) > 7 || (bytes[1] & 32) ||

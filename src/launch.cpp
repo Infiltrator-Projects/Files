@@ -29,6 +29,7 @@ View mime_type(View name) {
         {"jpg jpeg jpe jfif", "image/jpeg"},
         {"gif", "image/gif"},
         {"svg", "image/svg+xml"},
+        {"svgz", "image/svg+xml-compressed"},
         {"webp", "image/webp"},
         {"bmp", "image/bmp"},
         {"tif tiff", "image/tiff"},
@@ -160,7 +161,7 @@ long identify(int fd, const Source &file, FilePolicy &policy, bool sample) {
     else if (raw.starts_with("PK\003\004") || raw.starts_with("PK\005\006"))
         t = "application/zip";
     else if (raw.starts_with("\037\213"))
-        t = "application/gzip";
+        t = declared == "image/svg+xml-compressed" ? declared : View("application/gzip");
     else if (raw.starts_with("7z\xbc\xaf\x27\x1c"))
         t = "application/x-7z-compressed";
     else if (raw.starts_with("\x04\x22\x4d\x18"))
@@ -681,7 +682,14 @@ void Applications::discover(const Source &target) {
             Path path;
             unsigned budget = 64;
             auto rc = desktop_file(paths.dirs[j], id, entry, path, budget);
-            if (rc != -ENOENT) return !rc && registered(entry);
+            if (rc == -ENOENT) continue;
+            if (rc || !registered(entry)) return false;
+            auto label = display_name(entry);
+            bool readable = !label.empty() && valid_utf8(label);
+            for (char ch : label)
+                if (Byte(ch) < 32 || Byte(ch) == 127) readable = false;
+            if (!readable || !names[count].assign(label).good) names[count].assign(id);
+            return true;
         }
         return false;
     };

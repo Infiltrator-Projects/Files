@@ -1153,6 +1153,16 @@ int interaction(int argc, char **argv) {
 } // namespace
 int main(int argc, char **argv, char **env) {
     files::os::environment = env;
+    if (argc == 3 && files::View(argv[1]) == "--check-associations") {
+        files::Applications apps;
+        files::Source item;
+        if (!item.capture(files::View(argv[2]))) return 1;
+        apps.discover(item);
+        if (apps.error) return 1;
+        for (unsigned i = 0; i < apps.count; ++i)
+            std::printf("%s\t%s\n", apps.choices[i].c(), apps.names[i].c());
+        return 0;
+    }
     if (argc == 2 && files::View(argv[1]) == "--direction") {
         using namespace files;
         U16 input[Surface::columns], order[Surface::columns];

@@ -2,6 +2,7 @@
 """Tiny binary format fixtures, generated independently of the reader."""
 from pathlib import Path
 import os
+import gzip
 import struct
 import subprocess
 import sys
@@ -104,8 +105,8 @@ with tempfile.TemporaryDirectory() as root:
     cur = struct.pack('<HHHBBBBHHII',0,2,1,2,1,0,0,0,0,len(icon_bitmap),22)+icon_bitmap
     def block(tag, data):
         return tag+struct.pack('<I',len(data))+data+b'\0'*(len(data)%2)
-    ani = block(b'RIFF', b'ACON'+block(b'anih',struct.pack('<9I',36,1,1,2,1,32,1,12,1))+
-                block(b'JUNK',b'!')+block(b'LIST',b'fram'+block(b'icon',cur)))
+    ani = block(b'RIFF', b'ACON'+block(b'anih',struct.pack('<9I',36,2,2,0,0,0,0,12,1))+
+                block(b'LIST',b'fram'+block(b'icon',cur)*2))
     def atom(tag, data, mac=False):
         size=struct.pack('>I',len(data)+8)
         return (tag+size if mac else size+tag)+data
@@ -133,7 +134,17 @@ with tempfile.TemporaryDirectory() as root:
     path.write_bytes(icns)
     compare_desktop(path,red,blue)
     assert subprocess.check_output([exe,'--thumbnail',path],timeout=8)==b'P6\n144 144\n255\n'+(red*72+blue*72)*144
-    xbm=b'#define x_width 2\n#define x_height 1\nstatic unsigned char x_bits[] = { 0x01 };\n'
+    for tag,n in [(b"is32",16),(b"il32",32),(b"ih32",48),(b"it32",128)]:
+        mask=atom(tag[1:2]+b'8mk',b'\xff'*(n*n),True)
+        raw=((b"\0"+red)*(n//2)+(b"\0"+blue)*(n//2))*n
+        packed=(b'\0'*4 if n==128 else b'')+b''.join(
+            (bytes((125+n//2,a,125+n//2,b))*n) for a,b in zip(red,blue))
+        for image in [raw,packed]:
+            path.write_bytes(atom(b"icns",mask+atom(tag,image,True),True))
+            actual=subprocess.check_output([exe,'--thumbnail',path],timeout=8)
+            assert actual==b'P6\n144 144\n255\n'+(red*72+blue*72)*144
+            compare_desktop(path,red,blue)
+    xbm=b'#define x_width 2\n#define x_height 1\nstatic unsigned char x_bits[] = {\n 0x01 };\n'
     path=Path(root,'sample.xbm')
     path.write_bytes(xbm)
     compare_desktop(path,bytes(3),b'\xff'*3)
@@ -143,6 +154,37 @@ with tempfile.TemporaryDirectory() as root:
         path=Path(root,'broken.'+suffix)
         path.write_bytes(data)
         assert subprocess.run([exe,'--thumbnail',path],capture_output=True,timeout=8).returncode==1
+    path=Path(root,'shape.svg')
+    document=b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10">%s</svg>'
+    for shape in (
+            b'<rect width="50%" height="100%" fill="red"/><rect x="10" width="10" height="10" fill="#00f"/>',
+            b'<title>Sample</title><path d="M0 0H10v10H0z" fill="#ff0000"/>'
+            b'<g transform="translate(10 0) scale(2)" style="fill: rgb(0,0,255);"><polygon points="0,0 5,0 5,5 0,5"/></g>',
+            b'<path d="M0,0 Q5 0 10 0L10 10C6 10 3 10 0 10Z" fill="red"/>'
+            b'<path fill="blue" d="m10 0 l10 0 0 10 -10 0z"/>'):
+        path.write_bytes(document % shape)
+        actual=subprocess.check_output([exe,'--thumbnail',path],timeout=8)
+        assert actual==b'P6\n192 96\n255\n'+(red*96+blue*96)*96,shape
+        compare_desktop(path,red,blue)
+    path.write_bytes(document % (b'<circle cx="5" cy="5" r="4" fill="red"/>'
+                    b'<ellipse cx="15" cy="5" rx="4" ry="3" fill="blue"/>'
+                    b'<line x1="10" y1="0" x2="10" y2="10" stroke="#0f0" stroke-width="1"/>'))
+    actual=subprocess.check_output([exe,'--thumbnail',path],timeout=8).split(b'\n',3)[3]
+    for x,colour in ((48,red),(96,b'\0\xff\0'),(144,blue)):
+        k=3*(48*192+x)
+        assert actual[k:k+3]==colour
+    compare_desktop(path,red,blue)
+    zipped=Path(root,'shape.svgz')
+    wire=gzip.compress(path.read_bytes())
+    zipped.write_bytes(wire)
+    assert subprocess.check_output([exe,'--thumbnail',zipped],timeout=8).split(b'\n',3)[3]==actual
+    zipped.write_bytes(wire[:-8]+b'\0'*8)
+    assert subprocess.run([exe,'--thumbnail',zipped],capture_output=True,timeout=8).returncode==1
+    for bad in (b'<script/>',b'<image href="file:///unreadable"/>',b'<path d="M 1e999 0z"/>',
+                b'<g>'*40+b'</g>'*40,b'<path d="M0,0 L0,1z" fill="url(test)"/>',b'<g></svg>'):
+        path.write_bytes(document % (b'<rect width="1" height="1"/>'+bad))
+        assert subprocess.run([exe,'--thumbnail',path],capture_output=True,timeout=8).returncode==1
+    print("Passed static SVG geometry, curves, transformations, dimensions and unsupported resource refusal")
     path=Path(root,'boundary.bmp')
     for size in (32*1024*1024,32*1024*1024+1):
         with path.open('wb') as out:

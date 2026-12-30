@@ -393,7 +393,12 @@ void Browser::offer_app(bool choose) {
     title.assign(tr("Open with    /    Ctrl+Enter sets the default"));
     body.reset();
     scroll = 0;
-    for (unsigned i = 0; i < apps.count; ++i) body.add(apps.choices[i]).ch('\n');
+    for (unsigned i = 0; i < apps.count; ++i) {
+        body.add(printable_path(apps.names[i]));
+        if (apps.names[i].view() != apps.choices[i].view())
+            body.add("  (").add(apps.choices[i]).ch(')');
+        body.ch('\n');
+    }
 }
 void Browser::choose_app(bool make_default) {
     dialog = Dialog::None;

@@ -5,8 +5,9 @@ namespace files {
 namespace {
 constexpr View header = "Files providers 1\n";
 constexpr auto filename = "providers-v1";
-constexpr View codecs[] = {"",     "png", "bmp", "jpeg", "mjpeg", "odf", "ooxml", "pdf",  "gif",
-                           "tiff", "pnm", "tga", "ico",  "xpm",   "xbm", "ani",   "icns", "qtif"};
+constexpr View codecs[] = {"",    "png", "bmp",  "jpeg", "mjpeg", "odf", "ooxml",
+                           "pdf", "gif", "tiff", "pnm",  "tga",   "ico", "xpm",
+                           "xbm", "ani", "icns", "qtif", "svg"};
 constexpr View builtin_manifests[] = {
     "1:preview:png:png:png",     "1:preview:bmp:bmp:bmp",     "1:preview:jpg:jpg:jpeg",
     "1:preview:jpeg:jpeg:jpeg",  "1:preview:avi:avi:mjpeg",   "1:preview:odt:odt:odf",
@@ -17,7 +18,8 @@ constexpr View builtin_manifests[] = {
     "1:preview:pbm:pbm:pnm",     "1:preview:tga:tga:tga",     "1:preview:ico:ico:ico",
     "1:preview:jpe:jpe:jpeg",    "1:preview:jfif:jfif:jpeg",  "1:preview:cur:cur:ico",
     "1:preview:xpm:xpm:xpm",     "1:preview:xbm:xbm:xbm",     "1:preview:ani:ani:ani",
-    "1:preview:icns:icns:icns",  "1:preview:qtif:qtif:qtif",  "1:preview:qif:qif:qtif"};
+    "1:preview:icns:icns:icns",  "1:preview:qtif:qtif:qtif",  "1:preview:qif:qif:qtif",
+    "1:preview:svg:svg:svg",     "1:preview:svgz:svgz:svg"};
 constexpr unsigned builtin_count = sizeof builtin_manifests / sizeof *builtin_manifests;
 struct Provider {
     Text<33> id;

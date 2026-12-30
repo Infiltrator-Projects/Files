@@ -22,7 +22,8 @@ enum class Decoder : Byte {
     Xbm,
     Ani,
     Icns,
-    Qtif
+    Qtif,
+    Svg
 };
 Decoder preview_provider(View path);
 void reload_providers();

@@ -193,6 +193,10 @@ jobs:
           sudo apt-get install -y --no-install-recommends cmake ninja-build pkg-config libgtk-4-dev libarchive-dev xvfb xauth dbus-x11 7zip zstd
           cmake -S build/reference -B build/original -G Ninja -DCMAKE_BUILD_TYPE=Release
           cmake --build build/original --parallel 3
+      - name: Compare handler order and display names with the original desktop API
+        run: |
+          make -j3 build/portable/driver
+          python3 tests/associations.py build/portable/driver
       - name: Compare preview pixels with the desktop loader used by main
         run: FILES_COMPARE_PREVIEWS=1 python3 tests/previews.py build/portable/files
       - name: Compare identical cases through the two operation engines

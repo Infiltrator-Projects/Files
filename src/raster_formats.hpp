@@ -2,6 +2,7 @@
 #pragma once
 #include "images.hpp"
 namespace files {
+bool svg_thumbnail(View source, Raster &out);
 bool image_colour(View value, U32 &rgba, bool css);
 struct ImagePlane {
     size_t width{}, height{}, stride{}, components{};
