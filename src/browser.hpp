@@ -32,6 +32,7 @@ enum class Dialog {
     CopyTo,
     MoveTo,
     Label,
+    Fields,
     Pattern,
     Template,
     Batch,
@@ -50,7 +51,10 @@ struct Browser {
     void check_places();
     Surface screen;
     Images images;
-    unsigned image_policy = 1;
+    int fields(int x, int y, int width, const Entry *entry, View kind, Paint style, int hit);
+    U64 filter_deadline{};
+    bool filtering{};
+    void dismiss();
     Source preview_image;
     bool image_allowed(View file) const;
     List lists[2];

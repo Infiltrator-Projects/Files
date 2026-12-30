@@ -54,6 +54,9 @@ bool load_zone(Presentation &v) {
         if (extent > v.zone.size - pos) return false;
         pos += extent;
         if (h[4] && width == 4) continue;
+        if (width == 8 && pos + 2 <= v.zone.size && v.zone.p[pos] == '\n' &&
+            v.zone.p[v.zone.size - 1] == '\n')
+            v.future = View(reinterpret_cast<char *>(v.zone.p + pos + 1), v.zone.size - pos - 2);
         v.records = h + 44;
         v.indices = v.records + n * width;
         v.offsets = v.indices + n;
@@ -76,6 +79,7 @@ bool load_zone(Presentation &v) {
 }
 } // namespace
 void Presentation::load() {
+    future = {};
     zone.release();
     records = indices = offsets = nullptr;
     explicit_utc = fallback = false;
@@ -113,9 +117,11 @@ bool Presentation::offset(long epoch, long &seconds) const {
         else
             high = middle;
     }
-    // Do not extrapolate an old seasonal rule beyond the last transition.
-    if (count && low == count && types > 1 && epoch > instant(records + (count - 1) * bytes, bytes))
-        return false;
+    // Slim TZif files can rely on the recurrence footer even for contemporary years.
+    if (low == count && (!count || epoch > instant(records + (count - 1) * bytes, bytes))) {
+        if (!future.empty()) return seasonal_offset(future, epoch, seconds);
+        if (count && types > 1) return false;
+    }
     seconds = instant(offsets + (low ? indices[low - 1] : 0) * 6, 4);
     return true;
 }

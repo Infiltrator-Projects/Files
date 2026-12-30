@@ -118,12 +118,62 @@ run_contract() (
     test ! -e spare/alpha
     test -d inputs/alpha
     pass delete
+    mkdir -p invariants/subfolder
+    printf 'retain' >invariants/subfolder/text
+    act rename invariants/subfolder invariants/renamed
+    test ! -e invariants/subfolder
+    grep -qx retain invariants/renamed/text
+    pass folder-rename
+    printf 'payload\n' >invariants/source
+    printf 'rival\n' >out/source
+    refuse move invariants/source out
+    grep -qx payload invariants/source
+    grep -qx rival out/source
+    pass move-collision
+    act move --keep invariants/source out
+    grep -qx payload 'out/source (copy)'
+    test ! -e invariants/source
+    grep -qx rival out/source
+    pass move-keep
+    ln -s 'missing-target' invariants/dangling
+    act copy invariants/dangling out
+    test "$(readlink out/dangling)" = missing-target
+    test -L invariants/dangling
+    pass dangling-link
+    act delete --permanent out/dangling
+    test ! -L out/dangling
+    test -L invariants/dangling
+    pass remove-link
+    printf 'variant' >invariants/one.txt
+    act copy --keep invariants/one.txt out
+    act copy --keep invariants/one.txt out
+    cmp invariants/one.txt 'out/one (copy 2).txt'
+    pass extension-numbering
+    python3 - <<'ATTRS'
+import os
+os.setxattr("invariants/one.txt", "user.files-test", b"binary\0attribute")
+ATTRS
+    act copy invariants/one.txt spare
+    python3 - <<'ATTRS'
+import os
+assert os.getxattr("spare/one.txt", "user.files-test") == b"binary\0attribute"
+ATTRS
+    pass xattr
+    python3 - <<'ARCHIVE'
+import zipfile
+with zipfile.ZipFile("invariants/evil.zip", "w") as z:
+    z.writestr("valid.txt", "must never be published")
+    z.writestr("../escape", "must never be published")
+ARCHIVE
+    refuse extract invariants/evil.zip spare
+    test ! -e spare/evil && test ! -e spare/escape && test ! -e escape || exit 1
+    pass zip-traversal
 )
 run_contract "$root/original" main >"$root/main.log"
 run_contract "$candidate" trial >"$root/trial.log"
 cmp "$root/main.log" "$root/trial.log"
-test "$(wc -l <"$root/main.log")" -eq 26
-echo "Both implementations passed all 26 shared cases"
+test "$(wc -l <"$root/main.log")" -eq 34
+echo "Both implementations passed all 34 shared cases"
 cat "$root/main.log"
 for binary in "$build/files" "$candidate"; do
     printf '%s bytes, %s direct shared libraries, %s\n' "$(stat -c %s "$binary")" "$(readelf -dW "$binary" |awk '/NEEDED/{n++}END{print n+0}')" "$binary"

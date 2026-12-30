@@ -48,14 +48,7 @@ void Browser::draw_list(unsigned side, int left, int width) {
     } else {
         s.bar(left, 5, width, P::Hint);
         s.draw(left + 2, 5, "Name", P::Hint, ctrl('4'));
-        if (p.mode == ViewMode::Details) {
-            if (width > 83) s.draw(left + width - 51, 5, "Type", P::Hint, ctrl('7'));
-            if (width > 58) s.draw(left + width - 40, 5, "Size", P::Hint, ctrl('5'));
-            if (width > 42)
-                s.draw(left + width - 26, 5,
-                       state.options.sort == Order::Created ? "Created" : "Modified", P::Hint,
-                       ctrl('6'));
-        }
+        if (p.mode == ViewMode::Details) fields(left, 5, width, nullptr, {}, P::Hint, 0);
     }
     if (!l.size) {
         auto msg = l.loading          ? "Reading folder..."
@@ -127,24 +120,9 @@ void Browser::draw_list(unsigned side, int left, int width) {
                    : os::link(f)        ? "@ "
                                         : "  ",
                    paint, hit);
-            int tail = p.mode != ViewMode::Details ? 1
-                       : width > 83                ? 52
-                       : width > 58                ? 41
-                       : width > 42                ? 27
-                                                   : 1;
-            s.draw(x + 4, y, name, paint, hit, w - tail - 5);
-            if (p.mode == ViewMode::Details) {
-                auto dim = (selected || e.marked) ? paint : P::Muted;
-                if (width > 83) s.draw(x + w - 51, y, kind, dim, hit, 9);
-                if (width > 58 && os::regular(f))
-                    s.draw(x + w - 40, y, summary(f.st_size), dim, hit, 12);
-                if (width > 42)
-                    s.draw(x + w - 26, y,
-                           state.options.sort == Order::Created
-                               ? (e.birth_known ? presentation.show(e.birth) : Line("Unknown"))
-                               : presentation.show(long(f.st_mtime)),
-                           dim, hit, 24);
-            }
+            auto dim = (selected || e.marked) ? paint : P::Muted;
+            int visible_width = p.mode == ViewMode::Details ? fields(x, y, w, &e, kind, dim, hit) : w;
+            s.draw(x + 4, y, name, paint, hit, visible_width - 5);
         }
     }
 }
@@ -160,7 +138,7 @@ void Browser::draw_dialog() {
                  : min(s.h - 4, confirm                  ? 12
                                 : dialog == Dialog::Menu ? int(action_count) + 5
                                                          : 32);
-    int y = (s.h - h) / 2;
+    int y = (dialog == Dialog::Filter || dialog == Dialog::Search) ? 0 : (s.h - h) / 2;
     for (int i = 0; i < h; i++)
         s.bar(x, y + i, w, i ? P::Panel : P::Bar);
     s.draw(x + 2, y, title, P::Bar, 0, w - 9);

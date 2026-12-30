@@ -17,6 +17,7 @@ constexpr Choice actions_list[] = {
     {ctrl('w') | shift, "Open folder in new window       Ctrl+Shift+W"},
     {meta('h'), "Hash or calculate folder size   Alt+H"},
     {meta('v'), "Verify SHA-256                  Alt+V"},
+    {meta('4'), "Detail columns                  Alt+4"},
     {meta('3'), "Thumbnail policy                Alt+3"},
     {meta('n'), "Create from template            Alt+N"},
     {meta('m'), "Batch rename                    Alt+M"},
@@ -264,7 +265,7 @@ void Browser::input_event(Event event) {
     }
     if (dialog != Dialog::None) {
         if (k == Esc) {
-            dialog = Dialog::None;
+            dismiss();
             return;
         }
         if (dialog == Dialog::Queue && k == DeleteKey && waiting) {
@@ -304,7 +305,7 @@ void Browser::input_event(Event event) {
         }
         if (key == Click) {
             if (hit == Esc) {
-                dialog = Dialog::None;
+                dismiss();
                 return;
             }
             if (hit == Enter)
@@ -370,6 +371,9 @@ void Browser::input_event(Event event) {
             complete();
             return;
         }
+        if ((dialog == Dialog::Filter || dialog == Dialog::Search) &&
+            (k == Back || k == ctrl('u') || k == ctrl('a') || (k >= 32 && k < 256)))
+            filter_deadline = now() + 250;
         if (k == Back) {
             input.backspace();
             return;
@@ -560,7 +564,7 @@ void Browser::input_event(Event event) {
         refresh(true);
         return;
     }
-    if (k == TabKey && tab().split) {
+    if ((k == TabKey || k == (TabKey | shift)) && tab().split) {
         tab().active ^= 1;
         schedule();
         return;
@@ -704,7 +708,8 @@ void Browser::input_event(Event event) {
         return;
     }
     if (k == meta('s')) {
-        prompt(Dialog::Pattern, "Select by pattern", "*");
+        prompt(Dialog::Pattern,
+               "Select   /   *.txt   file:   dir:   >4096   uid:   since:   before:", "*");
         return;
     }
     if (k == meta('r')) {
@@ -719,7 +724,15 @@ void Browser::input_event(Event event) {
         schedule();
         return;
     }
+    if (k == meta('4')) {
+        prompt(Dialog::Fields,
+               "Detail order and widths    /    type size date created mode owner links used",
+               state.fields.config());
+        return;
+    }
     if (k == meta('3')) {
+        auto &image_policy = state.image_policy;
+        schedule();
         image_policy = (image_policy + 1) % 3;
         notice(image_policy == 0   ? "Image thumbnails off"
                : image_policy == 1 ? "Local thumbnails only"
@@ -739,6 +752,31 @@ void Browser::input_event(Event event) {
     }
     if (k == meta('[') || k == meta(']')) {
         state.width = unsigned(max(14, min(44, int(state.width) + (k == meta('[') ? -2 : 2))));
+        schedule();
+        return;
+    }
+    if (k == ctrl(Enter) && l.marked()) {
+        unsigned count = l.marked();
+        if (count > state.limit - state.count) {
+            notice("Not enough free tabs for all selected folders.");
+            return;
+        }
+        Path folders[Workspace::limit];
+        count = 0;
+        for (unsigned i = 0; i < l.size; ++i)
+            if (l.item(i).marked) {
+                Info id{};
+                auto folder_path = l.full(i);
+                if (!folder(l.item(i).id) || os::stat(folder_path, id) || !same(id, l.item(i).id)) {
+                    notice("Select available folders only.");
+                    return;
+                }
+                folders[count++] = folder_path;
+            }
+        save_view();
+        for (unsigned i = 0; i < count; ++i)
+            state.add(folders[i]);
+        refresh(true);
         schedule();
         return;
     }

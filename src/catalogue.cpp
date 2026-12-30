@@ -103,9 +103,9 @@ struct Query {
         case Owner:
             return s.st_uid == bound;
         case Since:
-            return U64(s.st_mtime) >= bound;
+            return long(s.st_mtime) >= 0 && U64(s.st_mtime) >= bound;
         case Before:
-            return U64(s.st_mtime) < bound;
+            return long(s.st_mtime) < 0 || U64(s.st_mtime) < bound;
         case Duplicates:
         case Regular:
             return regular(s) && match(name, needle, sensitive);
@@ -304,6 +304,17 @@ void Catalogue::sort(unsigned *indices, unsigned n, const Options &opts) const {
         indices[n] = save;
         sink(0, n);
     }
+}
+void List::mark_matching(View expression) {
+    Query query(expression, false);
+    unsigned skipped = 0;
+    bool metadata = query.mode == Query::Since || query.mode == Query::Before ||
+                    query.mode == Query::Larger || query.mode == Query::Smaller ||
+                    query.mode == Query::Owner || query.mode == Query::Directory ||
+                    query.mode == Query::Regular || query.mode == Query::Exact;
+    for (unsigned i = 0; i < size; ++i)
+        item(i).marked = metadata ? query.accepts(-1, name(i), item(i).id, skipped)
+                                  : glob(name(i), query.needle, query.sensitive);
 }
 unsigned List::marked() const {
     unsigned n = 0;

@@ -69,6 +69,7 @@ struct List {
     View name(unsigned n) const { return catalogue->name(order[n]); }
     unsigned marked() const;
     void clear();
+    void mark_matching(View input);
     bool select(View raw);
     Path full(unsigned n) const;
     void move(int pos, bool extend);
@@ -97,7 +98,18 @@ struct Tab {
     bool split{};
     Pane &pane() { return panes[active]; }
 };
+struct Columns {
+    struct Field {
+        unsigned kind, width;
+    };
+    Field items[8]{{0, 11}, {1, 14}, {2, 26}};
+    unsigned count = 3;
+    bool read(View config);
+    Line config() const;
+};
 struct Workspace {
+    Columns fields;
+    unsigned image_policy = 1;
     static constexpr unsigned limit = 16;
     Tab tabs[limit];
     unsigned count{}, active{};

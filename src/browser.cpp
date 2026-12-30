@@ -6,9 +6,9 @@
 namespace files {
 using namespace os;
 bool Browser::image_allowed(View file) const {
-    if (!screen.graphical || !image_policy) return false;
+    if (!screen.graphical || !state.image_policy) return false;
     auto volume = volumes.containing(file);
-    return image_policy == 2 || (volume && !volume->remote && !volumes.clipped);
+    return state.image_policy == 2 || (volume && !volume->remote && !volumes.clipped);
 }
 void Browser::check_places() {
     for (unsigned i = 0; i < 7; ++i) {
@@ -176,6 +176,15 @@ void Browser::close_tab() {
 }
 void Browser::poll() {
     if (images.collect()) redraw = true;
+    if (filter_deadline && now() >= filter_deadline) {
+        filter_deadline = 0;
+        if ((dialog == Dialog::Filter || dialog == Dialog::Search) && input.used <= 510) {
+            if (!filtering) save_view();
+            list().start(path(), input, state.options, dialog == Dialog::Search);
+            filtering = true;
+            redraw = true;
+        }
+    }
     if (volumes.changed()) {
         check_places();
         redraw = true;
@@ -238,6 +247,14 @@ void Browser::activate() {
         open_file(false);
     else
         inspect_item(true);
+}
+void Browser::dismiss() {
+    dialog = Dialog::None;
+    filter_deadline = 0;
+    if (filtering) {
+        filtering = false;
+        refresh();
+    }
 }
 void Browser::prompt(Dialog which, View heading, View initial) {
     dialog = which;
@@ -508,6 +525,14 @@ void Browser::complete() {
         notice("Enter a valid value.");
         return;
     }
+    if (which == Dialog::Fields) {
+        if (state.fields.read(input)) {
+            schedule();
+            notice("Detail columns updated.");
+        } else
+            notice("Expected type:11,size:14,date:26 or other field widths from 6 to 48.");
+        return;
+    }
     if (which == Dialog::Tags) {
         Labels labels;
         if (auto rc = labels.edit(work, input))
@@ -592,11 +617,14 @@ void Browser::complete() {
         return;
     }
     if (which == Dialog::Search || which == Dialog::Filter) {
+        filter_deadline = 0;
         if (input.used > 510) {
+            dismiss();
             notice("Shorten the search.");
             return;
         }
-        save_view();
+        if (!filtering) save_view();
+        filtering = false;
         pane().recursive = which == Dialog::Search;
         pane().filter.assign(input);
         refresh();
@@ -612,10 +640,7 @@ void Browser::complete() {
         return;
     }
     if (which == Dialog::Pattern) {
-        auto &l = list();
-        l.clear();
-        for (unsigned i = 0; i < l.size; ++i)
-            l.item(i).marked = glob(l.name(i), input);
+        list().mark_matching(input);
         return;
     }
     if (which == Dialog::Mode) {

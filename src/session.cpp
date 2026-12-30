@@ -173,7 +173,9 @@ bool Workspace::store() const {
                 encode(r, views[i].folder);
                 if (!save(r)) return false;
             }
-        return true;
+        r.reset();
+        r.add("Details\t").number(image_policy).ch('\t').add(fields.config());
+        return save(r);
     };
     bool ok = emit() && dest.sync() &&
               !sys(__NR_renameat, root.n, name.c(), root.n, "workspace-v2") && root.sync();
@@ -243,7 +245,14 @@ bool Workspace::restore() {
             if (!take_number(line, v, 2) || !read_path(line, views[i].folder)) return false;
             views[i].mode = ViewMode(v);
         }
-        if (!raw.empty()) return false;
+        if (!raw.empty()) {
+            line = field(raw, '\n');
+            unsigned policy{};
+            if (field(line) != "Details" || !take_number(line, policy, 2) || !fields.read(line) ||
+                !raw.empty())
+                return false;
+            image_policy = policy;
+        }
         width = w;
         density = density_value;
         single_click = click;

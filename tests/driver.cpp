@@ -38,6 +38,14 @@ int interaction(int argc, char **argv) {
     auto &app = *::new (memory.p) Browser{};
     app.init(argc, argv, 2, false);
     settle(app);
+    long delta = 0;
+    expect(seasonal_offset("AEST-10AEDT,M10.1.0,M4.1.0/3", 1704067200, delta) && delta == 39600,
+           "southern summer");
+    expect(seasonal_offset("AEST-10AEDT,M10.1.0,M4.1.0/3", 1719792000, delta) && delta == 36000,
+           "southern winter");
+    expect(seasonal_offset("EST5EDT,M3.2.0,M11.1.0", 1719792000, delta) && delta == -14400,
+           "northern summer");
+    expect(!seasonal_offset("EST5EDT,M0.2.0,M11.1.0", 1719792000, delta), "invalid zone transition");
     Volumes mounts;
     mounts.parse("8 2 0:90 / /mnt/Office\\040files rw - cifs //server/share rw");
     mounts.parse("9 2 0:97 / /media/test ro shared:22 - fuse.sshfs someone@host:/work rw");
@@ -93,6 +101,20 @@ int interaction(int argc, char **argv) {
     press(ctrl('n'));
     enter(app, "item2");
     expect(app.list().name(1) == "item2", "natural numeric filename order");
+    press(ctrl('f'));
+    app.input_event({'2'});
+    app.filter_deadline = 1;
+    app.poll();
+    settle(app);
+    expect(app.filtering && app.list().size == 1, "incremental filtering");
+    press(Esc);
+    expect(!app.filtering && app.list().size == 3, "cancel incremental filter");
+    press(meta('4'));
+    press(ctrl('u'));
+    enter(app, "owner:13,mode:7,size:12,date:24");
+    expect(app.state.fields.count == 4 && !app.state.fields.read("size:10,size:7"),
+           "fields and duplicate refusal");
+    press(meta('3'));
     press(ctrl('8'));
     expect(app.state.options.sort == Order::Created, "created-time sort");
     press(meta('s'));
@@ -216,7 +238,9 @@ int interaction(int argc, char **argv) {
     expect(other.p, "workspace allocation");
     auto &restored = *::new (other.p) Workspace{};
     expect(restored.restore() && restored.tab().split && restored.tab().active == 1 &&
-               restored.pinned == 1 && restored.pane().history.path() == app.path(),
+               restored.pinned == 1 && restored.pane().history.path() == app.path() &&
+               restored.image_policy == 2 &&
+               restored.fields.config().view() == "owner:13,mode:7,size:12,date:24",
            "session round trip");
     press(TabKey);
     press(ctrl('n'));

@@ -3,7 +3,9 @@
 #include "system.hpp"
 #include <infiltratr/temporal.h>
 namespace files {
+bool seasonal_offset(View rule, long epoch, long &delta);
 struct Presentation {
+    View future;
     InfiltratrTemporalPolicyV3 policy{};
     os::Map zone;
     const Byte *records{}, *indices{}, *offsets{};
