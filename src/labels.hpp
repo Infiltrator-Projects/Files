@@ -24,6 +24,7 @@ struct Labels {
     long load(bool editing = false);
     long edit(const Request &batch, View labels);
     long import(View path);
+    long replace_tsv(View bytes);
     long persist(bool output, int fd = 1);
     long export_file(View path);
     View lookup(View path) const;

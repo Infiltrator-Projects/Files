@@ -9,7 +9,7 @@ struct FormatOption {
 };
 struct FormatRequest {
     FormatOption choice;
-    Path device;
+    Path device, mounted_root;
     Name label;
     U32 major_id{}, minor_id{}, flags{};
     U64 sequence{}, bytes{}, start{};

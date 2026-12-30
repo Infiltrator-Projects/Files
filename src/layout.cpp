@@ -268,9 +268,17 @@ void Browser::paint() {
     if (margin) {
         for (int i = 4; i < s.h - 2; i++) s.bar(0, i, margin, P::Panel);
         s.draw(2, 4, tr("PLACES"), P::Hint);
-        int row = 5;
+        int row = 5 - side_scroll;
+        auto heading_row = [&](View caption) {
+            ++row;
+            if (row >= 5 && row < s.h - 4) s.draw(2, row, caption, P::Hint);
+            ++row;
+        };
         auto place = [&](View label, View target, int hit) {
-            if (row >= s.h - 4) return;
+            if (row < 5 || row >= s.h - 4) {
+                ++row;
+                return;
+            }
             auto style = path() == target ? P::Selected : P::Panel;
             s.bar(1, row, margin - 2, style, hit);
             s.draw(3, row, printable_path(label), style, hit, margin - 5);
@@ -279,12 +287,11 @@ void Browser::paint() {
         for (int i = 0; i < 7; i++)
             if (visible[i]) place(tr(places[i]), special[i], place_hit + i);
         bool heading = false;
-        for (unsigned i = 0; i < volumes.count && row < s.h - 5; i++) {
+        for (unsigned i = 0; i < volumes.count; i++) {
             auto &v = volumes.rows[i];
             if (v.root.view() == "/" || v.root.view() == special[5].view()) continue;
             if (!heading) {
-                s.draw(2, ++row, tr("MOUNTED"), P::Hint);
-                ++row;
+                heading_row(tr("MOUNTED"));
                 heading = true;
             }
             Line label;
@@ -296,22 +303,27 @@ void Browser::paint() {
             label.add(v.label);
             place(label, v.root, volume_hit + int(i));
         }
-        if (state.pinned && row < s.h - 5) {
-            s.draw(2, ++row, tr("BOOKMARKS"), P::Hint);
-            row++;
+        if (state.pinned) {
+            heading_row(tr("BOOKMARKS"));
             for (unsigned i = 0; i < state.pinned; i++)
                 place(!state.labels[i].empty()           ? state.labels[i].view()
                       : state.bookmarks[i].view() == "/" ? tr("Computer")
                                                          : base(state.bookmarks[i]),
                       state.bookmarks[i], pin_hit + int(i));
         }
-        if (state.recents && row < s.h - 5) {
-            s.draw(2, ++row, tr("RECENT"), P::Hint);
-            row++;
+        if (state.recents) {
+            heading_row(tr("RECENT"));
             for (unsigned i = 0; i < state.recents; i++)
                 place(state.recent[i].view() == "/" ? tr("Computer") : base(state.recent[i]),
                       state.recent[i], recent_hit + int(i));
         }
+        side_end = max(0, row + side_scroll - (s.h - 4));
+        if (side_scroll > side_end) {
+            side_scroll = side_end;
+            redraw = true;
+        }
+        if (side_scroll) s.draw(margin - 4, 4, " ^ ", P::Hint, WheelUp);
+        if (side_scroll < side_end) s.draw(margin - 4, s.h - 4, " v ", P::Hint, WheelDown);
     }
     int right = s.w;
     // Paint the selected preview first so a gallery of visible thumbnails

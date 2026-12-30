@@ -322,7 +322,17 @@ int interaction(int argc, char **argv) {
     expect(app.dialog == Dialog::TagImport, "import tag catalogue prompt");
     app.input = exported;
     press(Enter);
+    expect(app.dialog == Dialog::TagReplace, "replace requires explicit confirmation");
+    enter(app, "REPLACE");
     expect(app.status.view() == "Tag catalogue imported.", "TSV import");
+    press(meta('t') | shift);
+    press(ctrl('c'));
+    expect(app.exchange.plain.view().starts_with("File URI\tTag\n"), "copy tags");
+    press(meta('i') | shift);
+    press(ctrl('v'));
+    expect(app.dialog == Dialog::TagReplace, "paste tags confirmation");
+    press(Esc);
+    app.exchange.owned = false;
     press(ctrl('t') | shift);
     expect(app.state.count == 1, "no closed tabs initially");
     press(ctrl('d') | shift);

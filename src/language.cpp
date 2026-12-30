@@ -13,6 +13,14 @@ View language(View category) {
 }
 constexpr InfiltratrI18nEntry english[] = {{"Files", "Files"}};
 constexpr InfiltratrI18nEntry german[] = {
+    {"Type to unmount and erase", "Zum Aushängen und Löschen eingeben"},
+    {"Check for bad blocks    /    0 skip    256 scan",
+     "Defekte Blöcke    /    0 überspringen    256 prüfen"},
+    {"Replace the whole tag catalogue    /    Type REPLACE",
+     "Alle Schlagwörter ersetzen    /    REPLACE eingeben"},
+    {"Import cancelled.", "Import abgebrochen."},
+    {"Export tags to a file instead.", "Schlagwörter als Datei exportieren."},
+    {"Clipboard text unavailable.", "Zwischenablagetext nicht verfügbar."},
     {"Remote tab offline. Press Enter to reconnect.",
      "Entfernter Ordner offline. Zum Verbinden Eingabetaste drücken."},
     {"Format Volume", "Datenträger formatieren"},
@@ -22,8 +30,10 @@ constexpr InfiltratrI18nEntry german[] = {
     {"Tag catalogue imported.", "Schlagwörter importiert."},
     {"Format Volume    /    Enter an unmounted partition",
      "Formatieren    /    Nicht eingehängte Partition eingeben"},
-    {"Export tag catalogue to a new TSV file", "Schlagwörter in neue TSV-Datei exportieren"},
-    {"Import and merge tags from TSV", "Schlagwörter aus TSV zusammenführen"},
+    {"Export tags to a new TSV file    /    Ctrl+C copies TSV",
+     "Neue TSV-Datei schreiben    /    Strg+C kopiert TSV"},
+    {"Import a TSV file    /    Ctrl+V pastes TSV",
+     "TSV-Datei importieren    /    Strg+V fügt TSV ein"},
     {"Select a writable partition with a disk sequence number.",
      "Beschreibbare Partition mit Datenträger-Sequenznummer wählen."},
     {"No usable Common v2 format choices are installed.",

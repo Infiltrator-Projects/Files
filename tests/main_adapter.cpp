@@ -7,9 +7,13 @@
 #include "search_engine.hpp"
 #include "archive_engine.hpp"
 #include <iostream>
+#include <clocale>
 using namespace infiltrator::files;
 namespace fs = std::filesystem;
 int main(int argc, char **argv) {
+    // The real GTK process adopts the desktop character set. The standalone
+    // adapter otherwise starts in ASCII even when LC_ALL is C.UTF-8.
+    if (!std::setlocale(LC_CTYPE, "")) return 65;
     if (argc < 4) return 64;
     auto arg = [&](int n) -> std::string { return n < argc ? argv[n] : ""; };
     auto path = [&](int n) { return fs::absolute(arg(n)).lexically_normal(); };

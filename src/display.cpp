@@ -740,7 +740,7 @@ void Display::sync_exchange() {
     }
     if (c.request) {
         c.request = false;
-        if (!wanted && !fetching) convert(targets);
+        if (!wanted && !fetching) convert(c.text_request ? utf : targets);
     }
 }
 Event Display::selection_event(Byte *p) {

@@ -348,10 +348,22 @@ void Browser::input_event(Event event) {
         return;
     }
     if (key == Received) {
+        if (exchange.text_request) {
+            exchange.text_request = false;
+            if (dialog == Dialog::TagImport) {
+                catalogue_file.reset();
+                prompt(Dialog::TagReplace, "Replace the whole tag catalogue    /    Type REPLACE");
+            }
+            return;
+        }
         receive();
         return;
     }
     if (key == PasteFailed) {
+        if (exchange.text_request) {
+            exchange.text_request = false;
+            notice("Clipboard text unavailable.");
+        }
         if (awaiting_paste) notice("No compatible file list on the desktop clipboard.");
         awaiting_paste = false;
         return;
@@ -407,6 +419,40 @@ void Browser::input_event(Event event) {
     if (dialog != Dialog::None) {
         if (k == Esc) {
             dismiss();
+            return;
+        }
+        if (dialog == Dialog::TagExport && k == ctrl('c')) {
+            Labels labels;
+            Fd fd(sys(__NR_memfd_create, "Files-tags", 1));
+            Info id{};
+            if (!fd || labels.load() || labels.persist(true, fd.n) || !inspect(fd.n, id) ||
+                id.st_size <= 0 || U64(id.st_size) > Exchange::limit ||
+                !pread(fd.n, exchange.plain.data, id.st_size, 0)) {
+                notice("Export tags to a file instead.");
+                return;
+            }
+            exchange.plain.used = id.st_size;
+            exchange.plain.data[id.st_size] = 0;
+            exchange.plain.good = true;
+            exchange.sending_files = false;
+            exchange.owned = true;
+            exchange.publish = exchange.enabled;
+            clipboard.count = 0;
+            dismiss();
+            notice(exchange.enabled ? tr("Copied text to the desktop clipboard.")
+                                    : tr("No desktop clipboard in terminal mode."));
+            return;
+        }
+        if (dialog == Dialog::TagImport && k == ctrl('v')) {
+            if (exchange.owned && !exchange.sending_files && !exchange.plain.empty()) {
+                exchange.received = exchange.plain;
+                catalogue_file.reset();
+                prompt(Dialog::TagReplace, "Replace the whole tag catalogue    /    Type REPLACE");
+            } else if (exchange.enabled) {
+                exchange.text_request = true;
+                exchange.request = true;
+            } else
+                notice("No desktop clipboard in terminal mode.");
             return;
         }
         if (dialog == Dialog::Queue && k == DeleteKey && waiting) {
@@ -467,8 +513,7 @@ void Browser::input_event(Event event) {
             return;
         }
         if (dialog == Dialog::Devices && k == 'f') {
-            prompt(Dialog::FormatDevice, "Format Volume    /    Enter an unmounted partition",
-                   "/dev/");
+            begin_format();
             return;
         }
         if (dialog == Dialog::Devices && (k == 'm' || k == 'u' || k == 'e' || k == 'p')) {
@@ -544,7 +589,16 @@ void Browser::input_event(Event event) {
     }
     auto &l = list();
     auto &p = pane();
+    if ((key == WheelUp || key == WheelDown) && state.sidebar && screen.w >= 85 && event.y >= 4 &&
+        event.x >= 0 && event.x < min(int(state.width), screen.w / 3)) {
+        side_scroll = max(0, min(side_end, side_scroll + (key == WheelUp ? -3 : 3)));
+        return;
+    }
     if (key == Click) {
+        if (hit == WheelDown || hit == WheelUp) {
+            side_scroll = max(0, min(side_end, side_scroll + (hit == WheelUp ? -3 : 3)));
+            return;
+        }
         if (event.button == 3 && hit < row_hit) {
             menu();
             return;
@@ -927,15 +981,16 @@ void Browser::input_event(Event event) {
         return;
     }
     if (k == (meta('j') | shift)) {
-        prompt(Dialog::FormatDevice, "Format Volume    /    Enter an unmounted partition", "/dev/");
+        begin_format();
         return;
     }
     if (k == (meta('t') | shift)) {
-        prompt(Dialog::TagExport, "Export tag catalogue to a new TSV file", "tags.tsv");
+        prompt(Dialog::TagExport, "Export tags to a new TSV file    /    Ctrl+C copies TSV",
+               "tags.tsv");
         return;
     }
     if (k == (meta('i') | shift)) {
-        prompt(Dialog::TagImport, "Import and merge tags from TSV", "tags.tsv");
+        prompt(Dialog::TagImport, "Import a TSV file    /    Ctrl+V pastes TSV", "tags.tsv");
         return;
     }
     if (k == meta('j')) {

@@ -317,12 +317,17 @@ Event Wayland::next(int timeout, Surface &screen) {
     if (clip->request) {
         clip->request = false;
         int pipes[2];
-        if (!device || !selection || (!has_uri && !has_gnome) || sys(__NR_pipe2, pipes, O_CLOEXEC))
+        if (!device || !selection || (!clip->text_request && !has_uri && !has_gnome) ||
+            sys(__NR_pipe2, pipes, O_CLOEXEC))
             return {PasteFailed};
         transfer.reset(pipes[0]);
         Fd sink(pipes[1]);
         if (sys(__NR_fcntl, transfer.n, F_SETFL, O_NONBLOCK) ||
-            !string(selection, 1, has_gnome ? native_mime : file_mime, &sink)) {
+            !string(selection, 1,
+                    clip->text_request ? View("text/plain;charset=utf-8")
+                    : has_gnome        ? native_mime
+                                       : file_mime,
+                    &sink)) {
             transfer.reset();
             return {PasteFailed};
         }

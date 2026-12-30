@@ -236,6 +236,9 @@ long Labels::import(View path) {
     Info id{};
     if (!f) return f.n;
     if (auto rc = read_document(f.n, input, bytes, id)) return rc;
+    return replace_tsv(bytes);
+}
+long Labels::replace_tsv(View bytes) {
     if (auto rc = load(true)) return rc;
     rows = ::new (memory.p) Item[512];
     if (auto rc = parse_tsv(bytes)) return rc;

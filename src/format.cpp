@@ -270,6 +270,20 @@ long FormatRequest::execute(Path &answer, bool interactive) const {
     Module m;
     auto dir = modules();
     if (!m.load(dir.n, choice.module, choice.id.c())) return -EOPNOTSUPP;
+    if (!mounted_root.empty()) {
+        // An automatic unmount is confined to the root selected in this window.
+        // A typed path or a CLI invocation cannot request an unmount.
+        FormatRequest checked;
+        Info mount{}, node{};
+        if (!interactive || mounted_root.view() == "/" || checked.identify(device) ||
+            checked.sequence != sequence || checked.major_id != major_id ||
+            checked.minor_id != minor_id || checked.start != start || checked.bytes != bytes ||
+            os::stat(mounted_root, mount) || !folder(mount) || os::stat(device, node) ||
+            mount.st_dev != node.st_rdev)
+            return -ESTALE;
+        Path reply;
+        if (auto rc = platform_request("unmount", device, reply)) return rc;
+    }
     auto fd = os::open(device, O_RDWR | O_EXCL);
     if (!fd && interactive && (fd.n == -EACCES || fd.n == -EPERM)) {
         if (auto rc = exclusive_partition(device, fd)) return rc;

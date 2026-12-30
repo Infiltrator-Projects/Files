@@ -58,6 +58,7 @@ enum class Dialog {
     Indexed,
     TagExport,
     TagImport,
+    TagReplace,
     FormatDevice,
     FormatChoices,
     FormatVariant,
@@ -170,6 +171,9 @@ struct Browser {
     Channel *channel{};
     long worker{}, notifier{};
     U64 worker_started{}, last_notification{};
+    int side_scroll{}, side_end{};
+    Path catalogue_file;
+    void begin_format();
     FormatList formats;
     FormatRequest formatting;
     void format_step(Dialog which);

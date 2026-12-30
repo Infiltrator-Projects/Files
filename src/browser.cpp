@@ -438,6 +438,7 @@ void Browser::activate() {
 void Browser::dismiss() {
     trash_selection.reset();
     if (dialog == Dialog::Password) password.clear();
+    exchange.text_request = false;
     dialog = Dialog::None;
     filter_deadline = 0;
     if (filtering) {
@@ -853,10 +854,24 @@ void Browser::complete() {
             notice("Expected type:11,size:14,date:26 or other field widths from 6 to 48.");
         return;
     }
-    if (which == Dialog::TagExport || which == Dialog::TagImport) {
+    if (which == Dialog::TagImport) {
+        catalogue_file = argument(path(), input, true);
+        if (catalogue_file.empty()) {
+            notice("Enter a valid value.");
+            return;
+        }
+        prompt(Dialog::TagReplace, "Replace the whole tag catalogue    /    Type REPLACE");
+        return;
+    }
+    if (which == Dialog::TagExport || which == Dialog::TagReplace) {
+        if (which == Dialog::TagReplace && input.view() != "REPLACE") {
+            notice("Import cancelled.");
+            return;
+        }
         Labels labels;
-        auto dest = argument(path(), input, true);
-        auto rc = which == Dialog::TagExport ? labels.export_file(dest) : labels.import(dest);
+        auto rc = which == Dialog::TagExport ? labels.export_file(argument(path(), input, true))
+                  : catalogue_file.empty()   ? labels.replace_tsv(exchange.received)
+                                             : labels.import(catalogue_file);
         if (rc)
             notice(describe(rc));
         else {

@@ -107,7 +107,8 @@ struct Surface {
 struct Exchange {
     static constexpr unsigned limit = 256 * 1024;
     Text<limit + 1> plain, paths, gnome, received;
-    bool enabled{}, owned{}, publish{}, request{}, sending_files{}, release{}, allow_drop{};
+    bool text_request{}, enabled{}, owned{}, publish{}, request{}, sending_files{}, release{},
+        allow_drop{};
 };
 class Display {
     Wayland wayland;

@@ -2,6 +2,20 @@
 #include "browser.hpp"
 #include <infiltratr/filesystem_format_choices_v2.h>
 namespace files {
+void Browser::begin_format() {
+    if (worker || waiting) {
+        notice("Finish active operations first.");
+        return;
+    }
+    auto volume = volumes.containing(path());
+    if (volume && !volume->remote && !volume->portable && path() == volume->root.view() &&
+        path() != "/" && leaf(volume->node)) {
+        input.assign("/dev/").add(volume->node);
+        format_step(Dialog::FormatDevice);
+        return;
+    }
+    prompt(Dialog::FormatDevice, "Format Volume    /    Enter an unmounted partition", "/dev/");
+}
 void Browser::format_step(Dialog which) {
     dialog = Dialog::None;
     if (worker || waiting) {
@@ -13,6 +27,11 @@ void Browser::format_step(Dialog which) {
         if (formatting.identify(input)) {
             notice("Select a writable partition with a disk sequence number.");
             return;
+        }
+        auto volume = volumes.containing(path());
+        if (volume && !volume->remote && !volume->portable && path() == volume->root.view() &&
+            path() != "/" && base(input) == volume->node.view()) {
+            formatting.mounted_root.assign(path());
         }
         auto rc = formats.scan();
         if (rc || !formats.count) {
@@ -68,8 +87,13 @@ void Browser::format_step(Dialog which) {
         }
     }
     if (which <= Dialog::FormatVariant && formatting.choice.supported) {
-        prompt(Dialog::FormatFlags, "Format flags    /    0 for defaults, supported mask", "0");
-        title.ch(' ').number(formatting.choice.supported);
+        if (formatting.choice.supported == IFS_FS_FORMAT_SCAN_BAD_UNITS)
+            prompt(Dialog::FormatFlags, "Check for bad blocks    /    0 skip    256 scan", "0");
+        else {
+            prompt(Dialog::FormatFlags, "Format flags    /    0 for defaults, supported mask", "0");
+            title.ch(' ').number(formatting.choice.supported);
+        }
+        anchor = 0;
         return;
     }
     if (which < Dialog::FormatLabel &&
@@ -87,7 +111,10 @@ void Browser::format_step(Dialog which) {
     Path confirmation("ERASE ");
     confirmation.add(base(formatting.device));
     if (which != Dialog::FormatConfirm) {
-        prompt(Dialog::FormatConfirm, "Type to erase");
+        if (formatting.mounted_root.empty())
+            prompt(Dialog::FormatConfirm, "Type to erase");
+        else
+            prompt(Dialog::FormatConfirm, "Type to unmount and erase");
         title.add("    ")
             .add(confirmation)
             .add("    ")
