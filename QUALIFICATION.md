@@ -8,7 +8,7 @@ The rewrite implements the fifteen items below. Retain the release while broader
 
 | Area | Implementation and reproducible evidence |
 | --- | --- |
-| 1. Format Volume | [Device tests](tests/format.sh) exercise the [Common v2 host](src/format.cpp) on a disposable 2 GB loop partition. They test an exclusive UDisks2 descriptor, stale identities, invalid choices, mounted targets, cancellation and confirmed formats. With both first-party FAT32 and EXT2 installed, the test selects EXT2, checks the label independently and mounts the result in Linux. |
+| 1. Format Volume | [Device tests](tests/format.sh) exercise the [Common v2 host](src/format.cpp) on two disposable 2 GB loop partitions. They test an exclusive UDisks2 descriptor, stale identities, invalid choices, mounted targets, cancellation and confirmed formats. With both first-party FAT32 and EXT2 installed, the test selects EXT2 on both a blank partition and one previously formatted as FAT32. [Automatic detection on reused media](#format-volume-on-reused-media) remains unresolved. |
 | 2. Bookmarks | Up to 128 entries with labels, identity checks, scrolling, reordering and a context menu. [Display tests](tests/display.sh) save a bookmark from a secondary window and check the primary workspace after that window closes. |
 | 3. Folder views | Up to 128 per-folder modes. When full, a new mode applies to the current pane without evicting earlier preferences. [Migration](src/legacy.cpp) reads the main bookmark, view and appearance files independently of session availability. |
 | 4. Archive member size | The 1 GB per-file boundary is exercised on real data and the metadata check rejects an entry one byte over it. |
@@ -24,7 +24,13 @@ The rewrite implements the fifteen items below. Retain the release while broader
 | 14. Tab transfer | The X11 test moves a live tab back by pointer and navigates its saved history. The [Wayland test](tests/wayland-drag.sh) uses a nested Sway compositor with Xwayland disabled. It checks that dragging over the other window leaves both windows open until release. Creating folders before and after Back checks the transferred tab and history. Simulated offers separately check leaving a window without dropping. |
 | 15. New window | Ctrl+N creates a window at the current location. Ctrl+Alt+N creates an empty file. The [interaction suite](tests/driver.cpp) checks the routing. |
 
-The [format test in run 52801616381](https://github.com/Infiltrator-Projects/Files/actions/runs/52801616381/job/163440260062) confirms the FAT32-to-EXT2 transition. The [comparison in run 52800961553](https://github.com/Infiltrator-Projects/Files/actions/runs/52800961553/job/163438035379) records the first full capacity test. Its separate storage job exposed stale FAT identification data after conversion, which the following revision corrected. These job links identify individual results. The latest workflow supplies the combined verdict.
+## Format Volume on reused media
+
+[Filesystem-EXT2 issue 7](https://github.com/Infiltrator-Projects/Filesystem-EXT2/issues/7) tracks a conflict between boot area preservation and automatic detection. The [pinned EXT2 formatter](https://github.com/Infiltrator-Projects/Filesystem-EXT2/blob/98c1a2cd8a5f4311be50537863726b340d50bf3b/cpp20/format.hpp#L124) preserves the first 1,024 bytes. On a former FAT32 volume, that area can still identify the old filesystem. A direct Common v2 reproduction without Files found both signatures. EXT2 probe, read-only mount, provider check and independent e2fsck passed, while unfiltered blkid returned no type or label. The blank control identified correctly.
+
+The [original test](https://github.com/Infiltrator-Projects/Files/actions/runs/52800961553/job/163438035302) exposed the problem. The [later passing run](https://github.com/Infiltrator-Projects/Files/actions/runs/52801616381/job/163440260062) included a Files workaround that edited the first sector. It cannot establish independent provider compatibility. The workaround has been removed.
+
+The [regression test](tests/format.sh) compares the complete preserved area before and after both formats. It requires independent checks of the EXT2 type and label, filesystem consistency and an explicit read-only Linux mount. Unfiltered detection must succeed on the blank control. Only the documented pair of competing signatures on the reused partition can produce a warning. That warning records a failed automatic detection, which remains a release limitation.
 
 ## Scope of the original specification
 
