@@ -101,7 +101,8 @@ bool codes(unsigned kind, Bits &bits, Code &literals, Code &distances) {
     }
     return lengths[256] && literals.init(lengths, lit) && distances.init(lengths + lit, dist);
 }
-bool inflate(Bits bits, Byte *out, size_t capacity, Channel &progress, size_t *actual = nullptr) {
+bool inflate(Bits bits, Byte *out, size_t capacity, const Channel &progress,
+             size_t *actual = nullptr) {
     size_t used = 0;
     bool last = false;
     while (!last && bits.good) {
@@ -487,7 +488,8 @@ long unpack_zip(Map &m, int root, Text<32768> *listing, Channel &channel, Select
             return -EBADMSG;
         unsigned attrs = (u32(c + 38) >> 16) & 0170000;
         if (!safe(name) || (attrs && attrs != 0100000 && attrs != 0040000) ||
-            (method != 0 && method != 8 && method != 12 && method != 14 && method != 93) ||
+            (method != 0 && method != 8 && method != 12 && method != 14 && method != 20 &&
+             method != 93 && method != 95) ||
             (name.ends_with('/') && length) || length > max_file ||
             (total += length) > max_archive || local + 30 > start)
             return -EBADMSG;
@@ -515,10 +517,10 @@ long unpack_zip(Map &m, int root, Text<32768> *listing, Channel &channel, Select
             bool valid;
             if (method == 8)
                 valid = inflate({bytes, size_t(packed)}, decoded.p, size_t(length), channel);
-            else if (method == 12 || method == 93) {
+            else if (method == 12 || method == 20 || method == 93 || method == 95) {
                 size_t produced{};
-                valid = (method == 12 ? unpack_bzip : unpack_zstd)(bytes, packed, decoded.p, length,
-                                                                   produced, channel) &&
+                auto decode = method == 12 ? unpack_bzip : method == 95 ? unpack_xz : unpack_zstd;
+                valid = decode(bytes, packed, decoded.p, length, produced, channel) &&
                         produced == length;
             } else
                 valid = unpack_zip_lzma(bytes, packed, decoded.p, length, bool(flags & 2), channel);
@@ -907,6 +909,10 @@ long archive_list(const Source &source, Channel &channel, Text<32768> &dest) {
 } // namespace files
 namespace files {
 U32 crc32_bytes(const Byte *bytes, size_t n) { return checksum(bytes, n); }
+bool unpack_deflate(const Byte *input, size_t size, Byte *output, size_t length,
+                    const Channel &job) {
+    return inflate({input, size}, output, length, job);
+}
 bool inflate_zlib(const Byte *bytes, size_t n, Byte *out, size_t total) {
     if (n < 6 || (bytes[0] & 15) != 8 || (bytes[0] >> 4) > 7 || (bytes[1] & 32) ||
         ((unsigned(bytes[0]) << 8) + bytes[1]) % 31)

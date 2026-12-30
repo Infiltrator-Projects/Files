@@ -57,18 +57,24 @@ struct Block {
     unsigned codec{}, props{}, streams{};
     const Byte *properties{};
     Digest digest{}, wire{};
+    StreamFilter filters[3]{};
+    unsigned filter_count{};
     bool decode(const Byte *input, os::Map &out, const Channel &job) const {
         const auto *p = input + start;
         if (!wire.check(p, packed) || !out.get(expanded + 1)) return false;
         if (!codec) {
             if (packed != expanded) return false;
             __builtin_memcpy(out.p, p, packed);
+        } else if (codec == 0x040108) {
+            if (!unpack_deflate(p, packed, out.p, expanded, job)) return false;
         } else if (codec == 0x040202) {
             size_t used{};
             if (!unpack_bzip(p, packed, out.p, expanded, used, job) || used != expanded)
                 return false;
         } else if (!unpack_raw_lzma(p, packed, out.p, expanded, properties, props, job))
             return false;
+        for (unsigned i = 0; i < filter_count; ++i)
+            if (!filters[i].apply(out.p, expanded, job)) return false;
         return digest.check(out.p, expanded);
     }
 };
@@ -118,8 +124,10 @@ struct Reader {
         if (tag || r.byte() != 7 || r.byte() != 11 || r.integer() != count || r.byte() != 0)
             return false;
         for (unsigned i = 0; i < count; ++i) {
-            if (r.integer() != 1) return false;
+            auto coders = r.integer();
+            if (coders < 1 || coders > 4) return false;
             auto &block = blocks[i];
+            block.filter_count = coders - 1;
             unsigned flags = r.byte(), width = flags & 15;
             if ((flags & 0xd0) || !width || width > 4) return false;
             for (unsigned j = 0; j < width; ++j) block.codec = (block.codec << 8) | r.byte();
@@ -131,8 +139,53 @@ struct Reader {
             }
             if (!r.ok || !((block.codec == 0x21 && block.props == 1) ||
                            (block.codec == 0x30101 && block.props == 5) ||
-                           (!block.props && (!block.codec || block.codec == 0x040202))))
+                           (!block.props &&
+                            (!block.codec || block.codec == 0x040202 || block.codec == 0x040108))))
                 return false;
+            for (unsigned j = 0; j < block.filter_count; ++j) {
+                unsigned code = 0;
+                flags = r.byte();
+                width = flags & 15;
+                if ((flags & 0xd0) || !width || width > 4) return false;
+                for (unsigned k = 0; k < width; ++k) code = (code << 8) | r.byte();
+                auto size = flags & 32 ? r.integer() : 0;
+                if (size > 4) return false;
+                auto data = r.take(size);
+                switch (code) {
+                case 0x03030103:
+                    code = 4;
+                    break;
+                case 0x03030205:
+                    code = 5;
+                    break;
+                case 0x03030401:
+                    code = 6;
+                    break;
+                case 0x03030501:
+                    code = 7;
+                    break;
+                case 0x03030701:
+                    code = 8;
+                    break;
+                case 0x03030805:
+                    code = 9;
+                    break;
+                case 3:
+                case 10:
+                    break;
+                default:
+                    return false;
+                }
+                if (!r.ok || !block.filters[j].configure(code, data, size)) return false;
+            }
+            // Each filter must consume only the preceding coder's single output.
+            unsigned seen = 0;
+            for (unsigned j = 0; j < block.filter_count; ++j) {
+                auto in = r.integer(), out = r.integer();
+                if (out >= block.filter_count || in != out + 1 || (seen & (1u << out)))
+                    return false;
+                seen |= 1u << out;
+            }
         }
         if (r.byte() != 12) return false;
         auto bound = metadata ? size_t(16) << 20 : max_expanded;
@@ -141,6 +194,8 @@ struct Reader {
             if (!r.ok || n > bound - expanded) return false;
             expanded += n;
             blocks[i].expanded = n;
+            for (unsigned j = 0; j < blocks[i].filter_count; ++j)
+                if (r.integer() != n || !r.ok) return false;
         }
         tag = r.byte();
         if (tag == 10) {

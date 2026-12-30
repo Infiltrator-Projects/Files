@@ -13,7 +13,7 @@ The rewrite implements the fifteen items below. Retain the release while broader
 | 3. Folder views | Up to 128 per-folder modes. When full, a new mode applies to the current pane without evicting earlier preferences. [Migration](src/legacy.cpp) reads the main bookmark, view and appearance files independently of session availability. |
 | 4. Archive member size | The 1 GB per-file boundary is exercised on real data and the metadata check rejects an entry one byte over it. |
 | 5. Total expansion | [Capacity tests](tests/archive_capacity.py) extract the full 8 GB in eight files with both engines and check every byte. [The boundary cases](tests/extended_archives.py) also check rejection above the total. The 50,000-entry limit is unchanged. |
-| 6. Archive readers | Native 7z and Zstandard processing complements the existing readers. [Twelve additional comparisons](tests/extended_archives.py) include solid and non-solid archives, Unicode, compressed headers and concatenated Zstandard frames. Arbitrary optional libarchive filters and encrypted 7z remain outside this set. |
+| 6. Archive readers | Native 7z and Zstandard processing complements the existing readers. [Thirty additional comparisons](tests/extended_archives.py) include solid and non-solid archives, Unicode, compressed headers, XZ inside ZIP, 7z with DEFLATE, delta and architecture-specific filters and concatenated Zstandard frames. Arbitrary optional libarchive filters and encrypted 7z remain outside this set. |
 | 7. Clipboard | [X11](tests/display.sh) and [Wayland](tests/driver.cpp) test 256 KB transfers. The Wayland transport handles backpressure and early closure. |
 | 8. Remote sessions | [Import tests](tests/driver.cpp) exercise mixed local and remote tab histories and reject embedded credentials. SMB, SFTP and secure WebDAV locations can be restored offline. Reconnection is explicit. |
 | 9. Window geometry | The workspace records size and maximisation. Model tests check import and persistence. X11 tests reopen the actual application to verify the restored dimensions. |
@@ -45,13 +45,13 @@ The remaining 67 rows comprise 30 deferred InfiltratorFS items, 21 responsibilit
 
 ## What the comparison proves
 
-[The comparison script](tests/compare.sh) builds a [test adapter](tests/main_adapter.cpp) against the unchanged original core. It runs the adapter and the rewrite executable in separate temporary homes, using equivalent inputs, assertions and expected refusals. Both passed **59 shared cases**. The 34 operations, 13 [original archive comparisons](tests/archives.py) and 12 [additional archive cases](tests/extended_archives.py) are counted separately. The 257 MB and 8 GB data checks are additional. The adapter only exposes original engine calls to the harness. It never enters the trial package.
+[The comparison script](tests/compare.sh) builds a [test adapter](tests/main_adapter.cpp) against the unchanged original core. It runs the adapter and the rewrite executable in separate temporary homes, using equivalent inputs, assertions and expected refusals. The suite covers **77 shared cases**. The 34 operations, 13 [original archive comparisons](tests/archives.py) and 30 [additional archive cases](tests/extended_archives.py) are counted separately. The 257 MB and 8 GB data checks are additional. The adapter only exposes original engine calls to the harness. It never enters the trial package.
 
 The shared checks cover directory and file creation, UTF-8 names, rename and collision handling, links, permission changes and refusal cases, sparse allocation, name and content search, tree transfers, descendant rejection, keep/skip/replace decisions, move, archive creation and extraction, permanent deletion, binary extended attributes and ZIP traversal. The first archive group checks five TAR cases and eight ZIP combinations, including forced 64-bit records on small files. The capacity group uses actual full-size files. The script checks actual extracted bytes and filesystem state. The original tree also passed **25 of 25 original CTest tests** against its own build. Neither result establishes graphical equivalence.
 
 ## Twelve-trial comparison
 
-[Run 52802384413](https://github.com/Infiltrator-Projects/Files/actions/runs/52802384413/job/163442900510) measured the complete set of operations before the Wayland drop-event correction. Times include process startup. Each paired trial used the same files for both programs. The desktop figures use the separate X11 startup test.
+[Run 52802384413](https://github.com/Infiltrator-Projects/Files/actions/runs/52802384413/job/163442900510) measured the complete set of operations before the Wayland drop-event correction and the additional archive filters. Times include process startup. Each paired trial used the same files for both programs. The desktop figures use the separate X11 startup test.
 
 | Measurement | Main | Rewrite | Faster rewrite trials |
 | --- | ---: | ---: | ---: |

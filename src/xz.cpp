@@ -3,7 +3,7 @@
 
 namespace files {
 namespace {
-// XZ single-stream reader for the LZMA2 filter. Read the checked index
+// XZ blocks use LZMA2 with up to three preprocessing filters. Read the index
 // first so each block gets exact input and output bounds before decoding.
 struct Input {
     const Byte *data;
@@ -306,16 +306,27 @@ bool read_block(const Byte *data, size_t size, unsigned check, Byte *out, size_t
     const size_t packed = size - header - check;
     Input fields{data + 1, header - 5};
     unsigned flags = fields.get();
-    if ((flags & 63) || ((flags & 64) && fields.number() != packed) ||
-        ((flags & 128) && fields.number() != length) || fields.number() != 33 ||
-        fields.number() != 1)
+    if ((flags & 60) || ((flags & 64) && fields.number() != packed) ||
+        ((flags & 128) && fields.number() != length))
         return false;
+    StreamFilter filters[3]{};
+    unsigned count = flags & 3;
+    for (unsigned i = 0; i < count; ++i) {
+        auto id = fields.number(), n = fields.number();
+        if (!fields.good || n > fields.left || !filters[i].configure(id, fields.data, n))
+            return false;
+        fields.data += n;
+        fields.left -= n;
+    }
+    if (fields.number() != 33 || fields.number() != 1) return false;
     unsigned property = fields.get();
     if (property > 40 || !fields.padding()) return false;
     size_t bound =
         property == 40 ? size_t(0xffffffffu) : size_t(2 + (property & 1)) << (11 + property / 2);
     Dictionary decoder(out, length, bound, channel);
     if (!decoder.decode({data + header, packed})) return false;
+    while (count)
+        if (!filters[--count].apply(out, length, channel)) return false;
     const Byte *trailer = data + header + packed;
     for (size_t padding = (4 - (packed & 3)) & 3; padding; --padding)
         if (*trailer++) return false;
