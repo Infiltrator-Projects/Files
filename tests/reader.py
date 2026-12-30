@@ -39,14 +39,7 @@ with tempfile.TemporaryDirectory() as temp:
         return "\n".join(s for s in log.read_text(errors="replace").lower().splitlines()
                          if "speak message" in s or "speech output" in s or "braille line" in s)
 
-    # Keep Python diagnostics in the fixture when a reader stalls during
-    # a synchronous accessibility query. The installed launcher runs unchanged.
-    launch = ["/usr/bin/orca"]
-    if b"python" in Path(launch[0]).open("rb").readline():
-        launch = [sys.executable, "-u", "-c", "import runpy,faulthandler; "
-                  "faulthandler.dump_traceback_later(10); "
-                  "runpy.run_path('/usr/bin/orca',run_name='__main__')"]
-    reader = subprocess.Popen([*launch, "--debug", "--debug-file="+str(log)], env=env,
+    reader = subprocess.Popen(["orca", "--debug", "--debug-file="+str(log)], env=env,
                               stdout=err.open("wb"), stderr=subprocess.STDOUT)
     p = None
     try:

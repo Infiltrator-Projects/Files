@@ -74,4 +74,38 @@ album=${small%/*}
 cmp "$small" /tmp/import/picture.txt
 echo "Passed virtual MTP phone enumeration and import"
 interrupt phone "$album/capture.bin" /tmp/import rchar
+# Use separate, blank, removable devices with distinct sizes. The system
+# bus, udev and UDisks2 all live inside the test guest.
+export PATH=/usr/bin:/bin
+export XDG_STATE_HOME=/tmp/drives
+mkdir -p /run/udev /run/dbus /var/lib/dbus /etc/dbus-1/system.d /tmp/drives
+tr -d - </proc/sys/kernel/random/uuid >/etc/machine-id
+ln -s /etc/machine-id /var/lib/dbus/machine-id
+dbus-daemon --system --fork
+systemd-udevd --daemon
+udevadm trigger --action=add
+udevadm settle --timeout=10
+echo "ADD BLANK USB DISKS"
+sleep 4
+udevadm settle --timeout=10
+udisksd >/tmp/udisks.log 2>&1 &
+sleep 3
+cat /tmp/udisks.log
+udisksctl status
+for device in /sys/block/sd*; do
+    if [ "$(cat "$device/removable")" != 1 ]; then continue; fi
+    case "$(cat "$device/size")" in
+        16384) ejector=/dev/${device##*/};;
+        24576) power=/dev/${device##*/};;
+    esac
+done
+test -b "$ejector" && test -b "$power"
+/files --eject "$ejector"
+sleep 1
+test ! -e "$ejector" || test "$(cat /sys/block/${ejector##*/}/size)" = 0
+echo "Passed real UDisks2 eject on virtual USB media"
+/files --power-off "$power"
+sleep 1
+test ! -e "$power"
+echo "Passed real UDisks2 power-off and removal from the guest USB bus"
 echo "USB TESTS PASSED"

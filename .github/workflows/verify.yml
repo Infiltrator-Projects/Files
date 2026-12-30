@@ -71,7 +71,7 @@ jobs:
       - name: Exercise hot removal and MTP inside a disposable virtual machine
         run: |
           sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends qemu-system-x86 busybox-static jmtpfs kmod cpio zstd
+          sudo apt-get install -y --no-install-recommends qemu-system-x86 busybox-static jmtpfs kmod cpio zstd udisks2 udev eject dbus-bin
           timeout --kill-after=12s 280s bash tests/usb.sh build/portable/files
   time-resources:
     if: github.event_name == 'push'

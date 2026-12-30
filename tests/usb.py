@@ -17,6 +17,8 @@ args = ["qemu-system-x86_64", "-no-user-config", "-nodefaults", "-no-reboot",
 for name in ("source", "target"):
     args.extend(["-drive", f"file={name}.img,format=raw,if=none,id={name}disk",
                  "-device", f"usb-storage,id={name},drive={name}disk,bus=controller.0,removable=on"])
+for name in ("eject", "power"):
+    args.extend(["-drive", f"file={name}.img,format=raw,if=none,id={name}disk"])
 requested = set()
 complete = False
 vm = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -44,6 +46,10 @@ try:
         for data in vm.stdout:
             line = data.decode(errors="replace").strip()
             print(line[:320])
+            if line == "ADD BLANK USB DISKS":
+                for name in ("eject", "power"):
+                    command("device_add", driver="usb-storage", bus="controller.0", id=name,
+                            drive=name+"disk", serial="Files"+name, removable=True)
             if line.startswith("REMOVE "):
                 name = line[7:]
                 assert name in ("phone", "source", "target") and name not in requested
