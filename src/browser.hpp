@@ -26,6 +26,7 @@ enum class Dialog {
     Queue,
     Retry,
     Preview,
+    Devices,
     Help,
     Info,
     Menu,
@@ -52,7 +53,7 @@ struct Browser {
     Surface screen;
     Images images;
     int fields(int x, int y, int width, const Entry *entry, View kind, Paint style, int hit);
-    U64 filter_deadline{};
+    U64 filter_deadline{}, devices_due{};
     bool filtering{}, inline_editor{};
     void dismiss();
     Source preview_image;

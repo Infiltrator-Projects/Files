@@ -11,5 +11,20 @@ mkdir -p "$XDG_CONFIG_HOME" "$XDG_DATA_HOME/applications"
 printf '[Default Applications]\ntext/plain=fixture.desktop;\n' >"$XDG_CONFIG_HOME/mimeapps.list"
 printf '[Desktop Entry]\nType=Application\nExec=/usr/bin/true %%f\n' >"$XDG_DATA_HOME/applications/fixture.desktop"
 printf sample >inspect.txt
+mkdir -p devices/usb0/usb0p1 devices/fixed devices/empty aliases
+ln -s usb0/usb0p1 devices/usb0p1
+for node in usb0 usb0p1 fixed empty; do
+    echo 2048 >"devices/$node/size"
+    echo 0 >"devices/$node/ro"
+    echo "8:33" >"devices/$node/dev"
+done
+echo "8:32" >devices/usb0/dev
+echo 1 >devices/usb0/removable
+echo 1 >devices/usb0p1/partition
+echo 1 >devices/usb0p1/ro
+echo 0 >devices/fixed/removable
+echo 1 >devices/empty/removable
+echo 0 >devices/empty/size
+ln -s ../../usb0p1 'aliases/OUR\x20FILES'
 TERMINAL=/usr/bin/pwd "$driver" --qualify "$root/source" | tee terminal.log
 grep -Fxq "$root/source" terminal.log

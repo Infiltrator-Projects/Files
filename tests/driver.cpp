@@ -70,6 +70,23 @@ int interaction(int argc, char **argv) {
                mounts.local("smb://server/shares").empty(),
            "no credentials or traversal");
     auto cwd = os::cwd();
+    {
+        Text<32768> devices;
+        auto attrs = join(cwd, "devices");
+        auto aliases = join(cwd, "aliases");
+        expect(mounts.report_devices(devices, attrs, aliases) && match(devices, "usb0p1") &&
+                   match(devices, "read only") && match(devices, "OUR FILES") &&
+                   match(devices, "1048576 bytes") && !match(devices, "empty") &&
+                   !match(devices, "fixed") && match(devices, "No matching mount"),
+               "detect only present removable media");
+        mounts.parse("10 2 8:33 / /media/usb ro - vfat /dev/usb0p1 ro");
+        mounts.label_volumes(aliases);
+        expect(mounts.count == 3 && mounts.rows[2].named &&
+                   mounts.rows[2].label.view() == "OUR FILES" &&
+                   mounts.report_devices(devices, attrs, aliases) &&
+                   match(devices, "Mounted at /media/usb"),
+               "match mounted media by device number and label");
+    }
     auto location = join(cwd, "source");
     Applications apps;
     Source preview;

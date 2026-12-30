@@ -177,6 +177,16 @@ void Browser::close_tab() {
 }
 void Browser::poll() {
     if (images.collect()) redraw = true;
+    if (dialog == Dialog::Devices && now() >= devices_due) {
+        volumes.scan();
+        Text<32768> next;
+        volumes.report_devices(next);
+        if (body.view() != next.view()) {
+            body = next;
+            redraw = true;
+        }
+        devices_due = now() + 2500;
+    }
     if (filter_deadline && now() >= filter_deadline) {
         filter_deadline = 0;
         if ((dialog == Dialog::Filter || dialog == Dialog::Search) && input.used <= 510) {

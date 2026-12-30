@@ -23,6 +23,7 @@ constexpr Choice actions_list[] = {
     {meta('4'), "Detail columns                  Alt+4"},
     {meta('5'), "Folder opening behaviour        Alt+5"},
     {meta('p'), "Toggle preview pane             Alt+P"},
+    {meta('j'), "Inspect removable media         Alt+J"},
     {ctrl('9'), "Gallery                         Ctrl+9"},
     {meta('3'), "Thumbnail policy                Alt+3"},
     {meta('n'), "Create from template            Alt+N"},
@@ -152,6 +153,7 @@ void Browser::inspect_item(bool preview) {
         body.add("\nCreated        ")
             .add(row.birth_known ? presentation.show(row.birth, true).view() : View("Unknown"));
         if (auto v = volumes.containing(target)) {
+            if (v->named) body.add("\nVolume label   ").add(printable_path(v->label));
             body.add("\nMounted at     ")
                 .add(v->root)
                 .add("\nFilesystem     ")
@@ -178,9 +180,7 @@ void Browser::inspect_item(bool preview) {
         }
         return;
     }
-    if (image_allowed(target) &&
-        (target.view().ends_with(".png") || target.view().ends_with(".bmp") ||
-         target.view().ends_with(".PNG") || target.view().ends_with(".BMP"))) {
+    if (image_allowed(target) && image_name(target)) {
         preview_image = {target, id};
         body.assign("Preparing image...");
         return;
@@ -325,12 +325,13 @@ void Browser::input_event(Event event) {
             inspect_item(true);
             return;
         }
-        if (k == ctrl('c') && (dialog == Dialog::Info || dialog == Dialog::Preview)) {
+        if (k == ctrl('c') &&
+            (dialog == Dialog::Info || dialog == Dialog::Devices || dialog == Dialog::Preview)) {
             publish(3);
             return;
         }
         if (dialog == Dialog::Retry || dialog == Dialog::Queue || dialog == Dialog::Help ||
-            dialog == Dialog::Info || dialog == Dialog::Preview) {
+            dialog == Dialog::Info || dialog == Dialog::Devices || dialog == Dialog::Preview) {
             if (k == Down || k == WheelDown || k == PgDown)
                 scroll += k == PgDown ? 10 : 2;
             else if (k == Up || k == WheelUp || k == PgUp)
@@ -745,6 +746,11 @@ void Browser::input_event(Event event) {
         state.single_click = !state.single_click;
         notice(state.single_click ? "Single click enabled" : "Double click enabled");
         schedule();
+        return;
+    }
+    if (k == meta('j')) {
+        show(Dialog::Devices, "Removable media    /    Automatic refresh", {});
+        devices_due = 0;
         return;
     }
     if (k == meta('5')) {

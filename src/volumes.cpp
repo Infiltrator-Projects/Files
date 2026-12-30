@@ -78,6 +78,8 @@ void Volumes::parse(View line) {
     r = {};
     r.root = path;
     r.type.assign(kind);
+    r.device.assign(dev);
+    if (source.view().starts_with("/dev/")) r.node.assign(base(source));
     r.remote = network;
     r.read_only = flag(options, "ro") || flag(word(), "ro");
     r.removable = portable || (!network && removable(dev));
@@ -125,6 +127,7 @@ bool Volumes::scan() {
         }
     }
     if (got < 0 || line.used) clipped = true;
+    label_volumes();
     return count != 0;
 }
 bool Volumes::changed() {

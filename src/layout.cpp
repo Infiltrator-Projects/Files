@@ -31,7 +31,7 @@ View type_name(const os::Info &f, View name) {
     if (!os::regular(f)) return "Special";
     if (name.ends_with(".zip")) return "ZIP";
     if (name.ends_with(".pdf")) return "PDF";
-    if (name.ends_with(".jpg") || name.ends_with(".png") || name.ends_with(".bmp")) return "Image";
+    if (image_name(name)) return "Image";
     if (name.ends_with(".cpp") || name.ends_with(".hpp") || name.ends_with(".c")) return "Source";
     if (name.ends_with(".txt") || name.ends_with(".md")) return "Text";
     return "File";
@@ -287,7 +287,7 @@ void Browser::paint() {
                 label.add("Net ");
             else if (v.removable)
                 label.add("Rem ");
-            label.add(v.label);
+            label.add(printable_path(v.label));
             place(label, v.root, volume_hit + int(i));
         }
         if (state.pinned && row < s.h - 5) {

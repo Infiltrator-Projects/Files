@@ -272,7 +272,7 @@ v0.1.61 line	Section	Class	Review	Original requirement
 455	13	ADVANCED	Platform	Snapshot/version navigation can reveal the historical location/name if that information is available.
 456	13	CORE	Platform	Restore never overwrites the current object without an explicit collision/replace plan.
 462	14	CORE	Local	Discover mounted volumes.
-463	14	CORE	Open	Discover mountable removable devices.
+463	14	CORE	Limited	Discover mountable removable devices.
 464	14	CORE	Open	Mount.
 465	14	CORE	Open	Unmount.
 466	14	CORE	Open	Eject/power-off where supported.

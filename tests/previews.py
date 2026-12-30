@@ -46,3 +46,57 @@ with tempfile.TemporaryDirectory() as root:
         p = subprocess.run([exe,'--thumbnail',path],capture_output=True,timeout=8)
         assert p.returncode == 1 and not p.stdout
     print('Passed isolated PNG, indexed PNG, alpha, filtering, BMP and invalid image tests')
+
+# Encode a short baseline JPEG scan without a codec library. The DC code
+# selects one of 12 magnitude lengths. AC code zero terminates a flat block.
+def jpeg_segment(tag, data):
+    return bytes((255, tag)) + struct.pack('>H', len(data) + 2) + data
+
+def jpeg(blocks, components, restart=False):
+    q = jpeg_segment(0xdb, b'\0' + b'\1' * 64)
+    dc = b'\0' + bytes([0,0,0,12] + [0]*12) + bytes(range(12))
+    ac = b'\x10\1' + bytes(16)
+    tables = jpeg_segment(0xc4, dc + ac)
+    ids = range(1, components + 1)
+    frame = struct.pack('>BHHB', 8, 8, len(blocks)*8, components)
+    frame += b''.join(bytes((i,17,0)) for i in ids)
+    scan = bytes([components]) + b''.join(bytes((i,0)) for i in ids) + b'\0\x3f\0'
+    out = b'\xff\xd8' + q + tables + jpeg_segment(0xc0,frame)
+    if restart:
+        out += jpeg_segment(0xdd,b'\0\1')
+    out += jpeg_segment(0xda,scan)
+    def pack(bits):
+        bits += '1'*(-len(bits)%8)
+        return bytes(int(bits[i:i+8],2) for i in range(0,len(bits),8)).replace(b'\xff',b'\xff\0')
+    bits = ''
+    last = [0]*components
+    for i, block in enumerate(blocks):
+        if restart and i:
+            out += pack(bits) + bytes([255, 0xd0+(i-1)%8])
+            bits = ''
+            last = [0]*components
+        for j, value in enumerate(block):
+            coefficient = (value-128)*8
+            delta = coefficient - last[j]
+            last[j] = coefficient
+            n = abs(delta).bit_length()
+            bits += format(n, '04b')
+            if n:
+                bits += format(delta if delta > 0 else delta+(1<<n)-1, f'0{n}b')
+            bits += '0'
+    return out + pack(bits) + b'\xff\xd9'
+
+with tempfile.TemporaryDirectory() as tmp:
+    target = Path(tmp,'fixture.JpEg')
+    for restart in (False, True):
+        for components, blocks in ((1,[(24,), (200,)]), (3, [(24,128,128),(200,128,128)])):
+            sample = jpeg(blocks, components, restart)
+            target.write_bytes(sample)
+            actual = subprocess.run([exe,'--thumbnail',target], check=True, capture_output=True, timeout=8)
+            assert actual.stdout == b'P6\n192 96\n255\n'+(bytes([24])*288+bytes([200])*288)*96
+    for malformed in (sample[:-3], sample.replace(b'\xff\xd0', b'\xff\xd2'),
+                      sample.replace(b'\xff\xc0', b'\xff\xc2'), sample[:48]+bytes(64)):
+        target.write_bytes(malformed)
+        result = subprocess.run([exe,'--thumbnail',target],capture_output=True, timeout=8)
+        assert result.returncode == 1 and not result.stdout
+    print("Passed baseline JPEG, grayscale, restart markers and malformed input checks")

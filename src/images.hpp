@@ -10,6 +10,8 @@ struct Raster {
     U32 pixels[max_w * max_h]{};
     bool decode(const Byte *bytes, size_t length);
 };
+bool jpeg_thumbnail(const Byte *bytes, size_t length, Raster &out);
+bool image_name(View path);
 struct Images {
     struct Item {
         os::Info id{};

@@ -27,6 +27,7 @@ int command(int argc, char **argv) {
               "  --archive-list ARCHIVE      Inspect ZIP, TAR or TAR.GZ\n"
               "  --thumbnail IMAGE           Write a PPM thumbnail to stdout\n"
               "  --volumes                   List mounted storage\n"
+              "  --devices                   Inspect removable media\n"
               "  --find PATH NAME            Search below PATH\n"
               "  --compare LEFT RIGHT        Check exact file contents\n"
               "  --sha256 PATH | --verify PATH DIGEST | --tree-size FOLDER\n"
@@ -77,6 +78,14 @@ int command(int argc, char **argv) {
             if (!write(1, row, result->width * 3)) return 1;
         }
         return 0;
+    }
+    if (arg(1) == "--devices" && argc == 2) {
+        Volumes table;
+        Text<32768> report;
+        if (!table.scan()) return error("Cannot read the mount table.");
+        bool complete = table.report_devices(report);
+        if (!print(report)) return 1;
+        return complete ? 0 : 2;
     }
     if (arg(1) == "--volumes") {
         Volumes table;

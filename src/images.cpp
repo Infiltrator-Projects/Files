@@ -154,7 +154,18 @@ bool same_version(const Info &a, const Info &b) {
     return stable(a, b) && a.st_ctime == b.st_ctime && a.st_ctime_nsec == b.st_ctime_nsec;
 }
 } // namespace
+bool image_name(View path) {
+    auto i = path.rfind('.');
+    if (i == path.npos || path.size() - i > 5) return false;
+    Text<6> ext;
+    for (auto c : part(path, i))
+        ext.ch(lower(c));
+    return ext.view() == ".png" || ext.view() == ".bmp" || ext.view() == ".jpg" ||
+           ext.view() == ".jpeg";
+}
 bool Raster::decode(const Byte *bytes, size_t length) {
+    if (bytes && length >= 2 && bytes[0] == 255 && bytes[1] == 216)
+        return jpeg_thumbnail(bytes, length, *this);
     Decoded in;
     if (!bytes || length > 16 * 1024 * 1024 || (!in.bmp(bytes, length) && !in.png(bytes, length)))
         return false;
@@ -175,10 +186,7 @@ bool Raster::decode(const Byte *bytes, size_t length) {
 const Raster *Images::lookup(const Source &file) {
     if (!regular(file.id) || file.id.st_size < 54 || file.id.st_size > 16 * 1024 * 1024)
         return nullptr;
-    auto filename = file.path.view();
-    if (!filename.ends_with(".png") && !filename.ends_with(".bmp") && !filename.ends_with(".PNG") &&
-        !filename.ends_with(".BMP"))
-        return nullptr;
+    if (!image_name(file.path)) return nullptr;
     if (!items) {
         if (!data.get(slots * sizeof(Item))) return nullptr;
         items = ::new (data.p) Item[slots];
