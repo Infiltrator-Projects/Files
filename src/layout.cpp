@@ -219,7 +219,7 @@ void Browser::paint() {
     last_paint = os::now();
     auto &s = screen;
     s.used = 0;
-    inline_editor = false;
+    inline_editor = field_visible = false;
     ++images.frame;
     s.theme = infiltratr_theme_resolve(InfiltratrThemeMode(state.appearance), system_policy.dark);
     for (int i = 0; i < s.h; i++) s.bar(0, i, s.w, P::Body);

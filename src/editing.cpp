@@ -48,6 +48,7 @@ Text<16384> printable_path(View v) {
     return escaped;
 }
 void Browser::edit_field(Event event) {
+    composition.reset();
     int k = event.key;
     if (k == ctrl('a')) {
         anchor = 0;
@@ -94,8 +95,29 @@ void Browser::edit_field(Event event) {
     if (dialog == Dialog::Filter || dialog == Dialog::Search) filter_deadline = os::now() + 250;
 }
 void Browser::paint_field(int x, int y, int width) {
+    // The composing text is drawn at the insertion point without becoming
+    // an operation name, a saved search, or accessible committed text.
+    if (composition.empty()) return draw_field(x, y, width);
+    auto a = min(caret, anchor), b = max(caret, anchor);
+    Path committed = input;
+    auto current = caret, mark = anchor;
+    input.trim(a);
+    input.add(composition).add(part(committed, b));
+    if (input.good) {
+        caret = a + composing_end;
+        anchor = a + composing_begin;
+        draw_field(x, y, width);
+    }
+    input = committed;
+    caret = current;
+    anchor = mark;
+}
+void Browser::draw_field(int x, int y, int width) {
     screen.bar(x, y, width, Paint::Field);
     if (x < 0 || y < 0 || y >= screen.h || width < 3 || x + width > screen.w) return;
+    field_visible = true;
+    field_x = x + 1;
+    field_y = y;
     auto display = [&](size_t from, size_t to) {
         return printable_path(part(input, from, to - from));
     };
@@ -119,6 +141,7 @@ void Browser::paint_field(int x, int y, int width) {
     bool mixed = false;
     for (size_t i = first; i < input.used && column < x + width - 1;) {
         auto j = next_code(input, i);
+        if (i == caret) field_x = column;
         auto shown = display(i, j);
         auto colour = i >= min(anchor, caret) && i < max(anchor, caret) ? Paint::Selected
                       : i == caret                                      ? Paint::Bar
@@ -147,6 +170,9 @@ void Browser::paint_field(int x, int y, int width) {
             row[i].paint = colours[order[i]];
         }
     }
-    if (caret == input.used) screen.draw(column, y, "_", Paint::Focus);
+    if (caret == input.used) {
+        field_x = column;
+        screen.draw(column, y, "_", Paint::Focus);
+    }
 }
 } // namespace files

@@ -189,7 +189,11 @@ struct Browser {
     U64 refresh_at{}, save_at{}, last_click{}, last_paint{};
     int last_hit{}, page{}, columns = 1;
     Dialog dialog{};
-    Path input, status;
+    Path input, status, composition;
+    size_t composing_begin{}, composing_end{};
+    int field_x{}, field_y{};
+    bool field_visible{};
+    void draw_field(int x, int y, int width);
     size_t caret{}, anchor{};
     void edit_field(Event event);
     void paint_field(int x, int y, int width);

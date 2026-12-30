@@ -4,6 +4,7 @@
 namespace files {
 struct Event;
 struct Surface;
+struct Browser;
 struct Exchange;
 struct Workspace;
 // One connection per toplevel. Buffers remain immutable until wl_buffer.release.
@@ -41,6 +42,20 @@ struct Wayland {
         int width{}, height{};
         bool busy{};
     } slots[2], arrow;
+    // zwp_text_input_v3 has a separate commit serial per object. A batch
+    // only becomes an edit when the compositor sends done.
+    U32 input_manager{}, input_method{}, input_serial_sent{}, editor{};
+    bool input_focus{}, synchronised = true, from_method{};
+    int cursor_x{}, cursor_y{};
+    Path context;
+    size_t caret{}, anchor{};
+    struct Pending {
+        Path commit, preedit;
+        U32 before{}, after{}, begin{}, end{}, serial{};
+        bool bad{}, insert{};
+    } pending;
+    void update_input(Browser &app);
+    void apply_input(Browser &app);
     U32 allocate();
     bool message(U32 object, U32 opcode, const U32 *args, unsigned count, os::Fd *fd = nullptr);
     template <class... Values> bool send(U32 object, U32 opcode, Values... values) {

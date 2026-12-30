@@ -264,6 +264,7 @@ struct Windows {
                 app.poll();
                 if (app.running && app.redraw) {
                     app.paint();
+                    window.display.native_transport().update_input(app);
                     if (window.access.spoken || app.screen.graphical) window.access.publish(app);
                     if (!window.access.spoken && !window.display.render(app.screen))
                         app.running = false;
@@ -276,7 +277,9 @@ struct Windows {
                     auto event = window.display.next(0, app.screen);
                     if (event.key) {
                         auto pins = app.state.pins_changed, views = app.state.views_changed;
-                        if ((event.key & 65535) == WindowDrop)
+                        if (event.key == Composition)
+                            window.display.native_transport().apply_input(app);
+                        else if ((event.key & 65535) == WindowDrop)
                             drop(i, event);
                         else if (event.key == WaylandTabDrop)
                             receive_tab(window);

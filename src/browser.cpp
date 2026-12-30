@@ -451,6 +451,7 @@ void Browser::dismiss() {
     }
 }
 void Browser::prompt(Dialog which, View heading, View initial) {
+    composition.reset();
     dialog = which;
     search_scope.count = 0;
     title.assign(tr(heading));

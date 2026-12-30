@@ -1259,6 +1259,82 @@ int main(int argc, char **argv, char **env) {
         auto &clip = *::new (memory.p) Exchange{};
         client.clip = &clip;
         Surface target{};
+        {
+            os::Map editor_memory(sizeof(Browser));
+            expect(editor_memory.p, "Wayland editor memory");
+            auto &app = *::new (editor_memory.p) Browser{};
+            app.prompt(Dialog::Rename, "Rename", "name.txt");
+            app.screen.resize(132, 36);
+            app.paint_field(1, 1, 32);
+            client.input_method = 10;
+            auto ingest = [&](int expected) {
+                auto event = client.read_event(100, target);
+                expect(event.key == expected, "Wayland input event ordering");
+                if (expected == Composition) client.apply_input(app);
+            };
+            auto request = [&](U32 opcode) {
+                U32 data[1026]{};
+                expect(os::sys(__NR_read, peer.socket.n, data, 8) == 8 && data[0] == 10 &&
+                           (data[1] & 65535) == opcode,
+                       "Wayland input request opcode");
+                auto length = (data[1] >> 16) - 8;
+                expect(length <= 4096 && (!length || os::sys(__NR_read, peer.socket.n, data + 2,
+                                                             length) == long(length)),
+                       "Wayland input request body");
+                if (opcode == 3)
+                    expect(data[2] == 9 && !__builtin_memcmp(data + 3, "name.txt", 9) &&
+                               data[6] == 4 && data[7] == 0,
+                           "UTF-8 surrounding text and selection");
+            };
+            expect(peer.send(10, 0, 8), "enter editor");
+            ingest(Composition);
+            client.update_input(app);
+            for (U32 op : {1, 5, 3, 6, 7}) request(op);
+            expect(client.input_serial_sent == 1, "editor enable commit");
+            U32 preview[]{4, 0, 0, 3};
+            __builtin_memcpy(preview + 1, "あ", 3);
+            expect(peer.message(10, 2, preview, 4) && peer.send(10, 5, 1), "offer composing text");
+            ingest(0);
+            ingest(Composition);
+            app.paint_field(1, 1, 32);
+            expect(app.input.view() == "name.txt" && app.composition.view() == "あ" &&
+                       app.caret == 4 && app.anchor == 0,
+                   "composition leaves the filename intact");
+            expect(peer.string(10, 3, "日本") && peer.send(10, 5, 1), "offer committed text");
+            ingest(0);
+            expect(app.input.view() == "name.txt", "hold input until done");
+            ingest(Composition);
+            expect(app.input.view() == "日本.txt" && app.caret == 6 && app.composition.empty(),
+                   "replace selection on commit");
+            expect(peer.send(10, 4, 1, 0) && peer.string(10, 3, "!") && peer.send(10, 5, 1),
+                   "invalid UTF-8 delete");
+            ingest(0);
+            ingest(0);
+            ingest(Composition);
+            expect(app.input.view() == "日本.txt", "partial character rejected atomically");
+            expect(peer.send(10, 4, 3, 1) && peer.string(10, 3, "é.") && peer.send(10, 5, 0),
+                   "combined edit");
+            ingest(0);
+            ingest(0);
+            ingest(Composition);
+            expect(app.input.view() == "日é.txt" && !client.synchronised,
+                   "delete before and after, then insert");
+            expect(peer.send(10, 5, 1), "synchronise editor");
+            ingest(Composition);
+            expect(client.synchronised, "acknowledge latest serial");
+            app.prompt(Dialog::Password, "Secret");
+            client.update_input(app);
+            request(2);
+            request(7);
+            expect(!client.editor && client.context.empty(),
+                   "disable composition for private input");
+            expect(peer.send(10, 1, 8), "leave editor");
+            ingest(Composition);
+            expect(!client.input_focus, "clear input focus");
+            app.~Browser();
+            std::puts(
+                "Passed Wayland text input v3 preedit, commit, deletion, focus and private fields");
+        }
         expect(client.begin_tab_drag() && !client.drag_token.empty(), "start tagged tab drag");
         expect(peer.send(7, 0, 88) && peer.string(88, 0, client.drag_token) &&
                    peer.send(7, 1, 22, 8, 0, 0, 88) && peer.send(7, 3, 123, 256, 512) &&

@@ -31,8 +31,8 @@ bool read_part(int fd, void *buffer, size_t size, Fd &descriptor) {
 } // namespace
 U32 Wayland::allocate() { return free_count ? available[--free_count] : id_next++; }
 bool Wayland::message(U32 object, U32 opcode, const U32 *args, unsigned count, Fd *fd) {
-    if (failed || !object || count > 256) return false;
-    U32 data[258]{object, ((count + 2) << 18) | opcode};
+    if (failed || !object || count > 1024) return false;
+    U32 data[1026]{object, ((count + 2) << 18) | opcode};
     if (count) __builtin_memcpy(data + 2, args, count * 4);
     size_t total = (count + 2) * 4;
     auto bytes = reinterpret_cast<Byte *>(data);
@@ -82,6 +82,10 @@ bool Wayland::open(Surface &screen, Exchange &exchange) {
     if (manager && seat) {
         device = allocate();
         send(manager, 1, device, seat);
+    }
+    if (input_manager && seat) {
+        input_method = allocate();
+        send(input_manager, 1, input_method, seat);
     }
     surface = allocate();
     xdg = allocate();
@@ -468,6 +472,8 @@ Event Wayland::read_event(int timeout, Surface &screen) {
             bind(seat, 4);
         else if (name == "xdg_wm_base")
             bind(shell, 1);
+        else if (name == "zwp_text_input_manager_v3")
+            bind(input_manager, 1);
         else if (name == "wl_data_device_manager")
             bind(manager, 1);
     } else if (id == sync && !op) {
@@ -514,6 +520,43 @@ Event Wayland::read_event(int timeout, Surface &screen) {
         if ((get(0) & 2) && !keyboard) {
             keyboard = allocate();
             send(seat, 1, keyboard);
+        }
+    } else if (input_method && id == input_method) {
+        if (op <= 1) {
+            if (get(0) != surface) return {};
+            input_focus = !op;
+            editor = 0;
+            pending = {};
+            synchronised = true;
+            return {Composition};
+        }
+        if (!input_focus || !editor) return {};
+        if (op == 2 || op == 3) {
+            auto n = get(0);
+            if (n > 4001 || packet.size != 3 + (n + 3) / 4 + (op == 2 ? 2 : 0)) {
+                pending.bad = true;
+                return {};
+            }
+            View value = packet.string(2);
+            if ((n && n != value.size() + 1) || !valid_utf8(value)) pending.bad = true;
+            for (char c : value)
+                if (Byte(c) < 32 || Byte(c) == 127) pending.bad = true;
+            if (op == 2) {
+                pending.preedit.assign(value);
+                pending.begin = data[packet.size - 2];
+                pending.end = data[packet.size - 1];
+            } else {
+                pending.commit.assign(value);
+                pending.insert = n != 0;
+            }
+        } else if (op == 4) {
+            pending.before = get(0);
+            pending.after = get(1);
+            if (packet.size != 4) pending.bad = true;
+        } else if (op == 5) {
+            pending.serial = get(0);
+            if (packet.size != 3) pending.bad = true;
+            return {Composition};
         }
     } else if (id == keyboard) {
         if (!op) {

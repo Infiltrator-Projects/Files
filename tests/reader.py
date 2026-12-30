@@ -63,7 +63,16 @@ with tempfile.TemporaryDirectory() as temp:
             key("F7")
             subprocess.run(["xdotool", "type", "zulu"], check=True)
             key("Return")
-            wait(lambda: "waiting for storage" in speech(), "Orca operation state")
+            # The debug file uses block buffering. The last spoken line can
+            # remain in Orca until its normal shutdown. Keep the writer
+            # blocked throughout and check the flushed speech log as well.
+            until = time.monotonic() + 4
+            while "waiting for storage" not in speech() and time.monotonic() < until:
+                time.sleep(.1)
+            assert reader.poll() is None
+            reader.terminate()
+            reader.wait(timeout=5)
+            assert "waiting for storage" in speech(), "Orca operation state"
             assert not (folder/"zulu").exists()
         wait(lambda: (folder/"zulu").is_dir(), "folder commit")
         key("ctrl+q")

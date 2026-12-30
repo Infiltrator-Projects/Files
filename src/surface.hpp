@@ -41,6 +41,7 @@ enum Key {
     IncomingDrop,
     Received,
     Typed,
+    Composition,
     PasteFailed,
     WheelUp,
     WheelDown,
