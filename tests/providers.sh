@@ -11,7 +11,7 @@ group=$3
 server=$(realpath "$4")
 work=$(mktemp -d)
 media="$work/mnt"
-account="$work/ordinary"
+account="$work/account"
 pid=
 cleanup(){
     if mountpoint -q "$media"; then umount "$media" || return; fi
@@ -75,7 +75,7 @@ cat >"$work/fixture.conf" <<CONFIG
     guest only = yes
     read only = yes
 CONFIG
-"$server" --foreground --no-process-group --configfile="$work/fixture.conf" >"$work/log.stdout" 2>&1 &
+setsid "$server" --foreground --no-process-group --configfile="$work/fixture.conf" >"$work/log.stdout" 2>&1 &
 pid=$!
 for i in {1..80}; do
     kill -0 "$pid"

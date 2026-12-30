@@ -92,16 +92,29 @@ void Browser::jump(View target, const Workspace::BookmarkIdentity *identity, boo
 }
 void Browser::look(Read mode) {
     auto &l = list();
-    if (!l.size) return;
+    bool paste = mode == Read::Paste, acl = mode == Read::Access || mode == Read::Defaults;
+    if (!paste && !l.size) return;
     probe.cancel();
     if (!reap_readers() || !probe.result.allocate(sizeof(Resolved))) {
         notice("No reader available.");
         return;
     }
     probe.mode = mode;
-    probe.target = l.full(l.cursor);
     auto &answer = *::new (probe.result.data) Resolved{};
-    answer.id = l.item(l.cursor).id;
+    if (paste) {
+        if (!probe.paste.allocate(sizeof(Request))) {
+            probe.cancel();
+            notice("Insufficient memory.");
+            return;
+        }
+        probe.target = paste_target;
+    } else if (acl) {
+        probe.target = work.items[0].path;
+        answer.id = work.items[0].id;
+    } else {
+        probe.target = l.full(l.cursor);
+        answer.id = l.item(l.cursor).id;
+    }
     probe.begun = now();
     probe.pid = sys(__NR_fork);
     if (probe.pid < 0) {
@@ -110,7 +123,29 @@ void Browser::look(Read mode) {
         return;
     }
     if (!probe.pid) {
-        if (mode == Read::Choose || mode == Read::Open) {
+        if (paste) {
+            auto &job = *::new (probe.paste.data) Request{};
+            if (!decode_clipboard(job)) answer.error = -EINVAL;
+        } else if (acl) {
+            auto f = os::open(probe.target);
+            Info held{};
+            if (!f || !inspect(f.n, held) || !stable(held, answer.id))
+                answer.error = -ESTALE;
+            else
+                answer.error = acl_text(f.n, held, mode == Read::Defaults, answer.image.path);
+        } else if (mode == Read::Link) {
+            auto f = Fd(sys(__NR_openat, AT_FDCWD, probe.target.c(), O_PATH | O_CLOEXEC, 0));
+            Line ref("/proc/self/fd/");
+            ref.number(f.n);
+            char target[4096];
+            auto n = f ? sys(__NR_readlinkat, AT_FDCWD, ref.c(), target, sizeof target) : long(f.n);
+            Info current_link{};
+            if (n <= 0 || n >= long(sizeof target) || os::stat(probe.target, current_link) ||
+                !stable(current_link, answer.id))
+                answer.error = -ESTALE;
+            else
+                answer.image.path.assign(View(target, size_t(n)));
+        } else if (mode == Read::Choose || mode == Read::Open) {
             answer.associations.discover({probe.target, answer.id});
             answer.error = answer.associations.error;
         } else {
@@ -143,18 +178,41 @@ void Browser::finish_jump() {
     probe.pid = 0;
     probe.result.release();
     redraw = true;
+    if (probe.mode == Read::Paste) {
+        if (!worker && dialog == Dialog::None && probe.target.view() == path()) {
+            if (done < 0 || status_code || answer.error)
+                notice("Paste refused. Use a list of available local file URIs.");
+            else {
+                work = *reinterpret_cast<Request *>(probe.paste.data);
+                transfer_prompt();
+            }
+        }
+        probe.paste.release();
+        return;
+    }
     if (probe.mode != Read::Location) {
         status.reset();
         auto &l = list();
-        if (dialog != Dialog::None || !l.size || l.full(l.cursor).view() != probe.target.view() ||
-            !stable(l.item(l.cursor).id, answer.id))
+        bool acl = probe.mode == Read::Access || probe.mode == Read::Defaults;
+        if (dialog != Dialog::None ||
+            (!acl && (!l.size || l.full(l.cursor).view() != probe.target.view() ||
+                      !stable(l.item(l.cursor).id, answer.id))))
             return;
         if (done < 0 || status_code || answer.error) {
             show(Dialog::Info, "Could not inspect this item",
                  describe(answer.error ? answer.error : -EIO));
             return;
         }
-        if (probe.mode == Read::Choose || probe.mode == Read::Open) {
+        if (acl) {
+            if (!worker && work.count == 1 && work.items[0].path.view() == probe.target.view() &&
+                acl_op(work.op))
+                prompt(Dialog::Acl,
+                       probe.mode == Read::Defaults ? "Default ACL    /    none removes inheritance"
+                                                    : "Access ACL    /    u::rwx,g::r-x,o::---",
+                       answer.image.path);
+        } else if (probe.mode == Read::Link)
+            jump(answer.image.path);
+        else if (probe.mode == Read::Choose || probe.mode == Read::Open) {
             apps = answer.associations;
             offer_app(probe.mode == Read::Choose);
         } else {

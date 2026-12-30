@@ -99,6 +99,7 @@ struct Browser {
     Path paste_target;
     void publish(int format = 0);
     void receive();
+    bool decode_clipboard(Request &job) const;
     void transfer_prompt();
     bool gather(Request &r, Op op);
     int down{}, from_x{}, from_y{};
@@ -115,7 +116,7 @@ struct Browser {
     bool secondary{}, transfer_tab{};
     Path target_window;
     void request_window(View location, bool transfer = false);
-    enum class Read { Location, Open, Choose, Preview, Properties };
+    enum class Read { Location, Open, Choose, Preview, Properties, Link, Access, Defaults, Paste };
     void open_file(bool choose);
     void display_item(bool preview);
     void offer_app(bool choose);
@@ -130,7 +131,7 @@ struct Browser {
     void jump(View target, const Workspace::BookmarkIdentity *identity = nullptr,
               bool in_tab = false);
     struct Probe {
-        Shared result;
+        Shared result, paste;
         Path target;
         long pid{};
         U64 begun{};
@@ -140,6 +141,7 @@ struct Browser {
             os::retire_reader(pid);
             pid = 0;
             result.release();
+            paste.release();
         }
         ~Probe() { cancel(); }
     } probe;

@@ -65,7 +65,8 @@ View describe(long status) {
     case ESTALE:
         return "An item changed during the operation";
     case EIO:
-        return "Write or verification failed. Inspect both locations";
+        return "Storage I/O or verification failed. Check the device or network and inspect both "
+               "locations";
     default:
         return "The operation could not be completed";
     }

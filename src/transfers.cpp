@@ -11,11 +11,13 @@ void Browser::enqueue() {
         notice("The transfer queue is full.");
         return;
     }
-    Info dest{};
-    if (os::stat(path(), dest) || !folder(dest)) {
+    const auto &l = list();
+    if (l.loading || l.error || !l.catalogue || l.location.view() != path() ||
+        !folder(l.catalogue->directory_id)) {
         notice("Destination unavailable.");
         return;
     }
+    auto dest = l.catalogue->directory_id;
     if (clipboard.op == Op::Move) {
         auto overlaps = [&](const Request &job) {
             if (job.op != Op::Move) return false;
@@ -60,8 +62,7 @@ void Browser::operation_list() {
         text.add("\n\n");
     };
     if (worker) entry(work, true);
-    for (unsigned i = 0; i < waiting; ++i)
-        entry(pending_job(i), false);
+    for (unsigned i = 0; i < waiting; ++i) entry(pending_job(i), false);
     if (text.empty()) text.add("No pending transfers.");
     show(Dialog::Queue, "Transfers    /    Delete removes the last waiting job", text);
 }
@@ -81,8 +82,7 @@ void Browser::retry_transfer() {
         return;
     if (result.next) {
         work.count -= result.next;
-        for (unsigned j = 0; j < work.count; j++)
-            work.items[j] = work.items[j + result.next];
+        for (unsigned j = 0; j < work.count; j++) work.items[j] = work.items[j + result.next];
     }
     work.conflict = Conflict::Ask;
     work.confirmed.conflicts = 0;

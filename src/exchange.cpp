@@ -65,34 +65,34 @@ void Browser::receive() {
     if (!awaiting_paste) return;
     awaiting_paste = false;
     if (worker || dialog != Dialog::None || paste_target.view() != path()) return;
-    auto list_text = exchange.received.view();
-    auto reject = [&]() {
-        work.count = 0;
-        notice("Paste refused. Use a list of available local file URIs.");
-    };
-    work.bound = work.contents_only = false;
-    work.op = Op::Copy;
-    work.conflict = Conflict::Ask;
-    work.confirmed.conflicts = 0;
-    work.parameter = 0;
     work.count = 0;
+    look(Read::Paste);
+}
+bool Browser::decode_clipboard(Request &job) const {
+    auto list_text = exchange.received.view();
+    job.bound = job.contents_only = false;
+    job.op = Op::Copy;
+    job.conflict = Conflict::Ask;
+    job.confirmed.conflicts = 0;
+    job.parameter = 0;
+    job.count = 0;
     if (list_text.starts_with("cut\n") || list_text.starts_with("copy\n")) {
-        if (field(list_text, '\n') == "cut") work.op = Op::Move;
+        if (field(list_text, '\n') == "cut") job.op = Op::Move;
     }
     while (!list_text.empty()) {
         auto uri = field(list_text, '\n');
         if (uri.ends_with('\r')) uri.remove_suffix(1);
         if (uri.empty() || uri.starts_with('#')) continue;
         if (!uri.starts_with("file://") || uri.find_first_of("?#\r") != View::npos ||
-            work.count >= batch_limit)
-            return reject();
+            job.count >= batch_limit)
+            return false;
         auto src = argument("/", uri, true);
-        if (src.empty() || !work.items[work.count].capture(src)) return reject();
-        ++work.count;
+        if (src.empty() || !job.items[job.count].capture(src)) return false;
+        ++job.count;
     }
-    if (!work.count) return reject();
-    work.destination = paste_target;
-    transfer_prompt();
+    if (!job.count) return false;
+    job.destination = paste_target;
+    return true;
 }
 void Browser::pointer(Event event, int hit) {
     if (!down) return;

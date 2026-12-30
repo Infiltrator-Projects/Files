@@ -778,20 +778,7 @@ void Browser::input_event(Event event) {
         return;
     }
     if (k == meta('l') && l.size && link(l.item(l.cursor).id)) {
-        auto target = l.full(l.cursor);
-        auto fd = Fd(sys(__NR_openat, AT_FDCWD, target.c(), O_PATH | O_CLOEXEC, 0));
-        if (!fd) {
-            notice("The symbolic link target is unavailable.");
-            return;
-        }
-        Line proc("/proc/self/fd/");
-        proc.number(fd.n);
-        char buffer[4096];
-        auto n = sys(__NR_readlinkat, AT_FDCWD, proc.c(), buffer, sizeof buffer);
-        if (n > 0 && n < long(sizeof buffer))
-            jump(View(buffer, size_t(n)));
-        else
-            notice("Target unavailable.");
+        look(Read::Link);
         return;
     }
     if (k == F3 || k == ' ' || k == meta(Enter)) {
@@ -975,9 +962,8 @@ void Browser::input_event(Event event) {
         count = 0;
         for (unsigned i = 0; i < l.size; ++i)
             if (l.item(i).marked) {
-                Info id{};
                 auto folder_path = l.full(i);
-                if (!folder(l.item(i).id) || os::stat(folder_path, id) || !same(id, l.item(i).id)) {
+                if (!folder(l.item(i).id) || folder_path.empty()) {
                     notice("Select available folders only.");
                     return;
                 }

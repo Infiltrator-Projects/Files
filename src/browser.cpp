@@ -477,17 +477,7 @@ void Browser::capture_ready(Op op) {
             notice("Choose a file or folder.");
             return;
         }
-        auto file = os::open(item.path);
-        Path current;
-        if (auto rc =
-                file ? acl_text(file.n, item.id, op == Op::DefaultAcl, current) : long(file.n)) {
-            notice(describe(rc));
-            return;
-        }
-        prompt(Dialog::Acl,
-               op == Op::DefaultAcl ? "Default ACL    /    none removes inheritance"
-                                    : "Access ACL    /    u::rwx,g::r-x,o::---",
-               current);
+        look(op == Op::DefaultAcl ? Read::Defaults : Read::Access);
         return;
     }
     case Op::Owner: {
@@ -552,14 +542,21 @@ void Browser::request_service(View action, View target) {
 }
 void Browser::start() {
     if (worker) return;
+    probe.cancel();
     dialog = Dialog::None;
     if (platform_action.empty() && !inspecting && (work.op == Op::Copy || work.op == Op::Move) &&
         !work.bound) {
-        if (os::stat(work.destination, work.directory) || !folder(work.directory)) {
-            notice("Choose an available destination.");
-            return;
+        // Bind an already displayed destination by identity. Other typed
+        // paths are opened and checked by the operation worker's preflight.
+        for (unsigned i = 0; i <= unsigned(tab().split); ++i) {
+            const auto &l = lists[i];
+            if (l.location.view() == work.destination.view() && !l.loading && !l.error &&
+                l.catalogue) {
+                work.directory = l.catalogue->directory_id;
+                work.bound = true;
+                break;
+            }
         }
-        work.bound = true;
     }
     if (!shared.allocate(sizeof(Channel))) {
         password.clear();
