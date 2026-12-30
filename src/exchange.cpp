@@ -70,7 +70,7 @@ void Browser::receive() {
         work.count = 0;
         notice("Paste refused. Use a list of available local file URIs.");
     };
-    work.bound = false;
+    work.bound = work.contents_only = false;
     work.op = Op::Copy;
     work.conflict = Conflict::Ask;
     work.confirmed.conflicts = 0;

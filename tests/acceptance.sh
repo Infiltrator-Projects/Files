@@ -167,6 +167,14 @@ ln -s "$PWD/merge/to/album/one" merge/linked/album/one
 reject act copy --merge merge/from/album merge/linked
 test ! -e merge/linked/album/readme
 check merge
+mkdir basic
+chmod 754 merge/from/album/readme
+act copy --contents merge/from/album basic
+cmp merge/from/album/readme basic/album/readme
+test "$(stat -c %a basic/album/readme)" = 600
+reject act copy --contents merge/linked/album/one basic
+test ! -e basic/one
+check contents
 act trash output/thing10
 test ! -e output/thing10
 act restore data/Trash/files/*

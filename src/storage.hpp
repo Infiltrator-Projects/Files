@@ -44,7 +44,7 @@ struct Destinations {
 struct Request {
     Destinations confirmed;
     os::Info directory{};
-    bool bound{};
+    bool bound{}, contents_only{};
     Op op{};
     Conflict conflict{};
     Path destination;
@@ -56,7 +56,7 @@ struct Outcome {
     long error{};
     unsigned completed{}, skipped{}, next{};
     Path target, retained;
-    bool uncertain{};
+    bool uncertain{}, metadata_failure{};
 };
 struct Channel {
     Destinations observed;

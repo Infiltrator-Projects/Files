@@ -262,6 +262,12 @@ void Browser::input_event(Event event) {
             operation_list();
             return;
         }
+        if (dialog == Dialog::Retry && k == 'c' && work.op == Op::Copy && channel &&
+            channel->result.metadata_failure) {
+            work.contents_only = true;
+            retry_transfer();
+            return;
+        }
         if (dialog == Dialog::Retry && k == 'r') {
             retry_transfer();
             return;
@@ -328,13 +334,13 @@ void Browser::input_event(Event event) {
             return;
         }
         if (dialog == Dialog::Conflict) {
-            if (k == 'm' && work.op == Op::Copy && work.count == 1 && folder(work.items[0].id) &&
-                folder(work.confirmed.entries[0])) {
+            if (k == 'm' && !work.contents_only && work.op == Op::Copy && work.count == 1 &&
+                folder(work.items[0].id) && folder(work.confirmed.entries[0])) {
                 work.conflict = Conflict::Merge;
                 start();
                 return;
             }
-            if (k == 'r' && work.op != Op::Restore) {
+            if (k == 'r' && !work.contents_only && work.op != Op::Restore) {
                 work.conflict = Conflict::Replace;
                 Text<32768> details("Replacing a folder removes its contents. Conflicts in ");
                 details.add(work.destination).add("\n");

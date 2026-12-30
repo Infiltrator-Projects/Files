@@ -34,6 +34,7 @@ int command(int argc, char **argv) {
               "  folder|new-file PATH, sparse PATH BYTES, permissions PATH MODE\n"
               "  rename|hard-link|symlink SOURCE TARGET, trash|restore PATH...\n"
               "  copy|move [--keep|--skip|--replace] SOURCE... DIRECTORY\n"
+              "  copy --contents SOURCE... DIRECTORY   Private data copy without source metadata\n"
               "  copy --merge SOURCE_FOLDER DIRECTORY\n"
               "  batch-rename [--preview] PATTERN PATH..., template SOURCE TARGET\n"
               "  empty-trash --permanent, restore [--keep|--skip] ITEM...\n"
@@ -171,7 +172,10 @@ int command(int argc, char **argv) {
         if (r.destination.empty()) return error("Supply a batch rename pattern.");
     }
     if (r.op == Op::Copy || r.op == Op::Move || r.op == Op::Restore) {
-        if (arg(begin) == "--keep") {
+        if (r.op == Op::Copy && arg(begin) == "--contents") {
+            r.contents_only = true;
+            ++begin;
+        } else if (arg(begin) == "--keep") {
             r.conflict = Conflict::Keep;
             ++begin;
         } else if (arg(begin) == "--skip") {
@@ -226,7 +230,10 @@ int command(int argc, char **argv) {
         print(result.retained, 2);
         print("\n", 2);
     }
+    if (result.metadata_failure) print("Cannot preserve source metadata. ", 2);
     if (result.error) return error(describe(result.error));
+    if (r.contents_only)
+        print("Copied file data without preserving attributes or hard-link relationships.\n", 2);
     if (!result.target.empty()) {
         print(result.target);
         print("\n");

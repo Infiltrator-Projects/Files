@@ -260,7 +260,7 @@ void Browser::capture(Op op, bool stash) {
 }
 bool Browser::gather(Request &r, Op op) {
     auto &l = list();
-    r.bound = false;
+    r.bound = r.contents_only = false;
     r.op = op;
     r.count = 0;
     r.conflict = Conflict::Ask;
@@ -431,8 +431,9 @@ void Browser::result() {
         work.conflict == Conflict::Ask && (work.op == Op::Copy || work.op == Op::Move)) {
         work.confirmed = channel->observed;
         Text<32768> comparison("K  Keep both     S  Skip     R  Replace     Esc  Cancel\n\n");
-        if (work.op == Op::Copy && work.count == 1 && folder(work.items[0].id) &&
-            folder(work.confirmed.entries[0]))
+        if (work.contents_only) comparison.assign("K  Keep both     S  Skip     Esc  Cancel\n\n");
+        if (!work.contents_only && work.op == Op::Copy && work.count == 1 &&
+            folder(work.items[0].id) && folder(work.confirmed.entries[0]))
             comparison.add("M  Merge folders. Only missing items are added. Any file collision stops "
                            "the merge.\n\n");
         comparison.add("Source and destination    ").add(work.destination).add("\n");
@@ -462,11 +463,15 @@ void Browser::result() {
         if (r.uncertain) details.add("\nInspect the source and destination.");
         if (r.completed) details.add("\nAlready completed    ").number(r.completed);
         if (!r.retained.empty()) details.add("\nRetained at    ").add(r.retained);
+        if (r.metadata_failure) details.add("\nCannot preserve all source attributes.");
         if (!r.target.empty()) details.add("\nTarget    ").add(r.target);
         bool retry = (work.op == Op::Copy || work.op == Op::Move) &&
                      work.conflict != Conflict::Merge && !r.uncertain && r.retained.empty() &&
                      r.error != -ECANCELED && r.error != -ESTALE && r.error != -EINVAL &&
                      r.next < work.count;
+        if (retry && r.metadata_failure && work.op == Op::Copy)
+            details.add("\nC   Export private copies of regular data only. Omit permissions, "
+                        "timestamps, tags, attributes and hard-link relationships.");
         if (retry) details.add("\nR   Recheck and retry remaining items   /   Esc closes");
         show(retry ? Dialog::Retry : Dialog::Info, "Operation stopped", details);
     } else {
@@ -477,6 +482,7 @@ void Browser::result() {
         }
         Line message;
         message.number(r.completed).add(" completed");
+        if (work.contents_only) message.add(" without source attributes");
         if (r.skipped) message.add("    ").number(r.skipped).add(" skipped");
         notice(message);
         for (unsigned i = 0; i <= unsigned(tab().split); i++) {

@@ -108,6 +108,7 @@ struct Stage {
     }
 };
 struct Buffers {
+    bool contents_only{}, metadata_failure{};
     Byte a[65536], b[65536];
     char names[65536];
     struct LinkRecord {
@@ -234,6 +235,7 @@ struct Buffers {
         if (rc) return rc;
         if (dev != s.st_dev || depth > 96) return -EXDEV;
         if (link(s)) {
+            if (contents_only) return -EOPNOTSUPP;
             auto n = sys(__NR_readlinkat, a_dir, src, a, sizeof(a) - 1);
             if (n < 0 || n >= long(sizeof(a) - 1)) return -EIO;
             a[n] = 0;
@@ -259,7 +261,7 @@ struct Buffers {
         auto from = openat(a_dir, src);
         if (!from || !inspect(from.n, ident) || !stable(ident, s)) return -ESTALE;
         if (!verify && folder(s) && (rc = sys(__NR_mkdirat, b_dir, dest, 0700))) return rc;
-        if (!verify && regular(s) && s.st_nlink > 1) {
+        if (!contents_only && !verify && regular(s) && s.st_nlink > 1) {
             for (unsigned i = 0; i < saved; ++i)
                 if (same(s, links[i].source)) {
                     const auto &before = links[i].source;
@@ -299,12 +301,21 @@ struct Buffers {
             if (!inspect(to.n, ident) || ident.st_size != s.st_size) return -EIO;
         }
         if (!verify) {
-            if ((rc = metadata(from.n, to.n, s))) return rc;
+            if (contents_only) {
+                // A deliberately limited export can omit source attributes, but
+                // must never accidentally expose private data or execute bits.
+                if (!inspect(to.n, ident) || !owned(ident) || (ident.st_mode & 07077) ||
+                    (regular(s) && (ident.st_mode & 0111)))
+                    return -EACCES;
+            } else if ((rc = metadata(from.n, to.n, s))) {
+                metadata_failure = true;
+                return rc;
+            }
             __atomic_store_n(&progress.flushing, 1, __ATOMIC_RELEASE);
             bool durable = to.sync();
             __atomic_store_n(&progress.flushing, 0, __ATOMIC_RELEASE);
             if (!durable) return -EIO;
-            if (regular(s) && s.st_nlink > 1) {
+            if (!contents_only && regular(s) && s.st_nlink > 1) {
                 links[saved].source = s;
                 links[saved++].output = static_cast<Fd &&>(to);
             }
@@ -765,6 +776,11 @@ long preview_rename(const Request &request, Text<32768> &out) {
 }
 Outcome perform(const Request &input, Channel &progress) {
     Outcome result;
+    if (input.contents_only && (input.op != Op::Copy || input.conflict == Conflict::Replace ||
+                                input.conflict == Conflict::Merge)) {
+        result.error = -EINVAL;
+        return result;
+    }
     Journal journal;
     Map memory(sizeof(Plan) * batch_limit);
     if (!memory.p) {
@@ -792,6 +808,7 @@ Outcome perform(const Request &input, Channel &progress) {
         return result;
     }
     Buffers buffer;
+    buffer.contents_only = request.contents_only;
     for (unsigned index = 0; index < request.count; index++) {
         result.next = index;
         const auto &p = plans[index];
@@ -805,7 +822,8 @@ Outcome perform(const Request &input, Channel &progress) {
         }
         result.target = p.output;
         Pending intent;
-        intent.kind.assign(verbs[unsigned(request.op)]);
+        intent.kind.assign(request.contents_only ? View("copy-contents")
+                                                 : verbs[unsigned(request.op)]);
         intent.source = request.items[index].path;
         intent.destination = p.output;
         if (!journal.start(intent)) {
@@ -814,6 +832,7 @@ Outcome perform(const Request &input, Channel &progress) {
         }
         buffer.reset_links();
         result.error = perform_one(request.items[index], p, request, progress, result, buffer);
+        result.metadata_failure = buffer.metadata_failure;
         if (!result.error) ++result.completed;
         __atomic_store_n(&progress.completed, result.completed, __ATOMIC_RELEASE);
         if (!journal.finish(intent, result.error,

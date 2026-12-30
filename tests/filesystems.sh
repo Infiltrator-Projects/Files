@@ -52,7 +52,7 @@ for system in ext4 xfs btrfs vfat exfat ntfs3; do
         ntfs3) mkfs.ntfs --quick --force "$image" ;;
     esac
     case "$system" in
-        vfat|exfat|ntfs3) opts="$opts,uid=$owner,gid=$group,umask=077" ;;
+        vfat|exfat|ntfs3) opts="$opts,uid=$owner,gid=$group,fmask=0177,dmask=0077" ;;
     esac
     if ! mount -t "$system" -o "$opts" "$image" "$mnt"; then
         if [[ $system == ext4 ]]; then exit 1; fi
@@ -85,7 +85,11 @@ for system in ext4 xfs btrfs vfat exfat ntfs3; do
         cat "$tmp/reason"
         [[ $system == vfat || $system == exfat || $system == ntfs3 ]]
         test -z "$(ls -A "$mnt/test")"
-        echo "Copy unsupported on $system, no incomplete publication"
+        echo "Strict copy refused on $system, no incomplete publication"
+        app --file copy --contents "$home/content" "$mnt/test"
+        cmp "$home/content" "$mnt/test/content"
+        test -f "$home/content"
+        echo "Verified private data export on $system"
     fi
     umount "$mnt"
     rm "$image"
