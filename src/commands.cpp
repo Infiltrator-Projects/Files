@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "commands.hpp"
+#include "desktop.hpp"
+#include "images.hpp"
+#include "index.hpp"
 #include "inspection.hpp"
 #include "labels.hpp"
-#include "index.hpp"
-#include "providers.hpp"
-#include "volumes.hpp"
 #include "language.hpp"
-#include "images.hpp"
-#include "desktop.hpp"
+#include "providers.hpp"
 #include "secret.hpp"
+#include "volumes.hpp"
 #include <new>
 namespace files {
 using namespace os;
@@ -22,26 +22,82 @@ int error(View msg) {
 } // namespace
 int command(int argc, char **argv) {
     auto arg = [&](int i) { return i < argc ? View(argv[i]) : View{}; };
+    if (arg(1) == "--version" || arg(1) == "--build-info") {
+        constexpr InfiltratrProjectInfo info{sizeof(InfiltratrProjectInfo),
+                                             INFILTRATR_PROJECT_INFO_ABI,
+                                             "Files",
+                                             "files",
+                                             "au.com.infiltrator.files",
+                                             FILES_VERSION,
+                                             "Infiltrator-Projects/Files",
+                                             FILES_PROFILE,
+                                             "Infiltrator Projects",
+                                             "https://github.com/Infiltrator-Projects/Files",
+                                             "GPL-3.0-or-later",
+                                             "File manager for InfiltratorOS",
+                                             "system-file-manager",
+                                             "Infiltrator Projects"};
+        if (!infiltratr_project_info_is_valid(&info)) return error("Invalid build identity.");
+        Text<2048> out;
+        if (arg(1) == "--version")
+            out.add(info.program_name).ch(' ').add(info.version).ch('\n');
+        else
+            out.add("name=")
+                .add(info.program_name)
+                .add("\nversion=")
+                .add(info.version)
+                .add("\ncommon-library=infiltratr-common-" INFILTRATR_COMMON_VERSION)
+                .add("\nsource-id=")
+                .add(info.source_id)
+                .add("\nbuild-profile=")
+                .add(info.build_profile)
+                .add("\napplication-id=")
+                .add(info.application_id)
+                .add("\nauthor=")
+                .add(info.author)
+                .add("\nwebsite=")
+                .add(info.website)
+                .add("\nlicense=")
+                .add(info.license_id)
+                .ch('\n');
+        return out.good && print(out) ? 0 : 1;
+    }
     Path cwd_path = cwd();
     auto path = [&](int i, bool item = false) { return argument(cwd_path, arg(i), item); };
+    if (arg(1) == "--properties" && argc == 3) {
+        Source target;
+        if (!target.capture(path(2, true))) return error("Choose a local item.");
+        Report report;
+        describe_attributes(target.path, target.id, report);
+        report.ch('\n');
+        return report.good && print(report) ? 0 : 1;
+    }
     if (arg(1) == "--help") {
         print("Files [PATH | file:///URI ...]\n"
-              "  --accessible [PATH]          Line-oriented keyboard interface for screen readers\n"
+              "  --version | --build-info      Print product and Common build "
+              "identity\n"
+              "  --accessible [PATH]          Line-oriented keyboard interface for "
+              "screen readers\n"
               "  --accessibility-tree [PATH]   Inspect names, roles and states\n"
               "  --terminal [PATH]            Keyboard interface\n"
               "  --snapshot [PATH]            Render the browser as text\n"
               "  --list [PATH] [--all]       Browse a folder\n"
+              "  --properties PATH            Inspect file type, origin and ACLs\n"
+              "  --file acl | default-acl PATH RULES\n"
               "  --archive-list ARCHIVE      Inspect ZIP, TAR or TAR.GZ\n"
               "  --thumbnail IMAGE           Write a PPM thumbnail to stdout\n"
               "  --providers | --provider-add 1:preview:ID:SUFFIX:png|bmp|jpeg\n"
-              "  --provider-enable ID | --provider-disable ID | --provider-remove ID\n"
+              "  --provider-enable ID | --provider-disable ID | --provider-remove "
+              "ID\n"
               "  --volumes                   List mounted storage\n"
               "  --mount | --unmount | --eject | --power-off DEVICE\n"
-              "  --connect URI               Ask the desktop to connect without embedded "
+              "  --connect URI               Ask the desktop to connect without "
+              "embedded "
               "credentials\n"
               "  --devices                   Inspect removable media\n"
               "  --find PATH NAME            Search below PATH\n"
-              "  --index-add PATH | --index-remove PATH | --index-refresh | --index-rebuild\n"
+              "  --index-add PATH | --index-remove PATH | --index-refresh | "
+              "--index-rebuild\n"
               "  --indexed QUERY             Search all indexed locations\n"
               "  --compare LEFT RIGHT        Check exact file contents\n"
               "  --sha256 PATH | --verify PATH DIGEST | --tree-size FOLDER\n"
@@ -53,11 +109,13 @@ int command(int argc, char **argv) {
               "  ownership PATH UID:GID\n"
               "  rename|hard-link|symlink SOURCE TARGET, trash|restore PATH...\n"
               "  copy|move [--keep|--skip|--replace] SOURCE... DIRECTORY\n"
-              "  copy --contents SOURCE... DIRECTORY   Private data copy without source metadata\n"
+              "  copy --contents SOURCE... DIRECTORY   Private data copy without "
+              "source metadata\n"
               "  copy --merge SOURCE_FOLDER DIRECTORY\n"
               "  batch-rename [--preview] PATTERN PATH..., template SOURCE TARGET\n"
               "  empty-trash --permanent, restore [--keep|--skip] ITEM...\n"
-              "  archive-add SOURCE ARCHIVE.zip | archive-copy ARCHIVE MEMBER DIRECTORY\n"
+              "  archive-add SOURCE ARCHIVE.zip | archive-copy ARCHIVE MEMBER "
+              "DIRECTORY\n"
               "  zip|extract SOURCE DIRECTORY, delete --permanent PATH...\n");
         return 0;
     }
@@ -248,11 +306,11 @@ int command(int argc, char **argv) {
     if (arg(2) == "empty-trash") {
         if (argc != 4 || arg(3) != "--permanent")
             return error("Emptying Trash requires --permanent.");
-        if (auto rc = trash_contents(r)) return error(describe(rc));
-        if (!r.count) return 0;
+        TrashSelection trash;
+        if (auto rc = trash.collect()) return error(describe(rc));
         Channel job{};
-        auto result = perform(r, job);
-        return result.error ? error(describe(result.error)) : 0;
+        auto result = trash.empty(job);
+        return result.error ? error(failure_report(Op::Delete, result, trash.count)) : 0;
     }
     unsigned index = 0;
     for (auto name : verbs) {
@@ -290,6 +348,11 @@ int command(int argc, char **argv) {
         }
     } else if (r.op == Op::Delete && arg(begin++) != "--permanent")
         return error("Permanent deletion requires --permanent.");
+    if (acl_op(r.op)) {
+        if (argc != 5 || arg(4).empty() || !r.member.assign(arg(4)).good)
+            return error("Supply a path and ACL rules.");
+        --end;
+    }
     if (r.op == Op::Owner) {
         if (argc != 5 || !owner_pair(arg(4), r.parameter))
             return error("Supply a path and numeric UID:GID.");
@@ -317,7 +380,7 @@ int command(int argc, char **argv) {
         if (os::stat(item.path, item.id) || !folder(item.id)) return error("Unknown parent.");
     } else {
         if (r.op != Op::Batch && r.op != Op::Delete && r.op != Op::Trash && r.op != Op::Restore &&
-            r.op != Op::Mode && r.op != Op::Owner) {
+            r.op != Op::Mode && r.op != Op::Owner && !acl_op(r.op)) {
             if (end - begin < 2) return error("Supply a source and destination.");
             r.destination =
                 path(--end, r.op == Op::Append || r.op == Op::Template || r.op == Op::Rename ||
@@ -349,15 +412,11 @@ int command(int argc, char **argv) {
         if (result.error == -EKEYREJECTED)
             return error("The archive did not accept that password.");
     }
-    if (!result.retained.empty()) {
-        print("Retained at ", 2);
-        print(result.retained, 2);
-        print("\n", 2);
-    }
-    if (result.metadata_failure) print("Cannot preserve source metadata. ", 2);
-    if (result.error) return error(describe(result.error));
+    if (result.error) return error(failure_report(r.op, result, r.count));
     if (r.contents_only)
-        print("Copied file data without preserving attributes or hard-link relationships.\n", 2);
+        print("Copied file data without preserving attributes or hard-link "
+              "relationships.\n",
+              2);
     if (!result.target.empty()) {
         print(result.target);
         print("\n");

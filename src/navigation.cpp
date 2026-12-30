@@ -6,8 +6,7 @@ void Browser::pin(View target, bool edit) {
     Path p(target);
     if (p.empty()) return;
     unsigned i = 0;
-    while (i < state.pinned && state.bookmarks[i].view() != p.view())
-        ++i;
+    while (i < state.pinned && state.bookmarks[i].view() != p.view()) ++i;
     if (i == state.pinned) {
         if (i >= 32) {
             notice("Bookmark list full.");
@@ -18,8 +17,7 @@ void Browser::pin(View target, bool edit) {
         ++state.pinned;
         notice("Bookmarked.");
     } else if (!edit) {
-        for (unsigned j = i + 1; j < state.pinned; ++j)
-            state.swap_pins(j - 1, j);
+        for (unsigned j = i + 1; j < state.pinned; ++j) state.swap_pins(j - 1, j);
         --state.pinned;
         notice("Bookmark removed.");
     }
@@ -84,8 +82,7 @@ void Browser::tab_action(int k) {
         }
         if (k == (ctrl('t') | shift)) {
             state.tabs[state.count] = closed[0];
-            for (unsigned j = 1; j < closed_count; ++j)
-                closed[j - 1] = closed[j];
+            for (unsigned j = 1; j < closed_count; ++j) closed[j - 1] = closed[j];
             --closed_count;
         } else
             state.tabs[state.count] = tab();
@@ -152,8 +149,7 @@ void Browser::open_file(bool choose) {
     title.assign(tr("Open with    /    Ctrl+Enter sets the default"));
     body.reset();
     scroll = 0;
-    for (unsigned i = 0; i < apps.count; ++i)
-        body.add(part(apps.choices[i], 0, 38)).ch('\n');
+    for (unsigned i = 0; i < apps.count; ++i) body.add(part(apps.choices[i], 0, 38)).ch('\n');
 }
 void Browser::choose_app(bool make_default) {
     dialog = Dialog::None;
@@ -167,18 +163,25 @@ void Browser::choose_app(bool make_default) {
 } // namespace files
 namespace files {
 void Browser::clear_trash() {
-    if (auto rc = trash_contents(work)) {
+    if (worker) return;
+    if (auto rc = trash_selection.collect()) {
+        trash_selection.reset();
         notice(describe(rc));
         return;
     }
-    if (!work.count) {
+    if (!trash_selection.count) {
+        trash_selection.reset();
         notice("Trash is empty.");
         return;
     }
+    work.op = Op::Delete;
+    work.count = 0;
+    work.destination.reset();
     Text<32768> details("Permanently remove ");
-    details.number(work.count).add(" entries and all their contents? This cannot be undone.\n\n");
-    for (unsigned i = 0; i < work.count && details.used < 30000; ++i)
-        details.add(base(work.items[i].path)).ch('\n');
+    details.number(trash_selection.count)
+        .add(" entries and all their contents? This cannot be undone.\n\n");
+    for (unsigned i = 0; i < trash_selection.count && details.used < 30000; ++i)
+        details.add(printable_path(trash_selection.items()[i].name)).ch('\n');
     show(Dialog::Erase, "Empty Trash permanently?", details);
 }
 } // namespace files

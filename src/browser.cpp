@@ -165,11 +165,9 @@ void Browser::close_tab() {
     }
     save_view();
     if (closed_count < 4) ++closed_count;
-    for (unsigned i = closed_count - 1; i; --i)
-        closed[i] = closed[i - 1];
+    for (unsigned i = closed_count - 1; i; --i) closed[i] = closed[i - 1];
     closed[0] = tab();
-    for (unsigned i = state.active + 1; i < state.count; i++)
-        state.tabs[i - 1] = state.tabs[i];
+    for (unsigned i = state.active + 1; i < state.count; i++) state.tabs[i - 1] = state.tabs[i];
     --state.count;
     state.active = min(state.active, state.count - 1);
     schedule();
@@ -309,6 +307,7 @@ void Browser::activate() {
         inspect_item(true);
 }
 void Browser::dismiss() {
+    trash_selection.reset();
     if (dialog == Dialog::Password) password.clear();
     dialog = Dialog::None;
     filter_deadline = 0;
@@ -417,6 +416,26 @@ void Browser::capture_ready(Op op) {
     case Op::SymLink:
         prompt(Dialog::Soft, "New symbolic link");
         return;
+    case Op::AccessAcl:
+    case Op::DefaultAcl: {
+        const auto &item = r.items[0];
+        if (!regular(item.id) && !folder(item.id)) {
+            notice("Choose a file or folder.");
+            return;
+        }
+        auto file = os::open(item.path);
+        Path current;
+        if (auto rc =
+                file ? acl_text(file.n, item.id, op == Op::DefaultAcl, current) : long(file.n)) {
+            notice(describe(rc));
+            return;
+        }
+        prompt(Dialog::Acl,
+               op == Op::DefaultAcl ? "Default ACL    /    none removes inheritance"
+                                    : "Access ACL    /    u::rwx,g::r-x,o::---",
+               current);
+        return;
+    }
     case Op::Owner: {
         Line ids;
         ids.number(r.items[0].id.st_uid).ch(':').number(r.items[0].id.st_gid);
@@ -500,7 +519,10 @@ void Browser::start() {
     }
     worker_started = now();
     worker = sys(__NR_fork);
-    if (worker) password.clear();
+    if (worker) {
+        password.clear();
+        trash_selection.reset();
+    }
     if (worker < 0) {
         worker = 0;
         notice("Could not start file operation.");
@@ -510,6 +532,8 @@ void Browser::start() {
         if (!platform_action.empty())
             channel->result.error =
                 platform_request(platform_action, platform_target, channel->result.target);
+        else if (work.op == Op::Delete && !work.count && trash_selection.count)
+            channel->result = trash_selection.empty(*channel);
         else if (inspecting && archive_preview)
             channel->result.error = archive_list(work.items[0], *channel, channel->details);
         else if (inspecting)
@@ -616,13 +640,7 @@ void Browser::result() {
     }
     save_view();
     if (r.error) {
-        Text<32768> details;
-        details.add(tr(describe(r.error)));
-        if (r.uncertain) details.add("\nInspect the source and destination.");
-        if (r.completed) details.add("\nAlready completed    ").number(r.completed);
-        if (!r.retained.empty()) details.add("\nRetained at    ").add(r.retained);
-        if (r.metadata_failure) details.add("\nCannot preserve all source attributes.");
-        if (!r.target.empty()) details.add("\nTarget    ").add(r.target);
+        auto details = failure_report(work.op, r, channel->planned ? channel->planned : work.count);
         bool retry = (work.op == Op::Copy || work.op == Op::Move) &&
                      work.conflict != Conflict::Merge && !r.uncertain && r.retained.empty() &&
                      r.error != -ECANCELED && r.error != -ESTALE && r.error != -EINVAL &&
@@ -806,6 +824,11 @@ void Browser::complete() {
     }
     if (which == Dialog::Pattern) {
         list().mark_matching(input);
+        return;
+    }
+    if (which == Dialog::Acl) {
+        work.member = input;
+        start();
         return;
     }
     if (which == Dialog::Owner) {

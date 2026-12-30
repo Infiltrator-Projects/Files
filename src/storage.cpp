@@ -51,7 +51,10 @@ View describe(long status) {
     case EXDEV:
         return "Cannot cross a mount here";
     case ENAMETOOLONG:
-        return "Path too long";
+        return "Name or path exceeds the destination limit";
+    case EILSEQ:
+        return "The destination cannot represent this name. Choose another spelling";
+
     case E2BIG:
         return "The operation exceeds its safety limit";
     case EOPNOTSUPP:
@@ -68,8 +71,13 @@ View describe(long status) {
     }
 }
 namespace {
-long move(int a, const char *x, int b, const char *y) { return sys(__NR_renameat2, a, x, b, y, 1); }
-long discard(int dir, const char *name, U64 volume, unsigned depth = 0) {
+long move(int a, const char *x, int b, const char *y) {
+    auto rc = sys(__NR_renameat2, a, x, b, y, 1);
+    // Never emulate no-replace with a check followed by plain rename.
+    return rc == -ENOSYS ? -EOPNOTSUPP : rc;
+}
+long discard(int dir, const char *name, U64 volume, unsigned depth = 0, Channel *job = nullptr) {
+    if (job && job->cancelled()) return -ECANCELED;
     Info id{};
     long rc = info(dir, name, id);
     if (rc) return rc;
@@ -80,12 +88,15 @@ long discard(int dir, const char *name, U64 volume, unsigned depth = 0) {
         if (!list.fd || !inspect(list.fd.n, actual) || !same(id, actual)) return -ESTALE;
         View child;
         while (list.next(child))
-            if ((rc = discard(list.fd.n, child.data(), volume, depth + 1))) return rc;
+            if ((rc = discard(list.fd.n, child.data(), volume, depth + 1, job))) return rc;
         if (list.error) return list.error;
     }
     Info final{};
     if (info(dir, name, final) || !same(id, final)) return -ESTALE;
-    return sys(__NR_unlinkat, dir, name, folder(id) ? AT_REMOVEDIR : 0);
+    if (job && job->cancelled()) return -ECANCELED;
+    auto removed = sys(__NR_unlinkat, dir, name, folder(id) ? AT_REMOVEDIR : 0);
+    if (!removed && job) __atomic_fetch_add(&job->removed, 1, __ATOMIC_RELEASE);
+    return removed;
 }
 // Release only an empty directory whose descriptor still identifies the
 // original private workspace. Never recursively clean through its public name.
@@ -114,7 +125,10 @@ struct Stage {
 };
 struct Buffers {
     bool contents_only{}, metadata_failure{};
-    Byte a[65536], b[65536];
+    // Sample verified throughput over neighbouring block sizes on this
+    // actual transfer. Re-sample periodically as device load changes.
+    static constexpr unsigned minimum = 16384, maximum = 262144;
+    Byte a[maximum], b[maximum];
     char names[65536];
     struct LinkRecord {
         Info source{};
@@ -123,8 +137,7 @@ struct Buffers {
     LinkRecord links[256];
     unsigned saved{};
     void reset_links() {
-        while (saved)
-            links[--saved].output.reset();
+        while (saved) links[--saved].output.reset();
     }
     // Skip source holes. A clone or a published duplicate is checked
     // independently before treating either region as empty.
@@ -137,6 +150,13 @@ struct Buffers {
         }
         bool extents = true;
         U64 until = 0;
+        unsigned window = minimum, preferred = minimum, samples = 0;
+        U64 elapsed = 0, best = 0;
+        auto ticks = []() {
+            Time t{};
+            sys(__NR_clock_gettime, 1, &t);
+            return U64(t.sec) * 1000000000 + U64(t.nano);
+        };
         for (U64 at = 0; at < size;) {
             if (progress.cancelled()) return -ECANCELED;
             if (extents && at == until) {
@@ -167,8 +187,10 @@ struct Buffers {
                     }
                 }
             }
-            auto n = min<U64>(sizeof a, (extents ? until : size) - at);
-            if (!n || !pread(from, a, n, at)) return -EIO;
+            auto n = min<U64>(window, (extents ? until : size) - at);
+            const auto begin = ticks();
+            if (!n) return -EIO;
+            if (auto error = infiltratr_pread_full(from, a, n, at)) return -error;
             if (!verify && !cloned) {
                 bool zeros = !extents;
                 if (zeros)
@@ -188,6 +210,25 @@ struct Buffers {
             }
             if (!pread(to, b, n, at) || __builtin_memcmp(a, b, n)) return -EIO;
             at += n;
+            if (n == window) {
+                elapsed += max<U64>(1, ticks() - begin);
+                ++samples;
+                if (samples <= 20 && samples % 4 == 0) {
+                    auto rate = (U64(window) * 4000000000ULL) / max<U64>(elapsed, 1);
+                    if (rate > best) {
+                        best = rate;
+                        preferred = window;
+                    }
+                    elapsed = 0;
+                    window = window == maximum ? preferred : window * 2;
+                }
+                if (samples == 256) {
+                    samples = 0;
+                    best = elapsed = 0;
+                    window = minimum;
+                }
+                __atomic_store_n(&progress.block_size, window, __ATOMIC_RELAXED);
+            }
             if (!verify) progress.advance(n);
         }
         return 0;
@@ -215,7 +256,7 @@ struct Buffers {
             View k(key);
             i += long(k.size() + 1);
             if (k == "security.capability") return -EOPNOTSUPP;
-            long bytes = sys(__NR_fgetxattr, input, key, a, sizeof a);
+            long bytes = sys(__NR_fgetxattr, input, key, a, 65536);
             if (bytes < 0) return bytes;
             long rc = sys(__NR_fsetxattr, output, key, a, bytes, 0);
             if (rc) return rc;
@@ -223,7 +264,8 @@ struct Buffers {
                 __builtin_memcmp(a, b, size_t(bytes)))
                 return -EIO;
         }
-        Time times[2] = {{0, 1073741822}, {long(s.st_mtime), long(s.st_mtime_nsec)}};
+        Time times[2] = {{long(s.st_atime), long(s.st_atime_nsec)},
+                         {long(s.st_mtime), long(s.st_mtime_nsec)}};
         if (sys(__NR_utimensat, output, 0, times, 0)) return -EIO;
         Info check{};
         if (!inspect(output, check) || check.st_uid != s.st_uid || check.st_gid != s.st_gid ||
@@ -334,7 +376,7 @@ struct Buffers {
 struct Plan {
     Path output;
     Info previous{}, directory_id{};
-    bool exists = false, skip = false;
+    bool exists = false, skip = false, spelling = false;
 };
 bool same_dir(int fd, const Info &id) {
     Info got{};
@@ -362,7 +404,7 @@ bool duplicate(Plan *list, unsigned n, View dest) {
 // journal or creating another sibling can change its length and mtime.
 // Bind identity, type, mode and ownership and publish with no replacement.
 bool matches_request(Op op, const Info &expected, const Info &actual) {
-    if (op == Op::Owner)
+    if (op == Op::Owner || acl_op(op))
         return stable(expected, actual) && expected.st_uid == actual.st_uid &&
                expected.st_gid == actual.st_gid && expected.st_ctime == actual.st_ctime &&
                expected.st_ctime_nsec == actual.st_ctime_nsec;
@@ -370,11 +412,15 @@ bool matches_request(Op op, const Info &expected, const Info &actual) {
     return folder(actual) && same(expected, actual) && expected.st_mode == actual.st_mode &&
            expected.st_uid == actual.st_uid && expected.st_gid == actual.st_gid;
 }
-long plan_all(const Request &r, Plan *plans, Channel &progress) {
+long plan_all(const Request &r, Plan *plans, Channel &progress, Outcome *evidence = nullptr) {
     if (!r.count || r.count > batch_limit) return -EINVAL;
     for (unsigned i = 0; i < r.count; i++) {
         if (progress.cancelled()) return -ECANCELED;
         auto &s = r.items[i];
+        if (evidence) {
+            evidence->source = s.path;
+            evidence->target = r.destination;
+        }
         auto &p = plans[i];
         p = {};
         Info observed{};
@@ -395,7 +441,9 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
             auto dir = trash_folder();
             if (!private_dir(dir) || !private_dir(join(parent(dir), "info"))) return -EACCES;
             Name n;
-            n.number(random(), 16).ch('-').add(part(name, 0, 210));
+            size_t cut = min<size_t>(210, name.size());
+            while (cut && cut < name.size() && (Byte(name[cut]) & 192) == 128) --cut;
+            n.number(random(), 16).ch('-').add(part(name, 0, cut));
             p.output = join(dir, n);
             break;
         }
@@ -414,6 +462,8 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
             if (!original_path(s.path, p.output)) return -EBADMSG;
             break;
         case Op::Delete:
+        case Op::AccessAcl:
+        case Op::DefaultAcl:
         case Op::Owner:
         case Op::Mode:
             p.output = s.path;
@@ -438,13 +488,19 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
             break;
         }
         if (p.skip) continue;
+        if (evidence) evidence->target = p.output;
         if (p.output.empty() || p.output.data[0] != '/' || !leaf(base(p.output))) return -EINVAL;
         auto dir = directory(parent(p.output));
-        if (!dir || !inspect(dir.n, p.directory_id)) return -ENOTDIR;
+        if (!dir) return dir.n;
+        if (!inspect(dir.n, p.directory_id)) return -EIO;
+        if (r.op != Op::Owner && r.op != Op::Mode && !acl_op(r.op)) {
+            auto access = sys(__NR_faccessat2, dir.n, ".", 3, AT_EACCESS);
+            if (access && access != -ENOSYS) return access;
+        }
         if (creating(r.op) && !matches_request(r.op, s.id, p.directory_id)) return -ESTALE;
         if ((r.op == Op::Copy || r.op == Op::Move) && r.bound && !same(r.directory, p.directory_id))
             return -ESTALE;
-        if (r.op == Op::Owner || r.op == Op::Mode || r.op == Op::Delete) continue;
+        if (r.op == Op::Owner || r.op == Op::Mode || acl_op(r.op) || r.op == Op::Delete) continue;
         if (folder(s.id) &&
             (r.op == Op::Copy || r.op == Op::Move || r.op == Op::Rename || r.op == Op::Trash ||
              r.op == Op::Zip || r.op == Op::Append || r.op == Op::Restore)) {
@@ -470,6 +526,24 @@ long plan_all(const Request &r, Plan *plans, Channel &progress) {
                 (!rc && (!stable(old, p.previous) || old.st_ctime != p.previous.st_ctime ||
                          old.st_ctime_nsec != p.previous.st_ctime_nsec)))
                 return -ESTALE;
+        }
+        // A case-folding filesystem can resolve both spellings to a single
+        // directory entry. A second directory entry (hard link) is a collision.
+        if (!rc && (r.op == Op::Rename || r.op == Op::Batch) && same(s.id, p.previous) &&
+            s.path.view() != p.output.view() && parent(s.path) == parent(p.output)) {
+            Directory entries(openat(dir.n, ".", O_RDONLY | O_DIRECTORY));
+            bool old = false, other = false;
+            View listed;
+            while (entries.next(listed)) {
+                if (progress.cancelled()) return -ECANCELED;
+                old |= listed == name;
+                other |= listed == base(p.output);
+            }
+            if (entries.error) return entries.error;
+            if (old && !other && !duplicate(plans, i, p.output)) {
+                p.spelling = true;
+                continue;
+            }
         }
         bool repeated = duplicate(plans, i, p.output);
         if (!rc || repeated) {
@@ -620,6 +694,17 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
         return -ESTALE;
     if (progress.cancelled()) return -ECANCELED;
     long rc = 0;
+    if (acl_op(r.op)) {
+        if (r.count != 1 || (!regular(s.id) && !folder(s.id))) return -EINVAL;
+        auto held = openat(in.n, old.c());
+        if (!held) return held.n;
+        if (auto e = edit_acl(held.n, s.id, r.op == Op::DefaultAcl, r.member, result)) return e;
+        if (info(in.n, old.c(), current) || !same(current, s.id)) {
+            result.uncertain = true;
+            return -ESTALE;
+        }
+        return 0;
+    }
     if (r.op == Op::Owner) {
         unsigned uid = unsigned(r.parameter >> 32), gid = unsigned(r.parameter);
         if (uid == 0xffffffffu || gid == 0xffffffffu || r.count != 1 ||
@@ -670,7 +755,18 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
             return -ESTALE;
         }
         if (!q.fd.sync() || !in.sync()) return -EIO;
-        if ((rc = discard(q.fd.n, "old", s.id.st_dev))) return rc;
+        auto baseline = __atomic_load_n(&progress.removed, __ATOMIC_RELAXED);
+        rc = discard(q.fd.n, "old", s.id.st_dev, 0, &progress);
+        result.removed = __atomic_load_n(&progress.removed, __ATOMIC_ACQUIRE);
+        if (rc) {
+            // An untouched selection can be restored. Never return a partially
+            // deleted tree under the original name as if it were complete.
+            if (result.removed == baseline && !move(q.fd.n, "old", in.n, old.c())) {
+                result.retained.reset();
+                if (!in.sync() || !q.fd.sync()) result.uncertain = true;
+            }
+            return rc;
+        }
         result.retained.reset();
         if (parent(s.path) == trash_folder().view()) {
             auto meta = trash_info(s.path);
@@ -680,6 +776,26 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
     }
     Stage q;
     if ((rc = q.begin(out.n))) return rc;
+    if (p.spelling) {
+        if ((rc = move(in.n, old.c(), q.fd.n, "old"))) return rc;
+        result.retained = join(join(parent(s.path), q.name), "old");
+        if (info(q.fd.n, "old", current) || !stable(current, s.id) || !q.fd.sync() || !in.sync())
+            rc = -ESTALE;
+        if (!rc && progress.cancelled()) rc = -ECANCELED;
+        if (!rc) rc = move(q.fd.n, "old", out.n, next.c());
+        if (rc) {
+            if (!move(q.fd.n, "old", in.n, old.c())) result.retained.reset();
+            if (!in.sync() || !q.fd.sync()) result.uncertain = true;
+            return rc;
+        }
+        result.retained.reset();
+        result.published = true;
+        if (!out.sync() || !q.fd.sync() || info(out.n, next.c(), current) || !same(current, s.id)) {
+            result.uncertain = true;
+            return -EIO;
+        }
+        return 0;
+    }
     bool relocating =
         r.op == Op::Move || r.op == Op::Rename || r.op == Op::Trash || r.op == Op::Restore;
     relocating |= r.op == Op::Batch;
@@ -736,8 +852,7 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
     auto cleanup = [&] {
         if (!direct) {
             long err = discard(q.fd.n, "new", p.directory_id.st_dev);
-            if (err && err != -ENOENT)
-                result.retained = join(join(parent(p.output), q.name), "new");
+            if (err && err != -ENOENT) result.retain(join(join(parent(p.output), q.name), "new"));
         }
     };
     Info ready = s.id;
@@ -780,6 +895,7 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
         cleanup();
         return rc;
     }
+    result.published = true;
     result.uncertain = true;
     if (!out.sync() || !q.fd.sync() || (direct && !in.sync()) || info(out.n, next.c(), current) ||
         !same(current, ready))
@@ -798,11 +914,11 @@ long perform_one(const Source &s, const Plan &p, const Request &r, Channel &prog
             rc = -ESTALE;
         if (rc) {
             if (move(retired.fd.n, "source", in.n, old.c()))
-                result.retained = join(join(parent(s.path), retired.name), "source");
+                result.retain(join(join(parent(s.path), retired.name), "source"));
             return rc;
         }
         if ((rc = discard(retired.fd.n, "source", s.id.st_dev))) {
-            result.retained = join(join(parent(s.path), retired.name), "source");
+            result.retain(join(join(parent(s.path), retired.name), "source"));
             return rc;
         }
         if (!retired.fd.sync()) return -EIO;
@@ -854,6 +970,8 @@ long preview_rename(const Request &request, Text<32768> &out) {
 }
 Outcome perform(const Request &input, Channel &progress, View password) {
     Outcome result;
+    if (input.count) result.source = input.items[0].path;
+    result.target = input.destination;
     if (input.contents_only && (input.op != Op::Copy || input.conflict == Conflict::Replace ||
                                 input.conflict == Conflict::Merge)) {
         result.error = -EINVAL;
@@ -877,18 +995,31 @@ Outcome perform(const Request &input, Channel &progress, View password) {
         result.error = plan_merge(input, items, plans, progress);
         selected = &items;
     } else
-        result.error = plan_all(input, plans, progress);
+        result.error = plan_all(input, plans, progress, &result);
     const Request &request = *selected;
-    __atomic_store_n(&progress.planned, request.count, __ATOMIC_RELEASE);
+    __atomic_store_n(&progress.planned, progress.overall ? progress.overall : request.count,
+                     __ATOMIC_RELEASE);
     if (result.error) return result;
     DeviceSchedule schedule;
+    U64 total{};
+    bool known = request.op == Op::Copy || request.op == Op::Template || request.op == Op::Move;
     for (unsigned i = 0; i < request.count; ++i) {
         if (plans[i].skip) continue;
+        const auto &id = request.items[i].id;
+        if (!regular(id) || id.st_size < 0)
+            known = false;
+        else if (known && (request.op != Op::Move || id.st_dev != plans[i].directory_id.st_dev)) {
+            if (!infiltratr_u64_add_checked(total, id.st_size, &total)) known = false;
+        }
         if ((request.items[i].id.st_ino && !schedule.add(request.items[i].id.st_dev)) ||
             (plans[i].directory_id.st_ino && !schedule.add(plans[i].directory_id.st_dev))) {
             result.error = -E2BIG;
             return result;
         }
+    }
+    if (known) {
+        __atomic_store_n(&progress.total_bytes, total, __ATOMIC_RELEASE);
+        __atomic_store_n(&progress.known, 1, __ATOMIC_RELEASE);
     }
     if ((result.error = schedule.claim(progress))) return result;
     if (!journal.open()) {
@@ -899,9 +1030,14 @@ Outcome perform(const Request &input, Channel &progress, View password) {
     buffer.contents_only = request.contents_only;
     for (unsigned index = 0; index < request.count; index++) {
         result.next = index;
+        result.published = false;
+        result.source = request.items[index].path;
+        result.target = plans[index].output;
         const auto &p = plans[index];
         if (p.skip) {
             ++result.skipped;
+            __atomic_store_n(&progress.completed,
+                             progress.offset + result.completed + result.skipped, __ATOMIC_RELEASE);
             continue;
         }
         if (progress.cancelled()) {
@@ -923,9 +1059,11 @@ Outcome perform(const Request &input, Channel &progress, View password) {
             perform_one(request.items[index], p, request, progress, result, buffer, password);
         result.metadata_failure = buffer.metadata_failure;
         if (!result.error) ++result.completed;
-        __atomic_store_n(&progress.completed, result.completed, __ATOMIC_RELEASE);
+        __atomic_store_n(&progress.completed, progress.offset + result.completed + result.skipped,
+                         __ATOMIC_RELEASE);
         if (!journal.finish(intent, result.error,
-                            !result.error || result.uncertain || !result.retained.empty())) {
+                            !result.error || result.uncertain || !result.retained.empty(),
+                            &result)) {
             result.uncertain = true;
             result.error = -EIO;
         }

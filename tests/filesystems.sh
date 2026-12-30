@@ -66,6 +66,11 @@ for system in ext4 xfs btrfs vfat exfat ntfs3; do
     setpriv --reuid="$owner" --regid="$group" --clear-groups --no-new-privs mkdir "$mnt/test"
     stat -c '%a %u:%g %n' "$mnt/test"
     app --list "$mnt" | grep -F "$mnt/test"
+    app --file new-file "$mnt/test/Alpha"
+    app --file rename "$mnt/test/Alpha" "$mnt/test/aLPHa"
+    test "$(ls -A "$mnt/test")" = aLPHa
+    app --file delete --permanent "$mnt/test/aLPHa"
+    echo "Verified case-only rename on $system"
     # A source stamped at creation time can accidentally land on a precision
     # boundary. Exercise both a whole even second and a fractional timestamp.
     if [[ $system == vfat || $system == exfat || $system == ntfs3 ]]; then

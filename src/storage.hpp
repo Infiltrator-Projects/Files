@@ -21,12 +21,16 @@ enum class Op {
     Template,
     Owner,
     Member,
-    Append
+    Append,
+    AccessAcl,
+    DefaultAcl
 };
 inline constexpr View verbs[] = {
-    "folder",       "new-file", "sparse",    "rename",       "hard-link",  "symlink", "permissions",
-    "copy",         "move",     "trash",     "restore",      "delete",     "zip",     "extract",
-    "batch-rename", "template", "ownership", "archive-copy", "archive-add"};
+    "folder",      "new-file", "sparse",       "rename",   "hard-link", "symlink",
+    "permissions", "copy",     "move",         "trash",    "restore",   "delete",
+    "zip",         "extract",  "batch-rename", "template", "ownership", "archive-copy",
+    "archive-add", "acl",      "default-acl"};
+inline bool acl_op(Op op) { return op == Op::AccessAcl || op == Op::DefaultAcl; }
 inline bool owner_pair(View text, U64 &pair) {
     U64 uid, gid;
     if (!parse(field(text, ':'), uid) || !parse(text, gid) || uid >= 0xffffffffULL ||
@@ -68,16 +72,28 @@ struct Request {
 struct Outcome {
     long error{};
     unsigned completed{}, skipped{}, next{};
-    Path target, retained;
+    Path target, retained, additional, source;
+    U64 removed{};
+    bool published{};
+    void retain(const Path &p) {
+        if (retained.empty())
+            retained = p;
+        else
+            additional = p;
+    }
     bool uncertain{}, metadata_failure{};
 };
 struct Channel {
     Destinations observed;
-    alignas(8) U64 bytes;
+    alignas(8) U64 bytes, total_bytes, removed;
+    unsigned known, block_size, offset, overall;
     alignas(4) unsigned completed, stop, ready, paused, flushing, planned, scheduled;
     Outcome result;
     Text<32768> details;
-    void advance(U64 n) { __atomic_fetch_add(&bytes, n, __ATOMIC_RELAXED); }
+    void advance(U64 n) {
+        auto count = __atomic_load_n(&bytes, __ATOMIC_RELAXED);
+        __atomic_store_n(&bytes, infiltratr_u64_add_saturating(count, n), __ATOMIC_RELAXED);
+    }
     bool cancelled() const {
         while (__atomic_load_n(&paused, __ATOMIC_ACQUIRE) &&
                !__atomic_load_n(&stop, __ATOMIC_ACQUIRE)) {
@@ -88,10 +104,28 @@ struct Channel {
     }
 };
 Name rename_as(View format, const Source &item, unsigned ordinal);
-long trash_contents(Request &request);
+struct TrashSelection {
+    struct Item {
+        Name name;
+        os::Info id;
+    };
+    os::Map storage;
+    unsigned count{};
+    Item *items() const { return reinterpret_cast<Item *>(storage.p); }
+    long collect();
+    Outcome empty(Channel &progress) const;
+    void reset() {
+        storage.release();
+        count = 0;
+    }
+};
 long preview_rename(const Request &request, Text<32768> &out);
 Outcome perform(const Request &request, Channel &progress, View password = {});
+long acl_text(int fd, const os::Info &id, bool defaults, Path &out);
+long edit_acl(int fd, const os::Info &s, bool defaults, View text, Outcome &result);
 View describe(long status);
+Text<32768> failure_report(Op op, const Outcome &result, unsigned planned);
+Line progress_report(const Channel &c);
 struct Pending {
     Line id, kind;
     Path source, destination;
@@ -106,7 +140,7 @@ class Journal {
     bool open();
     bool inspect(Pending *operations, unsigned &count);
     bool start(Pending &op);
-    bool finish(const Pending &op, long code, bool changed);
+    bool finish(const Pending &op, long code, bool changed, const Outcome *result = nullptr);
 };
 Path trash_folder();
 bool original_path(View trashed, Path &original);

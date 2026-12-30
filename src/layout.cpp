@@ -4,25 +4,13 @@
 namespace files {
 using P = Paint;
 Line summary(U64 bytes) {
-    constexpr View units[] = {" B", " KiB", " MiB", " GiB", " TiB", " PiB", " EiB"};
+    constexpr const char *units[] = {"B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB"};
     constexpr InfiltratrScaleOptions rules = INFILTRATR_SCALE_OPTIONS_INIT;
-    size_t unit{};
-    long double scaled{};
-    if (!infiltratr_scale_quantity(static_cast<long double>(bytes), &rules, 7, &scaled, &unit))
-        return Line("Unavailable");
-    // Keep the unit policy in Common and emit digits without a libc locale.
-    bool fraction = unit && scaled < rules.integer_threshold;
-    long double value = fraction ? scaled * 10 : scaled;
-    unsigned rounded = static_cast<unsigned>(value);
-    auto remainder = value - rounded;
-    if (remainder > 0.5L || (remainder == 0.5L && (rounded & 1))) ++rounded;
-    Line result;
-    if (fraction)
-        result.number(rounded / 10).ch('.').number(rounded % 10);
-    else
-        result.number(rounded);
-    result.add(units[unit]);
-    return result;
+    char display[64]{};
+    return Line(
+        infiltratr_format_scaled_quantity(bytes, units, 7, "", &rules, display, sizeof display)
+            ? View(display)
+            : tr("Unavailable"));
 }
 namespace {
 View type_name(const os::Info &f, View name) {
@@ -43,8 +31,7 @@ void Browser::draw_list(unsigned side, int left, int width) {
     auto &s = screen;
     bool active = side == tab().active;
     auto style = active ? P::Focus : P::Muted;
-    for (int y = 6; y < s.h - 2; ++y)
-        s.bar(left, y, width, P::Body, pane_hit + int(side));
+    for (int y = 6; y < s.h - 2; ++y) s.bar(left, y, width, P::Body, pane_hit + int(side));
     s.bar(left, 4, width, style, pane_hit + int(side));
     crumbs(side, left, width);
     if (!p.filter.empty() || p.recursive) {
@@ -104,8 +91,7 @@ void Browser::draw_list(unsigned side, int left, int width) {
         bool selected = l.cursor == i;
         P paint = e.marked ? P::Mark : selected ? (active ? P::Selected : P::Field) : P::Body;
         int hit = row_hit + int(side) * side_stride + int(i);
-        for (int k = 0; k < lines; k++)
-            s.bar(x, y + k, w, paint, hit);
+        for (int k = 0; k < lines; k++) s.bar(x, y + k, w, paint, hit);
         auto kind = e.broken ? View("Broken") : e.mount ? View("Mount") : type_name(f, name);
         if ((e.broken || name.starts_with('.') || e.mount ||
              (!os::regular(f) && !os::folder(f) && !os::link(f))) &&
@@ -174,8 +160,7 @@ void Browser::draw_dialog() {
                                 : dialog == Dialog::Menu ? int(action_count) + 5
                                                          : 32);
     int y = (dialog == Dialog::Filter || dialog == Dialog::Search) ? 0 : (s.h - h) / 2;
-    for (int i = 0; i < h; i++)
-        s.bar(x, y + i, w, i ? P::Panel : P::Bar);
+    for (int i = 0; i < h; i++) s.bar(x, y + i, w, i ? P::Panel : P::Bar);
     s.draw(x + 2, y, title, P::Bar, 0, w - 9);
     s.draw(x + w - 5, y, "[x]", P::Bar, Esc);
     if (dialog == Dialog::Preview && !preview_image.path.empty()) {
@@ -228,8 +213,7 @@ void Browser::paint() {
     ++images.frame;
     s.theme = infiltratr_theme_resolve(InfiltratrThemeMode(state.appearance),
                                        os::env("COLORFGBG").ends_with(";0"));
-    for (int i = 0; i < s.h; i++)
-        s.bar(0, i, s.w, P::Body);
+    for (int i = 0; i < s.h; i++) s.bar(0, i, s.w, P::Body);
     if (s.w < 52 || s.h < 13) {
         s.draw(1, 1, tr("Enlarge the window to use Files"), P::Warning);
         return;
@@ -263,8 +247,7 @@ void Browser::paint() {
     s.draw(s.w - 4, 3, " + ", P::Panel, ctrl('t'));
     int margin = state.sidebar && s.w >= 85 ? min(int(state.width), s.w / 3) : 0;
     if (margin) {
-        for (int i = 4; i < s.h - 2; i++)
-            s.bar(0, i, margin, P::Panel);
+        for (int i = 4; i < s.h - 2; i++) s.bar(0, i, margin, P::Panel);
         s.draw(2, 4, tr("PLACES"), P::Hint);
         int row = 5;
         auto place = [&](View label, View target, int hit) {
@@ -318,8 +301,7 @@ void Browser::paint() {
         int width = min(48, (s.w - margin) / (tab().split ? 4 : 3));
         right -= width;
         int left = right + 2;
-        for (int i = 4; i < s.h - 2; ++i)
-            s.bar(right, i, width, P::Panel);
+        for (int i = 4; i < s.h - 2; ++i) s.bar(right, i, width, P::Panel);
         s.draw(left, 4, tr("PREVIEW"), P::Hint);
         s.draw(s.w - 5, 4, "[x]", P::Bar, meta('p'));
         auto &selection = list();
@@ -362,7 +344,7 @@ void Browser::paint() {
             .ch('/')
             .number(planned ? planned : work.count)
             .add("    ")
-            .add(summary(__atomic_load_n(&channel->bytes, __ATOMIC_RELAXED)))
+            .add(progress_report(*channel))
             .add(__atomic_load_n(&channel->paused, __ATOMIC_ACQUIRE)
                      ? tr("    Paused   Space resumes")
                  : __atomic_load_n(&channel->flushing, __ATOMIC_ACQUIRE)
@@ -387,10 +369,10 @@ void Browser::paint() {
                                    : tr("System"),
            P::Accent, F10);
     s.bar(0, s.h - 1, s.w, P::Field);
-    s.draw(
-        2, s.h - 1,
-        tr("F1 Help    F2 Rename    F3 Preview    F4 Search    F6 Move    F8 Trash    F12 Actions"),
-        P::Field, 0, s.w - 4);
+    s.draw(2, s.h - 1,
+           tr("F1 Help    F2 Rename    F3 Preview    F4 Search    F6 Move    F8 "
+              "Trash    F12 Actions"),
+           P::Field, 0, s.w - 4);
     if (inline_editor) {
         s.bar(0, s.h - 1, s.w, P::Field);
         s.draw(2, s.h - 1, title, P::Focus, 0, s.w - 32);

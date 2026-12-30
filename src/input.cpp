@@ -62,6 +62,8 @@ constexpr Choice actions_list[] = {
     {ctrl('s'), "New sparse file                 Ctrl+S"},
     {ctrl('k'), "Create symbolic link            Ctrl+K"},
     {ctrl('j'), "Create hard link                Ctrl+J"},
+    {meta('y'), "Edit access ACL                 Alt+Y"},
+    {meta('y') | shift, "Edit default ACL                Alt+Shift+Y"},
     {meta('o'), "Change ownership                Alt+O"},
     {ctrl('m'), "Change permissions              Ctrl+M"},
     {meta('z'), "Add to existing ZIP             Alt+Z"},
@@ -115,11 +117,9 @@ void Browser::menu() {
         else {
             auto value = tr(part(option.text, 0, gap));
             auto hint = part(option.text, gap);
-            while (hint.starts_with(' '))
-                hint.remove_prefix(1);
+            while (hint.starts_with(' ')) hint.remove_prefix(1);
             body.add(value);
-            for (size_t n = value.size(); n <= 32; ++n)
-                body.ch(' ');
+            for (size_t n = value.size(); n <= 32; ++n) body.ch(' ');
             body.add(hint);
         }
         body.ch('\n');
@@ -233,11 +233,9 @@ void Browser::inspect_item(bool preview) {
         for (size_t i = 0; i < min(sample.size(), size_t(4096)); i += 16) {
             body.number(i, 16, 8).add("   ");
             auto line = part(sample, i, 16);
-            for (char c : line)
-                body.number(Byte(c), 16, 2).ch(' ');
+            for (char c : line) body.number(Byte(c), 16, 2).ch(' ');
             body.add("  ");
-            for (char c : line)
-                body.ch(c >= 32 && c < 127 ? c : '.');
+            for (char c : line) body.ch(c >= 32 && c < 127 ? c : '.');
             body.ch('\n');
         }
     }
@@ -735,8 +733,7 @@ void Browser::input_event(Event event) {
         return;
     }
     if (k == ctrl('a')) {
-        for (unsigned i = 0; i < l.size; i++)
-            l.item(i).marked = true;
+        for (unsigned i = 0; i < l.size; i++) l.item(i).marked = true;
         return;
     }
     if (k == Insert && l.size) {
@@ -789,8 +786,7 @@ void Browser::input_event(Event event) {
         return;
     }
     if (k == meta('i')) {
-        for (unsigned i = 0; i < l.size; ++i)
-            l.item(i).marked = !l.item(i).marked;
+        for (unsigned i = 0; i < l.size; ++i) l.item(i).marked = !l.item(i).marked;
         return;
     }
     if (k == meta('s')) {
@@ -880,8 +876,7 @@ void Browser::input_event(Event event) {
                 folders[count++] = folder_path;
             }
         save_view();
-        for (unsigned i = 0; i < count; ++i)
-            state.add(folders[i]);
+        for (unsigned i = 0; i < count; ++i) state.add(folders[i]);
         refresh(true);
         schedule();
         return;
@@ -1098,6 +1093,10 @@ void Browser::input_event(Event event) {
     case ctrl('k'):
         capture(Op::SymLink);
         break;
+    case meta('y'):
+    case meta('y') | shift:
+        capture(ext ? Op::DefaultAcl : Op::AccessAcl);
+        return;
     case meta('o'):
         capture(Op::Owner);
         break;

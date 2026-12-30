@@ -1,0 +1,121 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Independent operation and metadata checks in disposable user directories."""
+from pathlib import Path
+import os
+import subprocess
+import sys
+import tempfile
+import struct
+
+exe = Path(sys.argv[1]).resolve()
+
+
+def invoke(*args, fail=False):
+    r = subprocess.run([exe, *args], env=env, cwd=root, capture_output=True, timeout=25)
+    assert r.returncode == int(fail), (args, r.returncode, r.stderr)
+    return (r.stderr if fail else r.stdout).decode()
+
+
+def op(*args, fail=False):
+    return invoke("--file", *args, fail=fail)
+
+
+def acl(*rows):
+    return struct.pack("<I", 2) + b"".join(struct.pack("<HHI", t, p, uid) for t, p, uid in rows)
+
+
+with tempfile.TemporaryDirectory(dir=Path.cwd()) as home:
+    env = dict(PATH="/missing", HOME=home, LC_ALL="C", XDG_STATE_HOME=home+"/state",
+               XDG_CONFIG_HOME=home+"/config", XDG_DATA_HOME=home+"/data")
+    root = Path(home)/"workspace"
+    root.mkdir()
+    identity = dict(s.split("=", 1) for s in invoke("--build-info").splitlines())
+    assert identity["application-id"] == "au.com.infiltrator.files" and identity["build-profile"]
+    assert identity["common-library"].startswith("infiltratr-common-")
+    assert invoke("--version").strip() == "Files "+identity["version"]
+    print("Passed Common project identity, application ID, build profile and version")
+
+    src, out = root/"folder", root/"destination"
+    src.mkdir()
+    out.mkdir()
+    f = src/"résumé"
+    f.write_bytes(os.urandom(9*1024*1024+253))
+    stamp = (1704067200123456789, 1714067200123456789)
+    os.utime(f, ns=stamp)
+    os.setxattr(f, "user.contract", b"\0binary\xff\x00")
+    access, default = "system.posix_acl_access", "system.posix_acl_default"
+    named = os.getuid()
+    rules = f"u::rw-,u:{named}:r--,g::---,m::r--,o::---"
+    fallback = f"u::rwx,u:{named}:r-x,g::---,m::r-x,o::---"
+    undefined = 0xffffffff
+    raw = acl((1, 6, undefined), (2, 4, named), (4, 0, undefined), (16, 4, undefined), (32, 0, undefined))
+    op("acl", f, rules)
+    assert os.getxattr(f, access) == raw
+    props = invoke("--properties", f)
+    assert rules in props and "user.contract" in props and f.stat().st_atime_ns == stamp[0]
+    for bad in ["", "u::rwx", "g::rwx,u::rw-,o::---", "u::rw-,u:17777:r--,g::---,o::---",
+                rules+",o::rwx", rules.replace("r--", "rwxz"), rules.replace(str(named), "-1")]:
+        op("acl", f, bad, fail=True)
+        assert os.getxattr(f, access) == raw
+    symlink = root/"alias"
+    symlink.symlink_to(f)
+    op("acl", symlink, "u::rwx,g::---,o::---", fail=True)
+    assert os.getxattr(f, access) == raw
+    op("default-acl", src, fallback)
+    child = src/"inherited"
+    child.touch()
+    assert os.getxattr(child, access) and fallback in invoke("--properties", src)
+    op("copy", src, out)
+    dest = out/src.name
+    result = dest/f.name
+    si, di = f.stat(), result.stat()
+    assert (di.st_uid, di.st_gid, di.st_mode) == (si.st_uid, si.st_gid, si.st_mode)
+    assert (di.st_atime_ns, di.st_mtime_ns) == stamp
+    assert os.getxattr(result, access) == raw and os.getxattr(result, "user.contract") == b"\0binary\xff\x00"
+    assert os.getxattr(dest, default) == os.getxattr(src, default)
+    assert f.read_bytes() == result.read_bytes()
+    op("default-acl", src, "none")
+    op("acl", f, "u::rw-,g::---,o::---")
+    assert default not in os.listxattr(src) and access not in os.listxattr(f)
+    assert os.getxattr(dest, default) and os.getxattr(result, access) == raw
+    print("Passed real ACL editing, inheritance, byte-exact metadata, times, readback and refusal")
+
+    other = src/"RESUME"
+    os.link(f, other)
+    reason = op("rename", f, other, fail=True)
+    assert str(f) in reason and str(other) in reason and "rename" in reason and "[17]" in reason
+    assert other.samefile(f) and other.exists()
+    other.unlink()
+    for new in ("Résumé", "re\u0301sume\u0301", "📘"*63+"字"):
+        target = src/new
+        op("rename", f, target)
+        assert target.name in os.listdir(src) and not f.exists()
+        f = target
+    op("trash", f)
+    trashed, = (Path(home)/"data/Trash/files").iterdir()
+    assert trashed.name.encode("utf-8")
+    f.write_bytes(b"new")
+    op("restore", trashed, fail=True)
+    assert f.read_bytes() == b"new" and trashed.read_bytes() == result.read_bytes()
+    op("restore", "--skip", trashed)
+    assert f.read_bytes() == b"new" and trashed.exists()
+    f.unlink()
+    op("restore", trashed)
+    assert f.read_bytes() == result.read_bytes()
+    assert not invoke("--pending")
+    print("Passed UTF-8 and normalisation, collision evidence, restore and original name preservation")
+
+
+    # The empty request binds the full selection once, including entries
+    # beyond the interactive batch size. Recovery objects are never swept.
+    trash = Path(home)/"data/Trash/files"
+    for i in range(517):
+        (trash/f"receipt {i}").touch()
+    pending = trash/".files-interrupted"
+    pending.mkdir()
+    op("empty-trash", "--permanent", fail=True)
+    assert len(list(trash.iterdir())) == 518
+    pending.rmdir()
+    op("empty-trash", "--permanent")
+    assert not list(trash.iterdir()) and not invoke("--pending")
+    print("Passed emptying more than one batch and preserving interrupted recovery data")

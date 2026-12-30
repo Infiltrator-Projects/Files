@@ -2,10 +2,12 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
-#include <string_view>
-#include <infiltratr/utf8.h>
+#include <infiltratr/arithmetic.h>
+#include <infiltratr/core.h>
 #include <infiltratr/posix.h>
 #include <infiltratr/temporal.h>
+#include <infiltratr/utf8.h>
+#include <string_view>
 
 namespace files {
 using View = std::string_view;
@@ -18,9 +20,9 @@ template <class T> constexpr T max(T a, T b) { return a > b ? a : b; }
 constexpr View part(View text, size_t pos, size_t count = View::npos) {
     return pos >= text.size() ? View{} : View(text.data() + pos, min(count, text.size() - pos));
 }
-constexpr bool digit(char c) { return c >= '0' && c <= '9'; }
-constexpr char lower(char c) { return c >= 'A' && c <= 'Z' ? char(c + 32) : c; }
-constexpr int hex(char c) {
+inline bool digit(char c) { return infiltratr_ascii_is_digit(Byte(c)); }
+inline char lower(char c) { return char(infiltratr_ascii_to_lower(Byte(c))); }
+inline int hex(char c) {
     return digit(c) ? c - '0' : lower(c) >= 'a' && lower(c) <= 'f' ? lower(c) - 'a' + 10 : -1;
 }
 inline bool parse(View s, U64 &out, unsigned base = 10) {
@@ -56,7 +58,8 @@ template <size_t N> struct Text {
         data[used] = 0;
     }
     constexpr Text &add(View s) {
-        if (!good || s.size() > N - used - 1) {
+        size_t total{};
+        if (!good || !infiltratr_size_add_checked(used, s.size(), &total) || total >= N) {
             good = false;
             return *this;
         }
@@ -82,15 +85,13 @@ template <size_t N> struct Text {
             tmp[j++] = "0123456789abcdef"[n % base];
             n /= base;
         } while (n || j < width);
-        while (j)
-            ch(tmp[--j]);
+        while (j) ch(tmp[--j]);
         return *this;
     }
     constexpr void backspace() {
         if (!used) return;
         size_t p = used - 1;
-        while (p && (Byte(data[p]) & 0xc0) == 0x80)
-            --p;
+        while (p && (Byte(data[p]) & 0xc0) == 0x80) --p;
         trim(p);
     }
     constexpr Text &assign(View v) {
@@ -149,8 +150,7 @@ inline Path argument(View cwd, View input, bool require_item = false) {
     // Navigation may resolve . and .., but they never identify a mutation target.
     auto finish = [&](View raw) {
         if (require_item) {
-            while (raw.ends_with('/'))
-                raw.remove_suffix(1);
+            while (raw.ends_with('/')) raw.remove_suffix(1);
             if (!leaf(base(raw))) return Path{};
         }
         return resolve(cwd, raw);
@@ -209,8 +209,7 @@ inline bool match(View text, View query, bool exact_case = false) {
     auto eq = [&](char a, char b) { return exact_case ? a == b : lower(a) == lower(b); };
     for (size_t i = 0; i + query.size() <= text.size(); ++i) {
         size_t j = 0;
-        while (j < query.size() && eq(text[i + j], query[j]))
-            ++j;
+        while (j < query.size() && eq(text[i + j], query[j])) ++j;
         if (j == query.size()) return true;
     }
     return false;
@@ -219,15 +218,11 @@ inline int natural(View a, View b) {
     size_t x = 0, y = 0;
     while (x < a.size() && y < b.size()) {
         if (digit(a[x]) && digit(b[y])) {
-            while (x < a.size() && a[x] == '0')
-                ++x;
-            while (y < b.size() && b[y] == '0')
-                ++y;
+            while (x < a.size() && a[x] == '0') ++x;
+            while (y < b.size() && b[y] == '0') ++y;
             size_t u = x, v = y;
-            while (x < a.size() && digit(a[x]))
-                ++x;
-            while (y < b.size() && digit(b[y]))
-                ++y;
+            while (x < a.size() && digit(a[x])) ++x;
+            while (y < b.size() && digit(b[y])) ++y;
             if (x - u != y - v) return x - u < y - v ? -1 : 1;
             auto c = part(a, u, x - u).compare(part(b, v, y - v));
             if (c) return c;

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "storage.hpp"
+#include <new>
 namespace files {
 using namespace os;
 Name rename_as(View format, const Source &item, unsigned ordinal) {
@@ -57,18 +58,49 @@ Name rename_as(View format, const Source &item, unsigned ordinal) {
     }
     return name;
 }
-long trash_contents(Request &request) {
+long TrashSelection::collect() {
+    reset();
     auto root = trash_folder();
     if (!private_dir(root)) return -EACCES;
     Directory dir(directory(root));
-    request.op = Op::Delete;
-    request.count = 0;
-    request.conflict = Conflict::Ask;
-    View item;
-    while (dir.next(item)) {
-        if (request.count == batch_limit) return -E2BIG;
-        if (!request.items[request.count++].capture(join(root, item))) return -ESTALE;
+    constexpr unsigned limit = 100000;
+    if (!storage.get(sizeof(Item) * limit)) return -ENOMEM;
+    View name;
+    while (dir.next(name)) {
+        if (count == limit) return -E2BIG;
+        // A recovery workspace can contain a partially removed object.
+        // Leave it for explicit inspection, even on another empty request.
+        if (name.starts_with(".files-")) return -EBUSY;
+        auto &item = *::new (items() + count) Item{};
+        if (!leaf(name)) return -EINVAL;
+        item.name.assign(name);
+        if (auto rc = info(dir.fd.n, item.name.c(), item.id)) return rc;
+        ++count;
     }
     return dir.error;
+}
+Outcome TrashSelection::empty(Channel &progress) const {
+    Map mem(sizeof(Request));
+    Outcome result{};
+    if (!mem.p) {
+        result.error = -ENOMEM;
+        return result;
+    }
+    auto &r = *::new (mem.p) Request{};
+    r.op = Op::Delete;
+    auto root = trash_folder();
+    progress.overall = count;
+    for (unsigned offset = 0; offset < count; offset += batch_limit) {
+        progress.offset = offset;
+        r.count = min(count - offset, batch_limit);
+        for (unsigned i = 0; i < r.count; ++i) {
+            auto &entry = items()[offset + i];
+            r.items[i] = {join(root, entry.name), entry.id};
+        }
+        result = perform(r, progress);
+        result.completed += offset;
+        if (result.error) break;
+    }
+    return result;
 }
 } // namespace files

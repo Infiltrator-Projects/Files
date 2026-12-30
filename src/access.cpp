@@ -51,18 +51,15 @@ Accessible &Tree::add(Role role, int parent, View label, int hit) {
     node.parent = parent;
     node.hit = hit;
     size_t n = min(label.size(), sizeof node.name.data - 1);
-    while (n && n < label.size() && (Byte(label[n]) & 192) == 128)
-        --n;
+    while (n && n < label.size() && (Byte(label[n]) & 192) == 128) --n;
     node.name.assign(part(label, 0, n));
     return node;
 }
 namespace {
 Line text_at(const Surface &s, int y, int start, int end) {
     Line label;
-    while (start < end && s.grid[y][start].ch == ' ')
-        ++start;
-    while (end > start && s.grid[y][end - 1].ch == ' ')
-        --end;
+    while (start < end && s.grid[y][start].ch == ' ') ++start;
+    while (end > start && s.grid[y][end - 1].ch == ' ') --end;
     for (int x = start; x < end; ++x) {
         char data[4];
         size_t bytes{};
@@ -141,8 +138,7 @@ void Tree::read(Browser &app) {
         } else if (!app.body.empty() && app.dialog != Dialog::Menu &&
                    app.dialog != Dialog::OpenWith) {
             auto body = app.body.view();
-            for (int j = 0; j < app.scroll && !body.empty(); ++j)
-                field(body, '\n');
+            for (int j = 0; j < app.scroll && !body.empty(); ++j) field(body, '\n');
             while (!body.empty() && count < 40) {
                 auto value = field(body, '\n');
                 if (!value.empty()) add(Role::Label, 2, printable_path(value));
@@ -153,8 +149,7 @@ void Tree::read(Browser &app) {
         for (int x = 0; x < s.w && count < max_nodes - 2;) {
             auto cell = s.grid[y][x];
             int start = x++;
-            while (x < s.w && s.grid[y][x].hit == cell.hit)
-                ++x;
+            while (x < s.w && s.grid[y][x].hit == cell.hit) ++x;
             int hit = cell.hit;
             if (!hit || (hit >= row_hit && hit < crumb_hit) ||
                 (hit >= pane_hit && hit <= pane_hit + 1))
@@ -211,7 +206,7 @@ void Tree::read(Browser &app) {
                 .add(tr(" of "))
                 .number(app.work.count)
                 .add(", ")
-                .add(summary(__atomic_load_n(&job.bytes, __ATOMIC_RELAXED)));
+                .add(progress_report(job));
         }
     } else if (!app.status.empty())
         status.name.assign(part(printable_path(app.status).view(), 0, 1000));

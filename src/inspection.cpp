@@ -32,8 +32,8 @@ class Sha256 {
         }
         U32 a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], z = h[7];
         for (unsigned i = 0; i < 64; i++) {
-            U32 t =
-                z + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + ((e & f) ^ ((~e) & g)) + round[i] + w[i];
+            U32 t = z + (rot(e, 6) ^ rot(e, 11) ^ rot(e, 25)) + ((e & f) ^ ((~e) & g)) + round[i] +
+                    w[i];
             U32 u = (rot(a, 2) ^ rot(a, 13) ^ rot(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
             z = g;
             g = f;
@@ -73,12 +73,10 @@ class Sha256 {
                     bytes[padded - 1 - i] = Byte((length * 8) >> (8 * i));
                 n = padded;
             }
-            for (size_t i = 0; i < n; i += 64)
-                block(bytes + i);
+            for (size_t i = 0; i < n; i += 64) block(bytes + i);
             if (pos == length) break;
         }
-        for (auto number : h)
-            digest.number(number, 16, 8);
+        for (auto number : h) digest.number(number, 16, 8);
         return 0;
     }
 };
@@ -191,8 +189,7 @@ Dimensions dimensions(const Byte *p, size_t n) {
     if (n >= 4 && be16(0) == 0xffd8) {
         for (size_t i = 2; i + 4 <= n;) {
             if (p[i++] != 255) break;
-            while (i + 3 <= n && p[i] == 255)
-                ++i;
+            while (i + 3 <= n && p[i] == 255) ++i;
             if (i + 3 > n) break;
             unsigned m = p[i++], len = be16(i);
             if (len < 2 || len > n - i || m == 0xda || m == 0xd9) break;
@@ -212,7 +209,9 @@ void describe_attributes(View path, const Info &id, Report &out) {
         .add("\nHard links     ")
         .number(id.st_nlink);
     if (!regular(id) && !folder(id)) return;
-    auto f = os::open(path);
+    auto f = os::open(path, O_RDONLY | O_NOATIME);
+    bool can_sample = bool(f);
+    if (!f && (f.n == -EPERM || f.n == -EINVAL)) f = os::open(path);
     Info actual{};
     if (!f || !inspect(f.n, actual) || !stable(actual, id)) {
         out.add("\nAttributes unavailable");
@@ -224,19 +223,26 @@ void describe_attributes(View path, const Info &id, Report &out) {
             .number(fs.f_type, 16)
             .add((fs.f_flags & 1) ? "   Read only" : "   Read/write")
             .add("\nVolume bytes   ")
-            .number(U64(fs.f_blocks) * fs.f_bsize)
+            .number(infiltratr_u64_multiply_saturating(fs.f_blocks, fs.f_bsize))
             .add("\nAvailable      ")
-            .number(U64(fs.f_bavail) * fs.f_bsize);
+            .number(infiltratr_u64_multiply_saturating(fs.f_bavail, fs.f_bsize));
     }
     if (regular(id)) {
         out.add("\nMIME (name)    ").add(mime_type(path));
         Byte header[32768];
-        auto n = read(f.n, header, sizeof header);
+        auto n = can_sample ? read(f.n, header, sizeof header) : 0;
         if (n > 0) {
             auto shape = dimensions(header, size_t(n));
             if (shape.width && shape.height)
                 out.add("\nImage pixels   ").number(shape.width).add(" x ").number(shape.height);
         }
+    }
+    for (bool defaults : {false, true}) {
+        if (defaults && !folder(id)) continue;
+        Path rules;
+        auto status = acl_text(f.n, actual, defaults, rules);
+        out.add(defaults ? "\nDefault ACL    " : "\nACL rules      ")
+            .add(status ? describe(status) : rules.view());
     }
     char keys[8192];
     auto n = sys(__NR_flistxattr, f.n, keys, sizeof keys);

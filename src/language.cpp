@@ -87,6 +87,22 @@ constexpr InfiltratrI18nEntry german[] = {
     {"ownership", "Besitzer ändern"},
     {"archive-copy", "aus Archiv kopieren"},
     {"archive-add", "zu Archiv hinzufügen"},
+    {" removed", " entfernt"},
+    {" so far", " bisher"},
+    {"Action    ", "Vorgang    "},
+    {"Source    ", "Quelle    "},
+    {"Target    ", "Ziel    "},
+    {"Retained at    ", "Aufbewahrt unter    "},
+    {"\nInspect the source and destination.", "\nQuelle und Ziel prüfen."},
+    {"\nDestination published. Check both locations before retrying.",
+     "\nZiel angelegt. Vor einem weiteren Versuch beide Orte prüfen."},
+    {"\nCannot preserve source metadata. Check timestamps, permissions, owner, ACLs and "
+     "attributes.",
+     "\nMetadaten nicht übertragbar. Zeit, Rechte, Eigentümer, ACLs und Attribute prüfen."},
+    {"\nCheck the destination's name length, characters and path restrictions.",
+     "\nNamenslänge, Zeichen und Pfadbeschränkungen des Ziels prüfen."},
+    {"\nThe required operation is unavailable. Files will not substitute an unsafe overwrite.",
+     "\nVorgang nicht verfügbar. Unsicheres Überschreiben ist gesperrt."},
     {"Apply", "Übernehmen"},
     {"Cancel", "Abbrechen"},
     {"New tab", "Neuer Tab"},
@@ -569,12 +585,10 @@ int collate(View a, View b, Alphabet order) {
         if (digit(x.front()) && digit(y.front())) {
             auto run = [](View &v) {
                 size_t n = 0;
-                while (n < v.size() && digit(v[n]))
-                    ++n;
+                while (n < v.size() && digit(v[n])) ++n;
                 auto d = part(v, 0, n);
                 v.remove_prefix(n);
-                while (!d.empty() && d.front() == '0')
-                    d.remove_prefix(1);
+                while (!d.empty() && d.front() == '0') d.remove_prefix(1);
                 return d;
             };
             auto l = run(x), r = run(y);

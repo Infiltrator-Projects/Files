@@ -21,6 +21,7 @@ enum class Dialog {
     Rename,
     Mode,
     Owner,
+    Acl,
     Hard,
     Soft,
     Trash,
@@ -90,6 +91,7 @@ struct Browser {
     void pointer(Event event, int hit);
     Applications apps;
     Source undo_trash;
+    TrashSelection trash_selection;
     void clear_trash();
     bool secondary{}, transfer_tab{};
     Path target_window;

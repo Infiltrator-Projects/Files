@@ -3,10 +3,9 @@
 namespace files {
 using namespace os;
 namespace {
-using Record = Text<24576>;
+using Record = Text<49152>;
 void escape(Record &line, View value) {
-    for (char c : value)
-        switch (c) {
+    for (char c : value) switch (c) {
         case '\n':
             line.add("\\n");
             break;
@@ -173,9 +172,9 @@ bool Journal::start(Pending &op) {
     line.ch('\t');
     escape(line, op.destination);
     line.ch('\n');
-    return line.good && end + long(line.used) + 16384 <= 128L * 1024 * 1024 && append(line);
+    return line.good && end + long(line.used) + 49152 <= 128L * 1024 * 1024 && append(line);
 }
-bool Journal::finish(const Pending &op, long code, bool changed) {
+bool Journal::finish(const Pending &op, long code, bool changed, const Outcome *result) {
     LogGuard lock(log.n);
     Info current{};
     if (lock.fd < 0 || !os::inspect(log.n, current)) return false;
@@ -200,6 +199,19 @@ bool Journal::finish(const Pending &op, long code, bool changed) {
         .add(changed ? "\tchanged\t" : "\tunchanged\t");
     escape(line, op.destination);
     line.ch('\t');
+    if (code) {
+        line.add("errno=").number(U64(-code)).ch(' ');
+        if (result) {
+            if (result->published) line.add("published ");
+            if (result->uncertain) line.add("inspect ");
+            for (auto path : {result->retained.view(), result->additional.view()})
+                if (!path.empty()) {
+                    line.add("retained=");
+                    escape(line, path);
+                    line.ch(' ');
+                }
+        }
+    }
     escape(line, describe(code));
     line.ch('\n');
     return append(line);

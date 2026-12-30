@@ -10,8 +10,7 @@ extern "C" {
                                                     size_t n) noexcept {
     auto a = static_cast<unsigned char *>(dest);
     auto b = static_cast<const unsigned char *>(src);
-    for (size_t i = 0; i < n; ++i)
-        a[i] = b[i];
+    for (size_t i = 0; i < n; ++i) a[i] = b[i];
     return dest;
 }
 [[gnu::used, gnu::externally_visible]] void *memmove(void *dest, const void *src,
@@ -27,8 +26,7 @@ extern "C" {
 }
 [[gnu::used, gnu::externally_visible]] void *memset(void *dest, int value, size_t n) noexcept {
     auto a = static_cast<unsigned char *>(dest);
-    while (n--)
-        *a++ = static_cast<unsigned char>(value);
+    while (n--) *a++ = static_cast<unsigned char>(value);
     return dest;
 }
 // Optimised Common code may retain the compiler's checked copy when the
@@ -60,8 +58,7 @@ extern "C" {
 }
 [[gnu::used, gnu::externally_visible]] size_t strlen(const char *s) noexcept {
     size_t n = 0;
-    while (s[n])
-        ++n;
+    while (s[n]) ++n;
     return n;
 }
 [[gnu::used, gnu::externally_visible]] void *memchr(const void *p, int value, size_t n) noexcept {
@@ -78,8 +75,7 @@ enter(long *stack) {
     auto argv = reinterpret_cast<char **>(stack + 1);
     files::os::environment = argv + argc + 1;
     auto aux = files::os::environment;
-    while (*aux)
-        ++aux;
+    while (*aux) ++aux;
     auto words = reinterpret_cast<uintptr_t *>(aux + 1);
     for (; words[0]; words += 2)
         if (words[0] == 25)
@@ -287,14 +283,33 @@ static int format_fragments(char *out, size_t size, const char *pattern,
             add('%');
             continue;
         }
+        // Common's quantity formatter requests non-negative scaled bytes
+        // with zero or one decimal place. Match round-to-nearest, ties to even.
+        if (files::View(pattern).starts_with("%.*Lf")) {
+            int precision = __builtin_va_arg(args, int);
+            long double value = __builtin_va_arg(args, long double);
+            if ((precision != 0 && precision != 1) || !(value >= 0 && value <= 1024)) {
+                ok = false;
+                break;
+            }
+            auto scaled = precision ? value * 10 : value;
+            auto integer = files::U64(scaled);
+            auto tail = scaled - integer;
+            if (tail > 0.5L || (tail == 0.5L && (integer & 1))) ++integer;
+            files::Line digits;
+            digits.number(precision ? integer / 10 : integer);
+            if (precision) digits.ch('.').number(integer % 10);
+            for (char c : digits.view()) add(c);
+            pattern += 4;
+            continue;
+        }
         if (pattern[1] != 's') {
             ok = false;
             break;
         }
         ++pattern;
         auto value = __builtin_va_arg(args, const char *);
-        while (*value)
-            add(*value++);
+        while (*value) add(*value++);
     }
     if (size) out[files::min(written, size - 1)] = 0;
     if (!ok || written > 0x7fffffff) {
