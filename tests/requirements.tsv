@@ -427,7 +427,7 @@ v0.1.61 line	Section	Class	Review	Original requirement
 686	27	CORE	Local	Drag/drop always has a keyboard-accessible equivalent.
 692	28	CORE	Local	Full UTF-8 filename handling on the portable model boundary.
 693	28	CORE	Local	Do not arbitrarily truncate names below provider/filesystem limits.
-694	28	CORE	Limited	Bidirectional text rendered safely and understandably.
+694	28	CORE	Local	Bidirectional text rendered safely and understandably.
 695	28	CORE	Local	Filename display must not hide control/spoofing hazards that could make different names visually indistinguishable.
 696	28	CORE	Local	Localised UI strings through Common's i18n contract when localisation ships.
 697	28	CORE	Local	Locale-sensitive human presentation separated from deterministic protocol/config comparisons.

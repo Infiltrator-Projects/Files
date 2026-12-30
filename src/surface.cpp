@@ -83,6 +83,8 @@ U32 Surface::paper(P p) const {
 void Surface::draw(int x, int y, View v, P p, int hit, int width) {
     if (y < 0 || y >= h) return;
     int stop = min(w, x + width);
+    int first = max(0, x);
+    bool mixed = false;
     for (size_t i = 0; i < v.size() && x < stop; ++i) {
         unsigned cp = Byte(v[i]);
         if (cp >= 128) {
@@ -95,8 +97,15 @@ void Surface::draw(int x, int y, View v, P p, int hit, int width) {
         }
         if (cp < 32 || (cp >= 127 && cp < 160) || cp > 65535 || (cp >= 0x202a && cp <= 0x202e))
             cp = '?';
+        mixed |= (cp >= 0x590 && cp <= 0x8ff) || (cp >= 0xfb1d && cp <= 0xfefc);
         if (x >= 0) grid[y][x] = {U16(cp), p, hit};
         ++x;
+    }
+    if (graphical && mixed && x > first) {
+        U16 input[columns], order[columns], glyphs[columns];
+        for (int i = first; i < x; ++i) input[i - first] = grid[y][i].ch;
+        visual_run(input, unsigned(x - first), order, glyphs);
+        for (int i = first; i < x; ++i) grid[y][i].visual = glyphs[i - first];
     }
 }
 namespace {

@@ -43,7 +43,12 @@ with tempfile.TemporaryDirectory(dir=Path.cwd()) as home:
         (unusual/name).touch()
     with open(os.fsencode(unusual)+b"/m\xffn", "wb"):
         pass
+    mixed = "אבג 123.txt"
+    (unusual/mixed).touch()
     exposed = invoke("--accessibility-tree", unusual)
+    assert mixed in exposed and mixed in invoke("--list", unusual)
+    op("rename", unusual/mixed, unusual/"ملف 123.txt")
+    assert "ملف 123.txt" in os.listdir(unusual)
     for name in (r"a\u202eb", r"a\\u202eb", r"c\u200bd", r"e\u2069f", r"g\u00a0h",
                  r"i\u034fj", r"k\x0al", r"m\xffn"):
         assert name in exposed, (name, exposed)

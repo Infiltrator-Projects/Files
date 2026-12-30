@@ -8,11 +8,11 @@ The [starting ledger](https://github.com/Infiltrator-Projects/Files/blob/0f656a2
 
 | Previous assessment | Demonstrated locally | Limited | Platform | Total |
 | --- | ---: | ---: | ---: | ---: |
-| Limited | 120 | 7 | 0 | 127 |
+| Limited | 121 | 6 | 0 | 127 |
 | Platform | 10 | 0 | 5 | 15 |
-| Total | 130 | 7 | 5 | 142 |
+| Total | 131 | 6 | 5 | 142 |
 
-The 199 previously local rows retain their assessment. **329 of the 341 Core rows now have local evidence.** A local assessment applies to the documented implementation and its limits. It does not certify every interaction on every machine. In particular, a million-entry directory is tested with an explicitly truncated view and a PDF requires a supported embedded thumbnail.
+The 199 previously local rows retain their assessment. **330 of the 341 Core rows now have local evidence.** A local assessment applies to the documented implementation and its limits. It does not certify every interaction on every machine. In particular, a million-entry directory is tested with an explicitly truncated view and a PDF requires a supported embedded thumbnail.
 
 ### Outstanding qualification and implementation
 
@@ -23,7 +23,6 @@ The 199 previously local rows retain their assessment. **329 of the 341 Core row
 | 501, 504 | A real MTP phone browsing and import session, including disconnect during import. Mounted phone recognition and the common transfer path have separate evidence. |
 | 646, 774 | Complete installed clock and calendar provider presentation. The current reader honours the Common V3 policy for supported modes and declares its fallback. |
 | 679 | End-to-end human testing with a screen reader. Automated AT-SPI and line-oriented tests cover the interfaces. |
-| 694 | Full mixed-direction text shaping and reading order. Format controls and invisible characters are escaped. |
 | 746 | The ordinary disk and network matrix passed. The InfiltratorFS portion is deferred by request. |
 
 The [full catalogue](tests/requirements.tsv) preserves the original wording. [Qualification](QUALIFICATION.md) covers the comparison with main. The [workflow](.github/workflows/verify.yml) runs the independent build, workspace, archive, desktop and storage checks.
@@ -91,6 +90,10 @@ Existing ZIP entries are verified and retained, including their compression and 
 `--providers` lists thumbnail registrations. For an extension whose bytes are PNG, use a declaration such as `--provider-add 1:preview:custom:myimage:png`. Version 1 accepts only declarative aliases for built-in preview decoders. The decoder IDs are `png`, `jpeg`, `bmp`, `mjpeg`, `odf`, `ooxml` and `pdf`. The child reads a bounded input and drops filesystem and network access before processing its bytes. Use `--provider-disable ID`, `--provider-enable ID` or `--provider-remove ID`. Built-ins may be disabled. F5 reloads the registry in an open window.
 
 The message locale follows LC_ALL, LC_MESSAGES and LANG in order. Filename weights follow LC_ALL, LC_COLLATE and LANG. Supported Latin letter weights include Swedish, Danish, Norwegian and Spanish tailoring. Other locales use the deterministic numeric comparator. This implementation covers a subset of Unicode collation.
+
+The graphical renderer keeps the visual order of glyphs separate from the byte sequence used by file operations and the logical characters exposed to assistive technology. Each filename has a left-to-right field boundary. The renderer handles embedded Hebrew and Arabic text, digits, paired punctuation and contextual forms for basic Arabic letters. It escapes direction controls. Terminal rendering remains the terminal's responsibility.
+
+The [optional direction check](tests/direction.py) compared all 45,800 explicit left-to-right cases without embedded direction controls in Unicode 15.1 BidiCharacterTest.txt. Every permutation matched. The corpus is an independent test input and is absent from the build and installation. This test does not establish full Unicode shaping or coverage of all scripts. The [regular tests](tests/driver.cpp) exercise glyph order, Arabic joining and caret position without that corpus.
 
 The window checks standard user and system font locations for Common's three named files. It uses a bounded outline renderer with a system monospace fallback and retains server text when no usable outline is installed. Desktop scaling is read at startup from GDK_SCALE and GDK_DPI_SCALE, then QT_SCALE_FACTOR or Xft.dpi. Outline scaling ranges from 75% to 300%.
 

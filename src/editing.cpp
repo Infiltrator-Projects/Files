@@ -95,20 +95,57 @@ void Browser::edit_field(Event event) {
 }
 void Browser::paint_field(int x, int y, int width) {
     screen.bar(x, y, width, Paint::Field);
+    if (x < 0 || y < 0 || y >= screen.h || width < 3 || x + width > screen.w) return;
+    auto display = [&](size_t from, size_t to) {
+        return printable_path(part(input, from, to - from));
+    };
+    auto cells = [](View value) {
+        int count = 0;
+        for (char c : value)
+            if ((Byte(c) & 192) != 128) ++count;
+        return count;
+    };
+    // Keep the complete escaped character at the insertion point visible.
     size_t first = caret;
-    int before = 0;
-    while (first && before < width - 3) {
-        first = previous_code(input, first);
-        ++before;
+    int before = caret < input.used ? cells(display(caret, next_code(input, caret))) : 1;
+    while (first && before < width - 2) {
+        size_t prior = previous_code(input, first);
+        int n = cells(display(prior, first));
+        if (before + n > width - 2) break;
+        first = prior;
+        before += n;
     }
     int column = x + 1;
+    bool mixed = false;
     for (size_t i = first; i < input.used && column < x + width - 1;) {
         auto j = next_code(input, i);
+        auto shown = display(i, j);
         auto colour = i >= min(anchor, caret) && i < max(anchor, caret) ? Paint::Selected
                       : i == caret                                      ? Paint::Bar
                                                                         : Paint::Field;
-        screen.draw(column++, y, part(input, i, j - i), colour, 0, 1);
+        int span = cells(shown);
+        if (column + span > x + width - 1) break;
+        screen.draw(column, y, shown, colour, 0, span);
+        mixed |= screen.grid[y][column].visual != 0;
+        column += span;
         i = j;
+    }
+    if (mixed && screen.graphical) {
+        // Resolve the field as a unit. Selection and caret follow the
+        // glyphs, while edit offsets continue to refer to original bytes.
+        unsigned n = unsigned(column - x - 1);
+        U16 logical[Surface::columns], order[Surface::columns], glyphs[Surface::columns];
+        Paint colours[Surface::columns];
+        auto row = &screen.grid[y][x + 1];
+        for (unsigned i = 0; i < n; ++i) {
+            logical[i] = row[i].ch;
+            colours[i] = row[i].paint;
+        }
+        visual_run(logical, n, order, glyphs);
+        for (unsigned i = 0; i < n; ++i) {
+            row[i].visual = glyphs[i];
+            row[i].paint = colours[order[i]];
+        }
     }
     if (caret == input.used) screen.draw(column, y, "_", Paint::Focus);
 }

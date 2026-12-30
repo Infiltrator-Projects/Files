@@ -4,7 +4,7 @@
 
 The C++20 rewrite passes the shared operation checks and produces a standalone executable. Replacing the current release would still remove working desktop and time presentation features. Ordinary file manager requirements remain incomplete independently of any work on InfiltratorFS.
 
-This review compares [main 0.1.85](https://github.com/Infiltrator-Projects/Files/tree/d0bf36c5c6987786c2b6ec398f1a109f9a311bed) with [the benchmarked implementation](https://github.com/Infiltrator-Projects/Files/tree/aaf17fc5d9752feeb407c7ba11da5a03d27ae6e2). [Run 52734910525](https://github.com/Infiltrator-Projects/Files/actions/runs/52734910525) records the separate comparison, acceptance and filesystem jobs. The [branch checks](https://github.com/Infiltrator-Projects/Files/actions?query=branch%3Arewrite%2Fcpp20) repeat these jobs on each commit. The figures below identify the measured revision explicitly. This is a branch trial. No production release or package publication is part of this decision.
+This review compares [main 0.1.85](https://github.com/Infiltrator-Projects/Files/tree/d0bf36c5c6987786c2b6ec398f1a109f9a311bed) with [the benchmarked implementation](https://github.com/Infiltrator-Projects/Files/tree/aaf17fc5d9752feeb407c7ba11da5a03d27ae6e2). [Run 52734910525](https://github.com/Infiltrator-Projects/Files/actions/runs/52734910525) passed comparison, acceptance and filesystem checks. The [branch checks](https://github.com/Infiltrator-Projects/Files/actions?query=branch%3Arewrite%2Fcpp20) repeat these jobs on each commit. The figures below identify the measured revision explicitly. This is a branch trial. No production release or package publication is part of this decision.
 
 ## Scope of the original specification
 
@@ -13,13 +13,13 @@ The [original 0.1.61 catalogue](https://github.com/Infiltrator-Projects/Files/bl
 | Original class | Local | Limited | Open | Platform | Total |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Foundation | 17 | 7 | 1 | 0 | 25 |
-| Core | 329 | 7 | 0 | 5 | 341 |
+| Core | 330 | 6 | 0 | 5 | 341 |
 | Advanced | 25 | 21 | 27 | 8 | 81 |
-| Files review | 371 | 35 | 28 | 13 | 447 |
+| Files review | 372 | 34 | 28 | 13 | 447 |
 
 **Local** means the implementation covers a local case or enforces a stated boundary. **Limited** records partial support or incomplete qualification. **Open** means a function is missing. **Platform** identifies work that also requires an operating system contract, service, device or live test environment. These are engineering judgements. The counts do not measure tests passed or certified features.
 
-The [Core review](CORE.md) identifies 27 formerly absent functions and separately covers the later 142 follow-up requirements. Of those 142, 120 previously limited entries and ten previous platform entries now have local evidence. The [follow-up ledger](tests/core-review.tsv) lists the exact scope and limits of each assessment. Seven Core requirements remain partial and five require platform testing. The branch is still incomplete.
+The [Core review](CORE.md) identifies 27 formerly absent functions and separately covers the later 142 follow-up requirements. Of those 142, 121 previously limited entries and ten previous platform entries now have local evidence. The [follow-up ledger](tests/core-review.tsv) lists the exact scope and limits of each assessment. Six Core requirements remain partial and five require platform testing. The branch is still incomplete.
 
 The remaining 67 rows comprise 30 deferred InfiltratorFS items, 21 responsibilities explicitly delegated to other products or services and 16 research proposals. All 30 InfiltratorFS entries are excluded from this decision. The mixed matrix records live disk and network results, with its deferred portion left open. Formatting, partitioning, repair, full backup and other delegated functions stay with their owners.
 
@@ -37,7 +37,7 @@ The shared checks cover directory and file creation, UTF-8 names, rename and col
 | Content search over 2,001 files | 21.53 ms | 19.50 ms |
 | Copy 16 MiB and wait for completion | 14.99 ms | 16.71 ms |
 
-The [benchmark](tests/benchmark.py) warms each case, alternates execution order and reports the median of six measured trials. It includes process startup and verifies the results outside the timing interval. File sizes refer to the application executables alone. For main, search and copy measurements include the original test adapter. On this runner the rewrite completed both searches sooner and took longer to copy the file. The [preceding run](https://github.com/Infiltrator-Projects/Files/actions/runs/52734274580) also passed all shared cases. That run measured slower content search for the rewrite and faster exact search. The latest executable is 42.4% smaller than the main executable. There is no consistent overall performance win.
+The [benchmark](tests/benchmark.py) warms each case, alternates execution order and reports the median of six measured trials. It includes process startup and verifies the results outside the timing interval. File sizes refer to the application executables alone. For main, search and copy measurements include the original test adapter. On this runner the rewrite completed both searches sooner and took longer to copy the file. The [preceding run](https://github.com/Infiltrator-Projects/Files/actions/runs/52734274580) also passed all shared cases. That run measured slower content search for the rewrite and faster exact search. The benchmarked executable was 42.4% smaller than main. That measurement predates the mixed-direction display changes. Subsequent runs report their own executable sizes. There is no consistent overall performance win.
 
 ## Standalone build and storage evidence
 

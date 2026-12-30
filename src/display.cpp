@@ -278,10 +278,10 @@ void Display::draw_text(const Surface &s, int x, int y, int end, Paint role, U32
         return pixel;
     };
     while (x < end) {
-        while (x < end && s.grid[y][x].ch == ' ') ++x;
+        while (x < end && s.grid[y][x].glyph() == ' ') ++x;
         if (x == end) break;
         int next = min(x + batch, end);
-        while (next > x && s.grid[y][next - 1].ch == ' ') --next;
+        while (next > x && s.grid[y][next - 1].glyph() == ' ') --next;
         int width = (next - x) * cell_w;
         auto pixels = request(72, 24 + 4 * width * cell_h, 2);
         store(pixels + 4, win);
@@ -298,7 +298,7 @@ void Display::draw_text(const Surface &s, int x, int y, int end, Paint role, U32
                                    ? 1
                                    : 0);
         for (int i = x; i < next; ++i) {
-            auto alpha = fonts.mask(s.grid[y][i].ch, face);
+            auto alpha = fonts.mask(s.grid[y][i].glyph(), face);
             for (int row = 0; row < cell_h; ++row) {
                 auto dst = pixels + 24 + 4 * (row * width + (i - x) * cell_w);
                 for (int col = 0; col < cell_w; ++col) {
@@ -339,14 +339,14 @@ bool Display::render(const Surface &s) {
             if (role == Paint::Selected || role == Paint::Mark)
                 rectangle(x * cell_w, y * cell_h, 3, cell_h, s.theme->neutral_accent_rgb);
             int end = stop;
-            while (end > x && s.grid[y][end - 1].ch == ' ') --end;
+            while (end > x && s.grid[y][end - 1].glyph() == ' ') --end;
             if (end > x && fonts.cache.p)
                 draw_text(s, x, y, end, role, bg);
             else if (end > x) {
                 paint(s.ink(role), bg);
                 // The X server's fixed font may have a different advance.
                 for (int j = x; j < end; ++j) {
-                    auto c = s.grid[y][j].ch;
+                    auto c = s.grid[y][j].glyph();
                     if (c == ' ') continue;
                     auto p = request(77, 18, 1);
                     store(p + 4, win);

@@ -159,6 +159,29 @@ int interaction(int argc, char **argv) {
     expect(!open_terminal(location) && os::cwd().view() == cwd.view(),
            "terminal uses separate working directory");
     expect(app.path() == location.view(), "initial path");
+    {
+        auto &s = app.screen;
+        s.graphical = true;
+        s.draw(0, 0, "אבג 123.txt", Paint::Body, 42);
+        expect(s.grid[0][0].ch == 0x5d0 && s.grid[0][0].glyph() == '1' &&
+                   s.grid[0][4].glyph() == 0x5d2 && s.grid[0][6].glyph() == 0x5d0 &&
+                   s.grid[0][7].glyph() == '.' && s.grid[0][8].glyph() == 't' &&
+                   s.grid[0][6].hit == 42,
+               "Hebrew digits and extension with logical identity");
+        s.draw(0, 0, "بت.txt", Paint::Body);
+        expect(s.grid[0][0].glyph() == 0xfe96 && s.grid[0][1].glyph() == 0xfe91 &&
+                   s.grid[0][0].ch == 0x628,
+               "contextual Arabic shaping");
+        app.input.assign("אבג 123.txt");
+        app.caret = app.anchor = 0;
+        app.paint_field(0, 0, 40);
+        expect(s.grid[0][7].glyph() == 0x5d0 && s.grid[0][7].paint == Paint::Bar &&
+                   s.grid[0][1].glyph() == '1' && s.grid[0][1].paint == Paint::Field,
+               "caret follows the logical character after reordering");
+        app.input.reset();
+        s.graphical = false;
+        std::puts("Passed graphic Hebrew ordering and Arabic joining with logical names intact");
+    }
     auto press = [&](int k) {
         app.input_event({k});
         settle(app);
@@ -782,6 +805,20 @@ int interaction(int argc, char **argv) {
 } // namespace
 int main(int argc, char **argv, char **env) {
     files::os::environment = env;
+    if (argc == 2 && files::View(argv[1]) == "--direction") {
+        using namespace files;
+        U16 input[Surface::columns], order[Surface::columns];
+        unsigned len = 0;
+        while (std::scanf("%u", &len) == 1) {
+            if (!len || len > Surface::columns) return 1;
+            for (unsigned i = 0; i < len; ++i)
+                if (std::scanf("%hx", &input[i]) != 1) return 1;
+            visual_run(input, len, order, nullptr);
+            for (unsigned i = 0; i < len; ++i)
+                std::printf("%u%c", unsigned(order[i]), i + 1 == len ? '\n' : ' ');
+        }
+        return 0;
+    }
     if (argc == 3 && files::View(argv[1]) == "--large-ui") {
         using namespace files;
         os::Map memory(sizeof(Browser));

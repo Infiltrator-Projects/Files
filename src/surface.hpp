@@ -68,7 +68,10 @@ struct Cell {
     U16 ch;
     Paint paint;
     int hit;
+    U16 visual{};
+    U16 glyph() const { return visual ? visual : ch; }
 };
+void visual_run(const U16 *input, unsigned n, U16 *order, U16 *glyphs);
 struct Surface {
     static constexpr int columns = 288, lines = 96;
     int w = 132, h = 36;
