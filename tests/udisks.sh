@@ -1,0 +1,69 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Integration fixture for an ephemeral hosted VM. Never accept a device argument.
+set -euo pipefail
+[[ $EUID != 0 && ${GITHUB_ACTIONS:-} == true && ${RUNNER_ENVIRONMENT:-} == github-hosted && $# == 1 ]]
+exe=$(realpath "$1")
+work=$(mktemp -d)
+image="$work/fixture.img"
+device=
+owns_loop() {
+    [[ $device =~ ^/dev/loop[0-9]+$ && -b $device ]] &&
+        [[ $(sudo losetup --noheadings --output BACK-FILE "$device") == "$image" ]]
+}
+cleanup() {
+    if [[ -n $device ]]; then
+        owns_loop || return 1
+        if findmnt --source "$device" >/dev/null; then
+            sudo udisksctl unmount --no-user-interaction --block-device "$device" || return 1
+        fi
+        sudo losetup -d "$device" || return 1
+    fi
+    sudo rm -rf -- "$work"
+}
+trap cleanup EXIT
+truncate -s 48M "$image"
+mkfs.ext4 -q -L FilesFixture "$image"
+device=$(sudo losetup --find --show "$image")
+owns_loop
+sudo udevadm settle
+sudo udisksctl info --block-device "$device" | grep -F org.freedesktop.UDisks2.Filesystem
+if findmnt --source "$device"; then exit 1; fi
+mkdir "$work/user"
+sudo install -d -m 700 "$work/owner"
+# Never change host policy. First try a regular user. On a headless runner
+# policy may deny the operation. In that case check the refusal and test
+# only the fixture with an explicitly authorised one-command CLI process.
+as_owner=()
+profile=user
+app() {
+    owns_loop || return 1
+    [[ $1 == --mount || $1 == --unmount ]] && [[ $# == 1 ]] || return 1
+    "${as_owner[@]}" env -i HOME="$work/$profile" XDG_STATE_HOME="$work/$profile/state" "$exe" "$1" "$device"
+}
+if ! where=$(app --mount 2>"$work/err"); then
+    cat "$work/err"
+    grep -F 'operating system denied' "$work/err"
+    if findmnt --source "$device"; then exit 1; fi
+    echo 'Observed real policy refusal and an unchanged device'
+    as_owner=(sudo)
+    profile=owner
+    where=$(app --mount)
+fi
+[[ "$where" == /* && -d $where ]]
+[[ $(findmnt -n -o SOURCE --mountpoint "$where") == "$device" ]]
+echo "Verified real UDisks2 mount using the $profile profile"
+# An open working directory held by the harness keeps the filesystem busy.
+coproc HOLD { sudo bash -c 'cd "$1" && echo ready && read -r line' fixture "$where"; }
+holder=$HOLD_PID
+read -r -t 5 ready <&"${HOLD[0]}"
+[[ $ready == ready ]]
+if app --unmount 2>"$work/busy"; then exit 1; fi
+cat "$work/busy"
+grep -F 'Device busy' "$work/busy"
+[[ $(findmnt -n -o SOURCE --mountpoint "$where") == "$device" ]]
+echo release >&"${HOLD[1]}"
+wait "$holder"
+app --unmount
+if findmnt --source "$device"; then exit 1; fi
+echo 'Verified real UDisks2 busy refusal followed by clean unmount'

@@ -31,6 +31,7 @@ long provider_error(long rc, View error) {
     if (!parse(part(error, error.rfind("Code") + 4), code)) return rc;
     switch (code) {
     case 14:
+    case 43:
         return -EACCES;
     case 15:
         return -EOPNOTSUPP;

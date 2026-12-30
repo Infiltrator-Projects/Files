@@ -71,6 +71,10 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y --no-install-recommends xfsprogs btrfs-progs dosfstools exfatprogs ntfs-3g
           sudo unshare --mount --propagation private bash tests/filesystems.sh build/portable/files "$(id -u)" "$(id -g)"
+      - name: Exercise real UDisks2 against a disposable loop image
+        run: |
+          sudo apt-get install -y --no-install-recommends udisks2
+          bash tests/udisks.sh build/portable/files
   comparison:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

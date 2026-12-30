@@ -97,6 +97,13 @@ class Unsupported(dbus.DBusException):
     _dbus_error_name = "org.freedesktop.DBus.Error.NotSupported"
 
 
+# Public GLib error domain as encoded on the bus. A generic error and a
+# permission refusal cannot safely be attributed to a failed sign-in.
+gio_errors = {code: type("GioError"+str(code), (dbus.DBusException,), {
+    "_dbus_error_name": "org.gtk.GDBus.UnmappedGError.Quark._g_2dio_2derror_2dquark.Code"+str(code)
+}) for code in (0, 14, 19, 24, 28, 37, 38, 39, 40, 41, 42, 43, 44, 45)}
+
+
 class Tracker(dbus.service.Object):
     @dbus.service.method("org.gtk.vfs.MountTracker", in_signature="(aya{sv})(so)", out_signature="")
     def MountLocation(self, spec, source):
@@ -105,6 +112,8 @@ class Tracker(dbus.service.Object):
         if items.get("ssl") == b"true\0":
             raise Unsupported("fallback")
         assert bytes(spec[0]) == b"/\0"
+        if items.get("host", b"").startswith(b"code-"):
+            raise gio_errors[int(items["host"][5:-1])]("opaque")
         if items.get("server") == b"denied\0":
             raise SignIn("Login failed")
         if items.get("host") == b"down\0":
@@ -155,6 +164,13 @@ with tempfile.TemporaryDirectory() as home:
     assert run("--connect", "smb://office/data/reports").strip() == str(mount/"reports")
     assert "Authentication failed" in run("--connect", "smb://denied/test", code=1)
     assert "disconnected" in run("--connect", "sftp://down/test", code=1)
+    for code in gio_errors:
+        error = run("--connect", "sftp://code-"+str(code)+"/folder", code=1)
+        expected = {0: "could not complete", 14: "operating system denied", 19: "Cancelled",
+                    41: "Authentication failed", 42: "Authentication failed",
+                    43: "operating system denied"}.get(code, "disconnected")
+        assert expected in error and "opaque" not in error, (code, error)
+    print("Passed 14 encoded errors including ambiguous failures, denials and sign-in errors")
     assert "handed" in run("--connect", "davs://test/share")
     for bad in ("smb://name:example@host/path", "davs://example%40test/", "sftp://host/path?key=x",
                 "ftp://example/", "smb://example/%00", "sftp://host/file#test"):
