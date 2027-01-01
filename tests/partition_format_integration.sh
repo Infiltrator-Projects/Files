@@ -15,7 +15,7 @@ cleanup() {
     if [[ -n $loop ]]; then losetup -d "$loop" || true; fi
     if (( owns_system )); then
         rm -f /System/Libraries/Filesystems/NTFS.so
-        rmdir /System/Libraries/Filesystems /System 2>/dev/null || true
+        rmdir /System/Libraries/Filesystems /System/Libraries /System 2>/dev/null || true
     fi
 }
 trap cleanup EXIT

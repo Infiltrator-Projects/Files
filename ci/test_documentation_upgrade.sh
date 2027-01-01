@@ -18,7 +18,7 @@ dpkg --root "$system" --unpack "$package" >/dev/null
 docs="$system/System/Resources/Documentation"
 test ! -e "$docs/Files"
 test "$(cat "$docs/Personal.pdf")" = 'personal document'
-test -s "$docs/Files-BUILD-INFO"
+test -s "$system/System/Installation/Records/files.buildinfo"
 owner=$(dpkg-query --admindir "$system/var/lib/dpkg" --search /System/Installation/Records/files.buildinfo)
 test "$owner" = 'files: /System/Installation/Records/files.buildinfo'
-echo 'Files flat build record upgrade and old folder removal passed'
+echo 'Files installation record upgrade and old folder removal passed'
