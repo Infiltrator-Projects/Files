@@ -4,7 +4,7 @@
     "id": "armenian-traditional",
     "kind": "calendar",
     "name": "Traditional Armenian Calendar",
-    "package": "infiltrator-calendar-armenian-traditional",
+    "package": "calendar-armenian-traditional",
     "resource": "/System/Resources/Calendars/Traditional Armenian Calendar.so",
     "minimum_version": "1.0.1"
   },
@@ -13,7 +13,7 @@
     "id": "bahai",
     "kind": "calendar",
     "name": "Bahai Badi Calendar",
-    "package": "infiltrator-calendar-bahai",
+    "package": "calendar-bahai",
     "resource": "/System/Resources/Calendars/Bahai Badi Calendar.so",
     "minimum_version": "1.0.1"
   },
@@ -22,7 +22,7 @@
     "id": "buddhist",
     "kind": "calendar",
     "name": "Buddhist Era Calendar",
-    "package": "infiltrator-calendar-buddhist",
+    "package": "calendar-buddhist",
     "resource": "/System/Resources/Calendars/Buddhist Era Calendar.so",
     "minimum_version": "1.0.0"
   },
@@ -31,7 +31,7 @@
     "id": "byzantine",
     "kind": "calendar",
     "name": "Byzantine Anno Mundi Calendar",
-    "package": "infiltrator-calendar-byzantine",
+    "package": "calendar-byzantine",
     "resource": "/System/Resources/Calendars/Byzantine Anno Mundi Calendar.so",
     "minimum_version": "1.0.1"
   },
@@ -40,7 +40,7 @@
     "id": "chinese",
     "kind": "calendar",
     "name": "Traditional Chinese Lunisolar Calendar",
-    "package": "infiltrator-calendar-chinese",
+    "package": "calendar-chinese",
     "resource": "/System/Resources/Calendars/Traditional Chinese Lunisolar Calendar.so",
     "minimum_version": "1.0.0"
   },
@@ -49,7 +49,7 @@
     "id": "coptic",
     "kind": "calendar",
     "name": "Coptic Calendar",
-    "package": "infiltrator-calendar-coptic",
+    "package": "calendar-coptic",
     "resource": "/System/Resources/Calendars/Coptic Calendar.so",
     "minimum_version": "1.0.0"
   },
@@ -58,7 +58,7 @@
     "id": "dangi",
     "kind": "calendar",
     "name": "Korean Dangi Calendar",
-    "package": "infiltrator-calendar-dangi",
+    "package": "calendar-dangi",
     "resource": "/System/Resources/Calendars/Korean Dangi Calendar.so",
     "minimum_version": "1.0.0"
   },
@@ -67,7 +67,7 @@
     "id": "egyptian-nabonassar",
     "kind": "calendar",
     "name": "Egyptian Nabonassar Era Calendar",
-    "package": "infiltrator-calendar-egyptian-nabonassar",
+    "package": "calendar-egyptian-nabonassar",
     "resource": "/System/Resources/Calendars/Egyptian Nabonassar Era Calendar.so",
     "minimum_version": "1.0.1"
   },
@@ -76,7 +76,7 @@
     "id": "ethiopian",
     "kind": "calendar",
     "name": "Ethiopian Amete Mihret Calendar",
-    "package": "infiltrator-calendar-ethiopian",
+    "package": "calendar-ethiopian",
     "resource": "/System/Resources/Calendars/Ethiopian Amete Mihret Calendar.so",
     "minimum_version": "1.0.0"
   },
@@ -85,7 +85,7 @@
     "id": "ethiopic-amete-alem",
     "kind": "calendar",
     "name": "Ethiopian Amete Alem Calendar",
-    "package": "infiltrator-calendar-ethiopic-amete-alem",
+    "package": "calendar-ethiopic-amete-alem",
     "resource": "/System/Resources/Calendars/Ethiopian Amete Alem Calendar.so",
     "minimum_version": "1.0.0"
   },
@@ -94,7 +94,7 @@
     "id": "french-republican",
     "kind": "calendar",
     "name": "French Republican Calendar",
-    "package": "infiltrator-calendar-french-republican",
+    "package": "calendar-french-republican",
     "resource": "/System/Resources/Calendars/French Republican Calendar.so",
     "minimum_version": "1.0.1"
   },
@@ -103,7 +103,7 @@
     "id": "gregorian",
     "kind": "calendar",
     "name": "Gregorian Calendar",
-    "package": "infiltrator-calendar-gregorian",
+    "package": "calendar-gregorian",
     "resource": "/System/Resources/Calendars/Gregorian Calendar.so",
     "minimum_version": "1.0.0"
   },
@@ -112,7 +112,7 @@
     "id": "hebrew",
     "kind": "calendar",
     "name": "Hebrew Calendar",
-    "package": "infiltrator-calendar-hebrew",
+    "package": "calendar-hebrew",
     "resource": "/System/Resources/Calendars/Hebrew Calendar.so",
     "minimum_version": "1.0.0"
   },
@@ -121,7 +121,7 @@
     "id": "iso-week",
     "kind": "calendar",
     "name": "ISO 8601 Week Calendar",
-    "package": "infiltrator-calendar-iso-week",
+    "package": "calendar-iso-week",
     "resource": "/System/Resources/Calendars/ISO 8601 Week Calendar.so",
     "minimum_version": "1.0.1"
   },
@@ -130,7 +130,7 @@
     "id": "indian",
     "kind": "calendar",
     "name": "Indian National Saka Calendar",
-    "package": "infiltrator-calendar-indian",
+    "package": "calendar-indian",
     "resource": "/System/Resources/Calendars/Indian National Saka Calendar.so",
     "minimum_version": "1.0.0"
   },
@@ -139,7 +139,7 @@
     "id": "international-fixed",
     "kind": "calendar",
     "name": "International Fixed Calendar",
-    "package": "infiltrator-calendar-international-fixed",
+    "package": "calendar-international-fixed",
     "resource": "/System/Resources/Calendars/International Fixed Calendar.so",
     "minimum_version": "1.0.1"
   },
@@ -148,7 +148,7 @@
     "id": "islamic",
     "kind": "calendar",
     "name": "Islamic Computational Calendar",
-    "package": "infiltrator-calendar-islamic",
+    "package": "calendar-islamic",
     "resource": "/System/Resources/Calendars/Islamic Computational Calendar.so",
     "minimum_version": "1.0.0"
   },
@@ -157,7 +157,7 @@
     "id": "islamic-civil",
     "kind": "calendar",
     "name": "Islamic Civil Calendar",
-    "package": "infiltrator-calendar-islamic-civil",
+    "package": "calendar-islamic-civil",
     "resource": "/System/Resources/Calendars/Islamic Civil Calendar.so",
     "minimum_version": "1.0.0"
   },
@@ -166,7 +166,7 @@
     "id": "islamic-tbla",
     "kind": "calendar",
     "name": "Islamic Tabular Calendar Astronomical Epoch",
-    "package": "infiltrator-calendar-islamic-tbla",
+    "package": "calendar-islamic-tbla",
     "resource": "/System/Resources/Calendars/Islamic Tabular Calendar Astronomical Epoch.so",
     "minimum_version": "1.0.0"
   },
@@ -175,7 +175,7 @@
     "id": "islamic-umalqura",
     "kind": "calendar",
     "name": "Islamic Umm al-Qura Calendar",
-    "package": "infiltrator-calendar-islamic-umalqura",
+    "package": "calendar-islamic-umalqura",
     "resource": "/System/Resources/Calendars/Islamic Umm al-Qura Calendar.so",
     "minimum_version": "1.0.0"
   },
@@ -184,7 +184,7 @@
     "id": "japanese",
     "kind": "calendar",
     "name": "Japanese Imperial Era Calendar",
-    "package": "infiltrator-calendar-japanese",
+    "package": "calendar-japanese",
     "resource": "/System/Resources/Calendars/Japanese Imperial Era Calendar.so",
     "minimum_version": "1.0.0"
   },
@@ -193,7 +193,7 @@
     "id": "julian",
     "kind": "calendar",
     "name": "Julian Calendar",
-    "package": "infiltrator-calendar-julian",
+    "package": "calendar-julian",
     "resource": "/System/Resources/Calendars/Julian Calendar.so",
     "minimum_version": "1.0.1"
   },
@@ -202,7 +202,7 @@
     "id": "mayan",
     "kind": "calendar",
     "name": "Maya Long Count Calendar",
-    "package": "infiltrator-calendar-mayan",
+    "package": "calendar-mayan",
     "resource": "/System/Resources/Calendars/Maya Long Count Calendar.so",
     "minimum_version": "1.0.1"
   },
@@ -211,7 +211,7 @@
     "id": "minguo",
     "kind": "calendar",
     "name": "Republic of China Minguo Calendar",
-    "package": "infiltrator-calendar-minguo",
+    "package": "calendar-minguo",
     "resource": "/System/Resources/Calendars/Republic of China Minguo Calendar.so",
     "minimum_version": "1.0.0"
   },
@@ -220,7 +220,7 @@
     "id": "persian",
     "kind": "calendar",
     "name": "Persian Solar Hijri Calendar",
-    "package": "infiltrator-calendar-persian",
+    "package": "calendar-persian",
     "resource": "/System/Resources/Calendars/Persian Solar Hijri Calendar.so",
     "minimum_version": "1.0.0"
   },
@@ -229,7 +229,7 @@
     "id": "positivist",
     "kind": "calendar",
     "name": "Positivist Calendar",
-    "package": "infiltrator-calendar-positivist",
+    "package": "calendar-positivist",
     "resource": "/System/Resources/Calendars/Positivist Calendar.so",
     "minimum_version": "1.0.1"
   },
@@ -238,7 +238,7 @@
     "id": "revised-julian",
     "kind": "calendar",
     "name": "Revised Julian Calendar",
-    "package": "infiltrator-calendar-revised-julian",
+    "package": "calendar-revised-julian",
     "resource": "/System/Resources/Calendars/Revised Julian Calendar.so",
     "minimum_version": "1.0.1"
   },
@@ -247,7 +247,7 @@
     "id": "roman",
     "kind": "calendar",
     "name": "Ancient Roman Calendar Notation",
-    "package": "infiltrator-calendar-roman",
+    "package": "calendar-roman",
     "resource": "/System/Resources/Calendars/Ancient Roman Calendar Notation.so",
     "minimum_version": "1.0.1"
   },
@@ -256,7 +256,7 @@
     "id": "swedish-historical",
     "kind": "calendar",
     "name": "Swedish Historical Calendar",
-    "package": "infiltrator-calendar-swedish-historical",
+    "package": "calendar-swedish-historical",
     "resource": "/System/Resources/Calendars/Swedish Historical Calendar.so",
     "minimum_version": "1.0.1"
   },
@@ -265,7 +265,7 @@
     "id": "thai-buddhist-solar",
     "kind": "calendar",
     "name": "Historical Thai Buddhist Solar Calendar",
-    "package": "infiltrator-calendar-thai-buddhist-solar",
+    "package": "calendar-thai-buddhist-solar",
     "resource": "/System/Resources/Calendars/Historical Thai Buddhist Solar Calendar.so",
     "minimum_version": "1.0.0"
   },
@@ -274,7 +274,7 @@
     "id": "world",
     "kind": "calendar",
     "name": "World Calendar",
-    "package": "infiltrator-calendar-world",
+    "package": "calendar-world",
     "resource": "/System/Resources/Calendars/World Calendar.so",
     "minimum_version": "1.0.1"
   },
@@ -283,7 +283,7 @@
     "id": "babylonian-ancient",
     "kind": "clock",
     "name": "Ancient Babylonian Beru US Clock",
-    "package": "infiltrator-clock-babylonian-ancient",
+    "package": "clock-babylonian-ancient",
     "resource": "/System/Resources/Clocks/Ancient Babylonian Beru US Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -292,7 +292,7 @@
     "id": "babylonian-hours",
     "kind": "clock",
     "name": "Renaissance Babylonian Hours Clock",
-    "package": "infiltrator-clock-babylonian-hours",
+    "package": "clock-babylonian-hours",
     "resource": "/System/Resources/Clocks/Renaissance Babylonian Hours Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -301,7 +301,7 @@
     "id": "binary",
     "kind": "clock",
     "name": "Binary Digital Clock",
-    "package": "infiltrator-clock-binary",
+    "package": "clock-binary",
     "resource": "/System/Resources/Clocks/Binary Digital Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -310,7 +310,7 @@
     "id": "chinese-ke",
     "kind": "clock",
     "name": "Traditional Chinese Hundred-Ke Clock",
-    "package": "infiltrator-clock-chinese-ke",
+    "package": "clock-chinese-ke",
     "resource": "/System/Resources/Clocks/Traditional Chinese Hundred-Ke Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -319,7 +319,7 @@
     "id": "chinese-time",
     "kind": "clock",
     "name": "Traditional Chinese Double-Hour Clock",
-    "package": "infiltrator-clock-chinese-time",
+    "package": "clock-chinese-time",
     "resource": "/System/Resources/Clocks/Traditional Chinese Double-Hour Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -328,7 +328,7 @@
     "id": "decimal",
     "kind": "clock",
     "name": "French Revolutionary Decimal Clock",
-    "package": "infiltrator-clock-decimal",
+    "package": "clock-decimal",
     "resource": "/System/Resources/Clocks/French Revolutionary Decimal Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -337,7 +337,7 @@
     "id": "hexadecimal",
     "kind": "clock",
     "name": "Hexadecimal Day Clock",
-    "package": "infiltrator-clock-hexadecimal",
+    "package": "clock-hexadecimal",
     "resource": "/System/Resources/Clocks/Hexadecimal Day Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -346,7 +346,7 @@
     "id": "indian-ghati",
     "kind": "clock",
     "name": "Traditional Indian Ghati Clock",
-    "package": "infiltrator-clock-indian-ghati",
+    "package": "clock-indian-ghati",
     "resource": "/System/Resources/Clocks/Traditional Indian Ghati Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -355,7 +355,7 @@
     "id": "internet",
     "kind": "clock",
     "name": "Swatch Internet Time Clock",
-    "package": "infiltrator-clock-internet",
+    "package": "clock-internet",
     "resource": "/System/Resources/Clocks/Swatch Internet Time Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -364,7 +364,7 @@
     "id": "italian-hours",
     "kind": "clock",
     "name": "Historical Italian Hours Clock",
-    "package": "infiltrator-clock-italian-hours",
+    "package": "clock-italian-hours",
     "resource": "/System/Resources/Clocks/Historical Italian Hours Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -373,7 +373,7 @@
     "id": "japanese-temporal",
     "kind": "clock",
     "name": "Late Edo Japanese Temporal Clock",
-    "package": "infiltrator-clock-japanese-temporal",
+    "package": "clock-japanese-temporal",
     "resource": "/System/Resources/Clocks/Late Edo Japanese Temporal Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -382,7 +382,7 @@
     "id": "japanese-temporal-early",
     "kind": "clock",
     "name": "Early Edo Japanese Temporal Clock",
-    "package": "infiltrator-clock-japanese-temporal-early",
+    "package": "clock-japanese-temporal-early",
     "resource": "/System/Resources/Clocks/Early Edo Japanese Temporal Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -391,7 +391,7 @@
     "id": "julian",
     "kind": "clock",
     "name": "Astronomical Julian Date Clock",
-    "package": "infiltrator-clock-julian",
+    "package": "clock-julian",
     "resource": "/System/Resources/Clocks/Astronomical Julian Date Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -400,7 +400,7 @@
     "id": "mean-solar",
     "kind": "clock",
     "name": "Local Mean Solar Clock",
-    "package": "infiltrator-clock-mean-solar",
+    "package": "clock-mean-solar",
     "resource": "/System/Resources/Clocks/Local Mean Solar Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -409,7 +409,7 @@
     "id": "modified-julian",
     "kind": "clock",
     "name": "Modified Julian Date Clock",
-    "package": "infiltrator-clock-modified-julian",
+    "package": "clock-modified-julian",
     "resource": "/System/Resources/Clocks/Modified Julian Date Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -418,7 +418,7 @@
     "id": "nuremberg-hours",
     "kind": "clock",
     "name": "Historical Nuremberg Great Clock",
-    "package": "infiltrator-clock-nuremberg-hours",
+    "package": "clock-nuremberg-hours",
     "resource": "/System/Resources/Clocks/Historical Nuremberg Great Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -427,7 +427,7 @@
     "id": "nuremberg-solar",
     "kind": "clock",
     "name": "Nuremberg Style Solar Clock",
-    "package": "infiltrator-clock-nuremberg-solar",
+    "package": "clock-nuremberg-solar",
     "resource": "/System/Resources/Clocks/Nuremberg Style Solar Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -436,7 +436,7 @@
     "id": "roman-temporal",
     "kind": "clock",
     "name": "Ancient Roman Temporal Clock",
-    "package": "infiltrator-clock-roman-temporal",
+    "package": "clock-roman-temporal",
     "resource": "/System/Resources/Clocks/Ancient Roman Temporal Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -445,7 +445,7 @@
     "id": "sidereal",
     "kind": "clock",
     "name": "Local Sidereal Clock",
-    "package": "infiltrator-clock-sidereal",
+    "package": "clock-sidereal",
     "resource": "/System/Resources/Clocks/Local Sidereal Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -454,7 +454,7 @@
     "id": "solar",
     "kind": "clock",
     "name": "Apparent Solar Clock",
-    "package": "infiltrator-clock-solar",
+    "package": "clock-solar",
     "resource": "/System/Resources/Clocks/Apparent Solar Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -463,7 +463,7 @@
     "id": "standard-12",
     "kind": "clock",
     "name": "Standard 12-Hour Clock",
-    "package": "infiltrator-clock-standard-12",
+    "package": "clock-standard-12",
     "resource": "/System/Resources/Clocks/Standard 12-Hour Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -472,7 +472,7 @@
     "id": "standard-24",
     "kind": "clock",
     "name": "Standard 24-Hour Clock",
-    "package": "infiltrator-clock-standard-24",
+    "package": "clock-standard-24",
     "resource": "/System/Resources/Clocks/Standard 24-Hour Clock.so",
     "minimum_version": "1.0.0"
   },
@@ -481,7 +481,7 @@
     "id": "unix",
     "kind": "clock",
     "name": "Unix Epoch Clock",
-    "package": "infiltrator-clock-unix",
+    "package": "clock-unix",
     "resource": "/System/Resources/Clocks/Unix Epoch Clock.so",
     "minimum_version": "1.0.0"
   }

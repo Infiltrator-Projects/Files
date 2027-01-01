@@ -137,8 +137,8 @@ jobs:
             echo "$digest  $staging/image.deb" | sha256sum -c -
             dpkg-deb -x "$staging/image.deb" "$staging/images"
           done <<'IMAGES'
-          d2e022d163fbac358a7f3a442a6458ce7e10489309e6e90639bbbe5df396fd31 https://github.com/Infiltrator-Projects/Image-PNG/releases/download/v0.2.0/infiltrator-image-png_0.2.0_amd64.deb
-          7d132a6a5c9aa3d9ca7f12bb2fc4c41cca7e8a95687899e71af0d530996e7773 https://github.com/Infiltrator-Projects/Image-JPEG/releases/download/v0.2.0/infiltrator-image-jpeg_0.2.0_amd64.deb
+          791e75e82d47d31aa97f3d28efd31de34ccea51e4183c698d2a0746e8e2c332f https://github.com/Infiltrator-Projects/Image-PNG/releases/download/v0.2.3/image-png_0.2.3_amd64.deb
+          91e851c5b445b6bb2e3f151c2e0be6537f5dab387ebeef19a0d35d221d958579 https://github.com/Infiltrator-Projects/Image-JPEG/releases/download/v0.2.3/image-jpeg_0.2.3_amd64.deb
           IMAGES
           directory=/System/Resources/DataTypes/Images
           sudo install -d "$directory"

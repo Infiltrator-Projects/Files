@@ -26,7 +26,7 @@ int main(int argc, char **argv) try {
         auto id = e.at("kind").line()+":"+e.at("id").line();
         require(ids.insert(id).second, "Repeated provider identity");
         const string pkg = e.at("package").line();
-        require(pkg == "infiltrator-"+repo && entries.emplace(pkg,e).second, "Provider package mismatch");
+        require(pkg == repo && entries.emplace(pkg,e).second, "Provider package mismatch");
         if (e.fields.count("minimum_version"))
             require(std::regex_match(e.at("minimum_version").line(),version), "Invalid minimum");
     }
@@ -46,7 +46,7 @@ int main(int argc, char **argv) try {
         require(tag.front() == 'v' && !release.at("draft").flag() && !release.at("prerelease").flag(),
                 "Expected a stable release");
         string v = tag.substr(1), deb = filename(entry,v);
-        string slug = entry.at("package").text().substr(12)+"-"+v;
+        string slug = entry.at("package").text()+"-"+v;
         std::set<string> names;
         const Value *asset = nullptr;
         for (auto &file : release.at("assets").array()) {
