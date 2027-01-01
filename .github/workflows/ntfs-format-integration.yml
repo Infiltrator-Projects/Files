@@ -41,8 +41,8 @@ jobs:
         run: |
           set -euo pipefail
           deb="$RUNNER_TEMP/ntfs.deb"
-          curl -fsSL --retry 3 -o "$deb" https://github.com/Infiltrator-Projects/Filesystem-NTFS/releases/download/v1.0.18/infiltrator-filesystem-ntfs_1.0.18_amd64.deb
-          printf '%s  %s\n' 87aff49bc863847bb1a3bb1b8f6dbbb112980204d577d7760017cd74c130d30c "$deb" | sha256sum -c -
+          curl -fsSL --retry 3 -o "$deb" https://github.com/Infiltrator-Projects/Filesystem-NTFS/releases/download/v1.0.123/filesystem-ntfs_1.0.123_amd64.deb
+          printf '%s  %s\n' 483a9ebdd3203c2ec9e8c6d489fca6ff004268035e5c01d9fc971082177dc0bf "$deb" | sha256sum -c -
           dpkg-deb -x "$deb" "$RUNNER_TEMP/provider"
           cc -std=c11 -O2 -Wall -Wextra -Werror -Isrc/infiltratr-common/include tests/ntfs_provider_integration.c -ldl -o "$RUNNER_TEMP/ntfs-test"
           image="$RUNNER_TEMP/files-ntfs.img"
