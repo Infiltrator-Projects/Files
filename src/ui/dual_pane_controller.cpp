@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "dual_pane_controller.hpp"
+#include "shared/desktop.hpp"
 #include "clipboard_controller.hpp"
 
 #include <string>
@@ -13,7 +14,7 @@ constexpr const char *kAttributes =
 GtkWidget *action(GtkWidget *parent, const char *label, const char *tip,
                   int transfer_kind, gpointer controller, GCallback handler)
 {
-    GtkWidget *button = gtk_button_new_with_label(label);
+    GtkWidget *button = desk::create({.kind=desk::Kind::Button, .text=label});
     gtk_widget_set_tooltip_text(button, tip);
     gtk_widget_add_css_class(button, "flat");
     g_object_set_data(G_OBJECT(button), "ifm-pane-transfer", GINT_TO_POINTER(transfer_kind));
@@ -40,28 +41,25 @@ DualPaneController::DualPaneController(GtkWindow *window, GtkWidget *host,
     GtkSortListModel *ordered = gtk_sort_list_model_new(
         G_LIST_MODEL(g_object_ref(secondary_)), GTK_SORTER(sorter));
     secondary_selection_ = gtk_multi_selection_new(G_LIST_MODEL(ordered));
-    GtkWidget *bar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
-    gtk_widget_set_margin_start(bar, 8);
-    gtk_widget_set_margin_end(bar, 8);
-    gtk_widget_set_margin_top(bar, 6);
-    gtk_widget_set_margin_bottom(bar, 6);
-    back_ = gtk_button_new_from_icon_name("go-previous-symbolic");
+    GtkWidget *bar = desk::create({.kind=desk::Kind::Row, .spacing=4,
+        .left=8, .right=8, .top=6, .bottom=6});
+    back_ = desk::create({.kind=desk::Kind::IconButton, .text="go-previous-symbolic"});
     gtk_widget_set_tooltip_text(back_, "Second pane: Back");
     g_signal_connect(back_, "clicked", G_CALLBACK(on_back), this);
     gtk_box_append(GTK_BOX(bar), back_);
-    forward_ = gtk_button_new_from_icon_name("go-next-symbolic");
+    forward_ = desk::create({.kind=desk::Kind::IconButton, .text="go-next-symbolic"});
     gtk_widget_set_tooltip_text(forward_, "Second pane: Forward");
     g_signal_connect(forward_, "clicked", G_CALLBACK(on_forward), this);
     gtk_box_append(GTK_BOX(bar), forward_);
-    sort_button_ = gtk_button_new_with_label("A–Z");
+    sort_button_ = desk::create({.kind=desk::Kind::Button, .text="A–Z"});
     gtk_widget_set_tooltip_text(sort_button_, "Second pane: reverse name sort");
     g_signal_connect(sort_button_, "clicked", G_CALLBACK(on_sort), this);
     gtk_box_append(GTK_BOX(bar), sort_button_);
-    GtkWidget *up = gtk_button_new_from_icon_name("go-up-symbolic");
+    GtkWidget *up = desk::create({.kind=desk::Kind::IconButton, .text="go-up-symbolic"});
     gtk_widget_set_tooltip_text(up, "Second pane: Parent");
     g_signal_connect(up, "clicked", G_CALLBACK(on_up), this);
     gtk_box_append(GTK_BOX(bar), up);
-    path_ = gtk_entry_new();
+    path_ = desk::create({.kind=desk::Kind::Entry});
     gtk_widget_set_hexpand(path_, TRUE);
     gtk_widget_set_tooltip_text(path_, "Second pane location (path or URI)");
     g_signal_connect(path_, "activate", G_CALLBACK(on_go), this);
@@ -71,35 +69,29 @@ DualPaneController::DualPaneController(GtkWindow *window, GtkWidget *host,
     GtkListItemFactory *factory = gtk_signal_list_item_factory_new();
     g_signal_connect(factory, "setup", G_CALLBACK(setup_row), this);
     g_signal_connect(factory, "bind", G_CALLBACK(bind_row), this);
-    GtkWidget *view = gtk_list_view_new(
-        GTK_SELECTION_MODEL(g_object_ref(secondary_selection_)), factory);
-    gtk_list_view_set_single_click_activate(GTK_LIST_VIEW(view), FALSE);
+    GtkWidget *view = desk::create({.kind=desk::Kind::List,
+        .model=secondary_selection_, .factory=factory});
     // The single transport authority discovers this view after the pane
     // controller has installed its selection model.
     g_object_set_data(G_OBJECT(window_), "ifm-secondary-pane-list", view);
     g_signal_connect(view, "activate", G_CALLBACK(on_activate), this);
-    GtkWidget *scroller = gtk_scrolled_window_new();
-    gtk_widget_set_vexpand(scroller, TRUE);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroller), view);
+    GtkWidget *scroller = desk::create({.kind=desk::Kind::Scroller, .expandY=true, .child=view});
     gtk_box_append(GTK_BOX(host_), scroller);
 
-    GtkWidget *toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
-    gtk_widget_set_margin_start(toolbar, 8);
-    gtk_widget_set_margin_end(toolbar, 8);
-    gtk_widget_set_margin_top(toolbar, 5);
-    gtk_widget_set_margin_bottom(toolbar, 5);
+    GtkWidget *toolbar = desk::create({.kind=desk::Kind::Row, .spacing=2,
+        .left=8, .right=8, .top=5, .bottom=5});
     action(toolbar, "Copy →", "Copy selected items in the main pane into the second pane", 1, this, G_CALLBACK(on_transfer));
     action(toolbar, "Move →", "Move selected items in the main pane into the second pane", 2, this, G_CALLBACK(on_transfer));
     action(toolbar, "← Copy", "Copy selected items in the second pane into the main pane", 3, this, G_CALLBACK(on_transfer));
     action(toolbar, "← Move", "Move selected items in the second pane into the main pane", 4, this, G_CALLBACK(on_transfer));
     action(toolbar, "Stop Import", "Cancel a provider import; previously completed copies are retained",
            0, this, G_CALLBACK(on_cancel_import));
-    GtkWidget *select_all = gtk_button_new_with_label("Select all");
+    GtkWidget *select_all = desk::create({.kind=desk::Kind::Button, .text="Select all"});
     gtk_widget_set_tooltip_text(select_all, "Select every visible item in the second pane");
     g_signal_connect(select_all, "clicked", G_CALLBACK(on_select_all), this);
     gtk_box_append(GTK_BOX(toolbar), select_all);
     gtk_box_append(GTK_BOX(host_), toolbar);
-    feedback_ = gtk_label_new("");
+    feedback_ = desk::create({.kind=desk::Kind::Label, .text=""});
     gtk_label_set_xalign(GTK_LABEL(feedback_), 0);
     gtk_label_set_wrap(GTK_LABEL(feedback_), TRUE);
     gtk_widget_set_margin_start(feedback_, 8);
@@ -184,13 +176,10 @@ void DualPaneController::navigate(GFile *file)
 
 void DualPaneController::setup_row(GtkSignalListItemFactory *, GtkListItem *item, gpointer)
 {
-    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_set_margin_start(row, 10);
-    gtk_widget_set_margin_end(row, 8);
-    gtk_widget_set_margin_top(row, 5);
-    gtk_widget_set_margin_bottom(row, 5);
-    gtk_box_append(GTK_BOX(row), gtk_image_new_from_icon_name("text-x-generic-symbolic"));
-    GtkWidget *label = gtk_label_new("");
+    GtkWidget *row = desk::create({.kind=desk::Kind::Row, .spacing=8,
+        .left=10, .right=8, .top=5, .bottom=5});
+    gtk_box_append(GTK_BOX(row), desk::create({.kind=desk::Kind::Icon, .text="text-x-generic-symbolic"}));
+    GtkWidget *label = desk::create({.kind=desk::Kind::Label, .text=""});
     gtk_label_set_xalign(GTK_LABEL(label), 0);
     gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
     gtk_widget_set_hexpand(label, TRUE);

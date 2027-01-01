@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "clipboard_controller.hpp"
+#include "shared/desktop.hpp"
 #include "../core/provider_import_engine.hpp"
 #include "../core/operation_journal.hpp"
 
@@ -196,14 +197,14 @@ void ClipboardController::install_menu_actions()
         return;
     }
 
-    GtkWidget *separator = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+    GtkWidget *separator = desk::create({.kind=desk::Kind::Separator});
     gtk_widget_set_margin_top(separator, 3);
     gtk_widget_set_margin_bottom(separator, 3);
     gtk_box_append(GTK_BOX(box), separator);
 
-    copy_button_ = gtk_button_new_with_label("Copy");
-    cut_button_ = gtk_button_new_with_label("Cut");
-    paste_button_ = gtk_button_new_with_label("Paste");
+    copy_button_ = desk::create({.kind=desk::Kind::Button, .text="Copy"});
+    cut_button_ = desk::create({.kind=desk::Kind::Button, .text="Cut"});
+    paste_button_ = desk::create({.kind=desk::Kind::Button, .text="Paste"});
 
     for (GtkWidget *button : {copy_button_, cut_button_, paste_button_}) {
         gtk_widget_add_css_class(button, "flat");
@@ -770,34 +771,21 @@ void ClipboardController::prompt_conflict(const Mode mode,
 
     pending_conflict_ = PendingConflict{mode, sources, destination_parent};
 
-    GtkAlertDialog *dialog = gtk_alert_dialog_new("Some clipboard items already exist here");
     const std::string explanation = detail +
         " Choose one policy for conflicting items in this paste.";
-    gtk_alert_dialog_set_detail(dialog, explanation.c_str());
     const char *buttons[] = {"Cancel", "Skip Conflicts", "Keep Both", "Replace Conflicts", nullptr};
-    gtk_alert_dialog_set_buttons(dialog, buttons);
-    gtk_alert_dialog_set_cancel_button(dialog, 0);
-    gtk_alert_dialog_set_default_button(dialog, 2);
-
     g_object_ref(window_);
-    gtk_alert_dialog_choose(dialog,
-                            window_,
-                            nullptr,
-                            &ClipboardController::on_conflict_chosen,
-                            this);
-    g_object_unref(dialog);
+    desk::choose(window_, "Some clipboard items already exist here",
+                 explanation.c_str(), buttons, 2, 0,
+                 &ClipboardController::on_conflict_chosen, this);
 }
 
-void ClipboardController::on_conflict_chosen(GObject *source_object,
-                                             GAsyncResult *result,
-                                             gpointer user_data)
+void ClipboardController::on_conflict_chosen(int choice, void *raw_error, void *user_data)
 {
     auto *self = static_cast<ClipboardController *>(user_data);
     GtkWindow *held_window = self->window_;
 
-    GError *error = nullptr;
-    const int choice = gtk_alert_dialog_choose_finish(
-        GTK_ALERT_DIALOG(source_object), result, &error);
+    auto *error = static_cast<GError *>(raw_error);
     if (!self->mutation_guard_.alive()) {
         g_clear_error(&error);
         g_object_unref(held_window);
@@ -1045,10 +1033,7 @@ void ClipboardController::show_alert(const char *title, const std::string &detai
     if (!mutation_guard_.alive() || window_ == nullptr) {
         return;
     }
-    GtkAlertDialog *alert = gtk_alert_dialog_new("%s", title);
-    gtk_alert_dialog_set_detail(alert, detail.c_str());
-    gtk_alert_dialog_show(alert, window_);
-    g_object_unref(alert);
+    desk::message(window_, title, detail.c_str());
 }
 
 } // namespace infiltrator::files

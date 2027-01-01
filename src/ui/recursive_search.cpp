@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "recursive_search.hpp"
+#include "shared/desktop.hpp"
 
 #include "file_manager_window.hpp"
 #include "../core/search_engine.hpp"
@@ -81,13 +82,13 @@ SearchWindow *state(GtkWidget *dialog)
 GtkWidget *field(GtkGrid *grid, const char *label, int column, int row,
                  const char *placeholder)
 {
-    GtkWidget *group = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+    GtkWidget *group = desk::create({.kind=desk::Kind::Column, .spacing=3});
     gtk_widget_set_hexpand(group, TRUE);
-    GtkWidget *heading = gtk_label_new(label);
+    GtkWidget *heading = desk::create({.kind=desk::Kind::Label, .text=label});
     gtk_label_set_xalign(GTK_LABEL(heading), 0);
     gtk_widget_add_css_class(heading, "dim-label");
     gtk_box_append(GTK_BOX(group), heading);
-    GtkWidget *entry = gtk_entry_new();
+    GtkWidget *entry = desk::create({.kind=desk::Kind::Entry});
     if (placeholder != nullptr) gtk_entry_set_placeholder_text(GTK_ENTRY(entry), placeholder);
     gtk_box_append(GTK_BOX(group), entry);
     gtk_grid_attach(grid, group, column, row, 1, 1);
@@ -97,9 +98,9 @@ GtkWidget *field(GtkGrid *grid, const char *label, int column, int row,
 GtkWidget *choice(GtkGrid *grid, const char *label, int column, int row,
                   const char *const *strings)
 {
-    GtkWidget *group = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
+    GtkWidget *group = desk::create({.kind=desk::Kind::Column, .spacing=3});
     gtk_widget_set_hexpand(group, TRUE);
-    GtkWidget *heading = gtk_label_new(label);
+    GtkWidget *heading = desk::create({.kind=desk::Kind::Label, .text=label});
     gtk_label_set_xalign(GTK_LABEL(heading), 0);
     gtk_widget_add_css_class(heading, "dim-label");
     gtk_box_append(GTK_BOX(group), heading);
@@ -235,16 +236,13 @@ void completed(GObject *, GAsyncResult *result, gpointer data)
             } else if (report != nullptr) {
                 for (const SearchHit &hit : report->hits) {
                     GtkWidget *row = gtk_list_box_row_new();
-                    GtkWidget *details = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-                    gtk_widget_set_margin_start(details, 10);
-                    gtk_widget_set_margin_end(details, 10);
-                    gtk_widget_set_margin_top(details, 6);
-                    gtk_widget_set_margin_bottom(details, 6);
-                    GtkWidget *name = gtk_label_new(hit.name.c_str());
+                    GtkWidget *details = desk::create({.kind=desk::Kind::Column, .spacing=2,
+                        .left=10, .right=10, .top=6, .bottom=6});
+                    GtkWidget *name = desk::create({.kind=desk::Kind::Label, .text=hit.name.c_str()});
                     gtk_label_set_xalign(GTK_LABEL(name), 0);
                     gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
                     gtk_box_append(GTK_BOX(details), name);
-                    GtkWidget *path = gtk_label_new(hit.location.c_str());
+                    GtkWidget *path = desk::create({.kind=desk::Kind::Label, .text=hit.location.c_str()});
                     gtk_label_set_xalign(GTK_LABEL(path), 0);
                     gtk_label_set_ellipsize(GTK_LABEL(path), PANGO_ELLIPSIZE_MIDDLE);
                     gtk_widget_add_css_class(path, "dim-label");
@@ -582,12 +580,8 @@ void show_recursive_search_impl(GtkWindow *owner, GFile *location,
                                const std::vector<GFile *> &selected)
 {
     if (owner == nullptr || location == nullptr || selected.size() > 16) return;
-    GtkWidget *dialog = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(dialog), "Search files");
-    gtk_window_set_transient_for(GTK_WINDOW(dialog), owner);
-    gtk_window_set_destroy_with_parent(GTK_WINDOW(dialog), TRUE);
-    gtk_window_set_modal(GTK_WINDOW(dialog), FALSE);
-    gtk_window_set_default_size(GTK_WINDOW(dialog), 760, 690);
+    GtkWidget *dialog = desk::window({nullptr, owner, "Search files",
+        760, 690, false, true, true});
     auto *s = new SearchWindow;
     s->owner = owner;
     s->root = G_FILE(g_object_ref(location));
@@ -596,11 +590,8 @@ void show_recursive_search_impl(GtkWindow *owner, GFile *location,
     g_object_set_data_full(G_OBJECT(dialog), "ifm-recursive-search-state", s,
         [](gpointer ptr) { delete static_cast<SearchWindow *>(ptr); });
 
-    GtkWidget *outer = gtk_box_new(GTK_ORIENTATION_VERTICAL, 9);
-    gtk_widget_set_margin_start(outer, 14);
-    gtk_widget_set_margin_end(outer, 14);
-    gtk_widget_set_margin_top(outer, 14);
-    gtk_widget_set_margin_bottom(outer, 14);
+    GtkWidget *outer = desk::create({.kind=desk::Kind::Column, .spacing=9,
+        .left=14, .right=14, .top=14, .bottom=14});
     gtk_window_set_child(GTK_WINDOW(dialog), outer);
     char *location_name = g_file_get_parse_name(location);
     const std::string scope = selected.empty() ?
@@ -609,25 +600,25 @@ void show_recursive_search_impl(GtkWindow *owner, GFile *location,
         "Search within " + std::to_string(selected.size()) +
         " selected folders (at most 16)";
     g_free(location_name);
-    GtkWidget *intro = gtk_label_new(scope.c_str());
+    GtkWidget *intro = desk::create({.kind=desk::Kind::Label, .text=scope.c_str()});
     s->scope_label = intro;
     gtk_label_set_xalign(GTK_LABEL(intro), 0);
     gtk_label_set_ellipsize(GTK_LABEL(intro), PANGO_ELLIPSIZE_MIDDLE);
     gtk_box_append(GTK_BOX(outer), intro);
 
-    GtkWidget *saved_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *saved_row = desk::create({.kind=desk::Kind::Row, .spacing=6});
     gtk_box_append(GTK_BOX(outer), saved_row);
-    s->preset_name = gtk_entry_new();
+    s->preset_name = desk::create({.kind=desk::Kind::Entry});
     gtk_entry_set_placeholder_text(GTK_ENTRY(s->preset_name), "Saved search name");
     gtk_widget_set_hexpand(s->preset_name, TRUE);
     gtk_box_append(GTK_BOX(saved_row), s->preset_name);
-    s->preset_save = gtk_button_new_with_label("Save Search");
+    s->preset_save = desk::create({.kind=desk::Kind::Button, .text="Save Search"});
     gtk_box_append(GTK_BOX(saved_row), s->preset_save);
     constexpr const char *empty_presets[] = {nullptr};
     s->preset_choice = gtk_drop_down_new_from_strings(empty_presets);
     gtk_box_append(GTK_BOX(saved_row), s->preset_choice);
-    GtkWidget *load_saved = gtk_button_new_with_label("Load saved");
-    GtkWidget *remove_saved = gtk_button_new_with_label("Remove saved");
+    GtkWidget *load_saved = desk::create({.kind=desk::Kind::Button, .text="Load saved"});
+    GtkWidget *remove_saved = desk::create({.kind=desk::Kind::Button, .text="Remove saved"});
     gtk_box_append(GTK_BOX(saved_row), load_saved);
     gtk_box_append(GTK_BOX(saved_row), remove_saved);
 
@@ -661,36 +652,35 @@ void show_recursive_search_impl(GtkWindow *owner, GFile *location,
         }
         gtk_editable_set_text(GTK_EDITABLE(s->excluded), text.c_str());
     }
-    GtkWidget *flags = gtk_box_new(GTK_ORIENTATION_VERTICAL, 3);
-    s->recursive = gtk_check_button_new_with_label("Include subfolders");
+    GtkWidget *flags = desk::create({.kind=desk::Kind::Column, .spacing=3});
+    s->recursive = desk::create({.kind=desk::Kind::Check, .text="Include subfolders"});
     gtk_check_button_set_active(GTK_CHECK_BUTTON(s->recursive), TRUE);
-    s->case_sensitive = gtk_check_button_new_with_label("Case-sensitive text and names");
-    s->include_hidden = gtk_check_button_new_with_label("Include hidden items");
+    s->case_sensitive = desk::create({.kind=desk::Kind::Check, .text="Case-sensitive text and names"});
+    s->include_hidden = desk::create({.kind=desk::Kind::Check, .text="Include hidden items"});
     gtk_box_append(GTK_BOX(flags), s->recursive);
     gtk_box_append(GTK_BOX(flags), s->case_sensitive);
     gtk_box_append(GTK_BOX(flags), s->include_hidden);
-    s->duplicates = gtk_check_button_new_with_label(
-        "Find duplicate regular files by SHA-256 (8 MiB/file limit)");
+    s->duplicates = desk::create({.kind=desk::Kind::Check, .text="Find duplicate regular files by SHA-256 (8 MiB/file limit)"});
     gtk_box_append(GTK_BOX(flags), s->duplicates);
     gtk_grid_attach(GTK_GRID(options), flags, 1, 5, 1, 1);
-    s->privacy_save = gtk_button_new_with_label("Save private exclusions");
+    s->privacy_save = desk::create({.kind=desk::Kind::Button, .text="Save private exclusions"});
     gtk_grid_attach(GTK_GRID(options), s->privacy_save, 1, 6, 1, 1);
 
-    GtkWidget *toolbar = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *toolbar = desk::create({.kind=desk::Kind::Row, .spacing=8});
     gtk_box_append(GTK_BOX(outer), toolbar);
-    s->search = gtk_button_new_with_label("Search");
+    s->search = desk::create({.kind=desk::Kind::Button, .text="Search"});
     gtk_widget_add_css_class(s->search, "suggested-action");
-    s->cancel = gtk_button_new_with_label("Cancel scan");
+    s->cancel = desk::create({.kind=desk::Kind::Button, .text="Cancel scan"});
     gtk_widget_set_sensitive(s->cancel, FALSE);
     gtk_box_append(GTK_BOX(toolbar), s->search);
     gtk_box_append(GTK_BOX(toolbar), s->cancel);
-    s->status = gtk_label_new(privacy.valid ?
-        "Ready — bounded read-only search" : privacy.error.c_str());
+    s->status = desk::create({.kind=desk::Kind::Label, .text=privacy.valid ?
+        "Ready — bounded read-only search" : privacy.error.c_str()});
     gtk_label_set_xalign(GTK_LABEL(s->status), 0);
     gtk_label_set_wrap(GTK_LABEL(s->status), TRUE);
     gtk_box_append(GTK_BOX(outer), s->status);
 
-    GtkWidget *scroll = gtk_scrolled_window_new();
+    GtkWidget *scroll = desk::create({.kind=desk::Kind::Scroller});
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),
         GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
     gtk_widget_set_vexpand(scroll, TRUE);
@@ -699,12 +689,12 @@ void show_recursive_search_impl(GtkWindow *owner, GFile *location,
     gtk_list_box_set_selection_mode(GTK_LIST_BOX(s->results), GTK_SELECTION_SINGLE);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), s->results);
     gtk_box_append(GTK_BOX(outer), scroll);
-    GtkWidget *footer = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *footer = desk::create({.kind=desk::Kind::Row, .spacing=8});
     gtk_box_append(GTK_BOX(outer), footer);
-    s->reveal = gtk_button_new_with_label("Reveal in containing folder");
+    s->reveal = desk::create({.kind=desk::Kind::Button, .text="Reveal in containing folder"});
     gtk_widget_set_sensitive(s->reveal, FALSE);
     gtk_box_append(GTK_BOX(footer), s->reveal);
-    GtkWidget *close = gtk_button_new_with_label("Close");
+    GtkWidget *close = desk::create({.kind=desk::Kind::Button, .text="Close"});
     gtk_widget_set_hexpand(close, TRUE);
     gtk_widget_set_halign(close, GTK_ALIGN_END);
     gtk_box_append(GTK_BOX(footer), close);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "journal_recovery_controller.hpp"
+#include "shared/desktop.hpp"
 
 #include <algorithm>
 #include <sstream>
@@ -28,7 +29,7 @@ JournalRecoveryController::JournalRecoveryController(GtkWindow *window,
     if (!interrupted_.empty() || !journal_healthy_) {
         GtkWidget *titlebar = gtk_window_get_titlebar(window_);
         if (GTK_IS_HEADER_BAR(titlebar)) {
-            review_button_ = gtk_button_new_from_icon_name("dialog-warning-symbolic");
+            review_button_ = desk::create({.kind=desk::Kind::IconButton, .text="dialog-warning-symbolic"});
             const std::string tooltip = !interrupted_.empty()
                 ? std::to_string(interrupted_.size()) +
                       (interrupted_.size() == 1U
@@ -107,11 +108,8 @@ void JournalRecoveryController::show_review() const
                << "mutations whose START record cannot be persisted remain fail-closed.";
     }
 
-    GtkAlertDialog *dialog = gtk_alert_dialog_new("Operation journal inspection");
     const std::string text = detail.str();
-    gtk_alert_dialog_set_detail(dialog, text.c_str());
-    gtk_alert_dialog_show(dialog, window_);
-    g_object_unref(dialog);
+    desk::message(window_, "Operation journal inspection", text.c_str());
 }
 
 } // namespace infiltrator::files

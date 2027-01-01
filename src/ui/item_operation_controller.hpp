@@ -69,12 +69,8 @@ private:
     static void on_rename_cancel(GtkButton *button, gpointer user_data);
     static void on_rename_submit(GtkButton *button, gpointer user_data);
     static void on_rename_entry_activate(GtkEntry *entry, gpointer user_data);
-    static void on_destination_chosen(GObject *source_object,
-                                      GAsyncResult *result,
-                                      gpointer user_data);
-    static void on_conflict_chosen(GObject *source_object,
-                                   GAsyncResult *result,
-                                   gpointer user_data);
+    static void on_destination_chosen(void *data, const char *path, const char *error);
+    static void on_conflict_chosen(int choice, void *error, void *user_data);
     static void on_operation_thread(GTask *task,
                                     gpointer source_object,
                                     gpointer task_data,

@@ -4,6 +4,7 @@
  * exclusive partition I/O to the independently installed filesystem module.
  */
 #include "volume_format_controller.hpp"
+#include "shared/desktop.hpp"
 #include "../core/physical_media.h"
 #include <gio/gio.h>
 #include <infiltratr/filesystem_format_choices_v2.h>
@@ -480,25 +481,19 @@ void show_volume_format_dialog(GtkWindow *parent, GFile *folder)
         delete req;
         return;
     }
-    GtkWindow *dialog = GTK_WINDOW(gtk_window_new());
-    gtk_window_set_title(dialog, "Format volume");
-    gtk_window_set_transient_for(dialog, parent);
-    gtk_window_set_modal(dialog, TRUE);
-    gtk_window_set_default_size(dialog, 560, -1);
-    GtkWidget *layout = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-    gtk_widget_set_margin_start(layout, 16);
-    gtk_widget_set_margin_end(layout, 16);
-    gtk_widget_set_margin_top(layout, 16);
-    gtk_widget_set_margin_bottom(layout, 16);
+    GtkWindow *dialog = GTK_WINDOW(desk::window({nullptr, parent, "Format volume",
+        560, -1, true, false, true}));
+    GtkWidget *layout = desk::create({.kind=desk::Kind::Column, .spacing=12,
+        .left=16, .right=16, .top=16, .bottom=16});
     std::string message =
         "Formatting erases all files on this volume.\n\n" +
         req->target.mount_name + "\n" + req->target.device;
-    GtkWidget *warning = gtk_label_new(message.c_str());
+    GtkWidget *warning = desk::create({.kind=desk::Kind::Label, .text=message.c_str()});
     gtk_label_set_wrap(GTK_LABEL(warning), TRUE);
     gtk_label_set_xalign(GTK_LABEL(warning), 0.0F);
     gtk_box_append(GTK_BOX(layout), warning);
 
-    req->current = gtk_label_new("Detecting the current filesystem…");
+    req->current = desk::create({.kind=desk::Kind::Label, .text="Detecting the current filesystem…"});
     gtk_label_set_xalign(GTK_LABEL(req->current), 0.0F);
     gtk_box_append(GTK_BOX(layout), req->current);
 
@@ -508,30 +503,30 @@ void show_volume_format_dialog(GtkWindow *parent, GFile *folder)
     gtk_widget_set_sensitive(GTK_WIDGET(req->format), FALSE);
     gtk_box_append(GTK_BOX(layout), GTK_WIDGET(req->format));
 
-    req->variant = gtk_entry_new();
+    req->variant = desk::create({.kind=desk::Kind::Entry});
     gtk_entry_set_placeholder_text(GTK_ENTRY(req->variant), "Provider variant number");
     gtk_widget_set_tooltip_text(req->variant, "Numeric format variant defined by the selected module");
     gtk_entry_set_input_purpose(GTK_ENTRY(req->variant), GTK_INPUT_PURPOSE_DIGITS);
     gtk_widget_set_sensitive(req->variant, FALSE);
     gtk_box_append(GTK_BOX(layout), req->variant);
 
-    req->scan = gtk_check_button_new_with_label("Scan for unreadable storage units before formatting");
+    req->scan = desk::create({.kind=desk::Kind::Check, .text="Scan for unreadable storage units before formatting"});
     gtk_widget_set_visible(req->scan, FALSE);
     gtk_box_append(GTK_BOX(layout), req->scan);
 
-    req->label = gtk_entry_new();
+    req->label = desk::create({.kind=desk::Kind::Entry});
     gtk_entry_set_placeholder_text(GTK_ENTRY(req->label), "Volume label (if supported)");
     gtk_widget_set_sensitive(req->label, FALSE);
     gtk_box_append(GTK_BOX(layout), req->label);
 
-    req->entry = gtk_entry_new();
+    req->entry = desk::create({.kind=desk::Kind::Entry});
     gtk_entry_set_placeholder_text(GTK_ENTRY(req->entry), "Type FORMAT to confirm");
     gtk_box_append(GTK_BOX(layout), req->entry);
     gtk_widget_set_sensitive(req->entry, FALSE);
-    req->confirm = gtk_button_new_with_label("Erase and format volume");
+    req->confirm = desk::create({.kind=desk::Kind::Button, .text="Erase and format volume"});
     gtk_widget_set_sensitive(req->confirm, FALSE);
     gtk_box_append(GTK_BOX(layout), req->confirm);
-    req->status = gtk_label_new("Looking for installed filesystem formatters…");
+    req->status = desk::create({.kind=desk::Kind::Label, .text="Looking for installed filesystem formatters…"});
     gtk_label_set_wrap(GTK_LABEL(req->status), TRUE);
     gtk_label_set_xalign(GTK_LABEL(req->status), 0.0F);
     gtk_box_append(GTK_BOX(layout), req->status);

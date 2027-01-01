@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "theme_controller.hpp"
+#include "shared/desktop.hpp"
 
 #include <infiltratr/posix.h>
 
@@ -158,21 +159,18 @@ void ThemeController::install_picker()
         return;
     }
 
-    menu_button_ = gtk_menu_button_new();
-    GtkWidget *icon = gtk_image_new_from_icon_name("preferences-system-symbolic");
+    menu_button_ = desk::create({.kind=desk::Kind::MenuButton});
+    GtkWidget *icon = desk::create({.kind=desk::Kind::Icon, .text="preferences-system-symbolic"});
     gtk_image_set_pixel_size(GTK_IMAGE(icon), 17);
     gtk_menu_button_set_child(GTK_MENU_BUTTON(menu_button_), icon);
 
-    GtkWidget *popover = gtk_popover_new();
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-    gtk_widget_set_margin_start(box, 10);
-    gtk_widget_set_margin_end(box, 10);
-    gtk_widget_set_margin_top(box, 10);
-    gtk_widget_set_margin_bottom(box, 10);
+    GtkWidget *popover = desk::create({.kind=desk::Kind::Popup});
+    GtkWidget *box = desk::create({.kind=desk::Kind::Column, .spacing=2,
+        .left=10, .right=10, .top=10, .bottom=10});
 
     constexpr const char *labels[] = {"Follow system", "Day", "Night"};
     for (std::size_t index = 0; index < mode_buttons_.size(); ++index) {
-        GtkWidget *button = gtk_check_button_new_with_label(labels[index]);
+        GtkWidget *button = desk::create({.kind=desk::Kind::Check, .text=labels[index]});
         mode_buttons_[index] = button;
         g_object_set_data(
             G_OBJECT(button), "ifm-theme-mode",
@@ -418,11 +416,30 @@ void ThemeController::apply_theme()
     rule("popover button", "color:" + text + ";border-radius:" + radius);
     rule("popover button:hover", "background-color:" + active_hover);
     rule("popover label", "color:" + text);
+    const auto menu = desk::metrics();
+    const auto px = [](int n) { return std::to_string(n) + "px"; };
+    // A single menu surface. Keep the browser's viewport colours out of it.
+    rule("popover.ifm-context-popover",
+         "background:transparent;box-shadow:none;border:0;padding:0;margin:0");
+    rule("popover.ifm-context-popover contents",
+         "background:" + card + ";color:" + text + ";border:1px solid " + border +
+         ";border-radius:2px;box-shadow:none;padding:0;margin:0");
+    rules({"popover.ifm-context-popover scrolledwindow",
+           "popover.ifm-context-popover viewport", "popover.ifm-context-popover .ifm-context-actions"},
+          "background:transparent;border:0;box-shadow:none;padding:0;margin:0");
     rule("popover.ifm-context-popover button.flat",
-         "min-height:24px;padding:3px 9px;font-size:0.94em;"
-         "border-radius:" + radius);
+         "min-height:" + px(menu.row) + ";padding:0 " + px(menu.inset) +
+         ";font-size:" + px(menu.labelSize) +
+         ";border-radius:0;border:0;box-shadow:none;margin:0;background:transparent");
+    rules({"popover.ifm-context-popover button.flat:hover",
+           "popover.ifm-context-popover button.flat:focus-visible"},
+          "background:" + selected + ";color:" + selected_text);
+    rules({"popover.ifm-context-popover button.flat:hover label",
+           "popover.ifm-context-popover button.flat:focus-visible label"},
+          "color:" + selected_text);
+    rule("popover.ifm-context-popover button.flat:disabled label", "color:" + muted);
     rule("popover.ifm-context-popover separator",
-         "margin:2px 3px;background-color:" + subtle_border);
+         "min-height:1px;margin:" + px((menu.separator - 1) / 2) + " 0;background-color:" + subtle_border);
     rule("entry", "background-color:" + input + ";color:" + text +
          ";border-radius:" + radius);
     rule("entry selection", "background-color:" + selected +

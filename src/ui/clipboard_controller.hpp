@@ -80,9 +80,7 @@ private:
                                            gpointer task_data, GCancellable *cancellable);
     static void on_provider_import_finished(GObject *source_object,
                                              GAsyncResult *result, gpointer user_data);
-    static void on_conflict_chosen(GObject *source_object,
-                                   GAsyncResult *result,
-                                   gpointer user_data);
+    static void on_conflict_chosen(int choice, void *error, void *user_data);
 
     void install_menu_actions();
     void install_keyboard_shortcuts();

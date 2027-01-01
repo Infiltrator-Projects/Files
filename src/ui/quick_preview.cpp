@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "quick_preview.hpp"
+#include "shared/desktop.hpp"
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
 
@@ -275,7 +276,7 @@ void finished(GObject *, GAsyncResult *result, gpointer pointer)
                 state->image = nullptr;
                 if (outcome->kind == Kind::Image && outcome->image != nullptr) {
                     state->image = GDK_PIXBUF(g_object_ref(outcome->image));
-                    GdkTexture *texture = gdk_texture_new_for_pixbuf(outcome->image);
+                    GdkTexture *texture = desk::texture(outcome->image, 1050, 740);
                     gtk_picture_set_paintable(GTK_PICTURE(state->picture), GDK_PAINTABLE(texture));
                     g_object_unref(texture);
                     gtk_stack_set_visible_child_name(GTK_STACK(state->stack), "image");
@@ -352,7 +353,7 @@ void navigate(GtkButton *button, gpointer raw)
 GtkWidget *action(GtkWidget *parent, const char *label, GCallback callback,
                   GtkWidget *dialog)
 {
-    GtkWidget *button = gtk_button_new_with_label(label);
+    GtkWidget *button = desk::create({.kind=desk::Kind::Button, .text=label});
     gtk_widget_add_css_class(button, "flat");
     gtk_box_append(GTK_BOX(parent), button);
     if (callback != nullptr)
@@ -363,39 +364,32 @@ GtkWidget *action(GtkWidget *parent, const char *label, GCallback callback,
 void preview(GtkWindow *owner, std::vector<Target> targets, std::size_t selected)
 {
     if (targets.empty() || selected >= targets.size()) return;
-    GtkWidget *dialog = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(dialog), "Quick Look");
-    gtk_window_set_transient_for(GTK_WINDOW(dialog), owner);
-    gtk_window_set_destroy_with_parent(GTK_WINDOW(dialog), TRUE);
-    gtk_window_set_modal(GTK_WINDOW(dialog), FALSE);
-    gtk_window_set_default_size(GTK_WINDOW(dialog), 800, 570);
+    GtkWidget *dialog = desk::window({nullptr, owner, "Quick Look",
+        800, 570, false, true, true});
     auto *state = new Preview;
     state->owner = owner;
     state->targets = std::move(targets);
     state->index = selected;
     g_object_set_data_full(G_OBJECT(dialog), "ifm-quick-preview", state,
                            [](gpointer data) { delete static_cast<Preview *>(data); });
-    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-    gtk_widget_set_margin_start(root, 16);
-    gtk_widget_set_margin_end(root, 16);
-    gtk_widget_set_margin_top(root, 14);
-    gtk_widget_set_margin_bottom(root, 14);
+    GtkWidget *root = desk::create({.kind=desk::Kind::Column, .spacing=10,
+        .left=16, .right=16, .top=14, .bottom=14});
     gtk_window_set_child(GTK_WINDOW(dialog), root);
-    GtkWidget *heading = gtk_label_new("");
+    GtkWidget *heading = desk::create({.kind=desk::Kind::Label, .text=""});
     state->heading = heading;
     gtk_label_set_xalign(GTK_LABEL(heading), 0);
     gtk_widget_add_css_class(heading, "title-2");
     gtk_label_set_ellipsize(GTK_LABEL(heading), PANGO_ELLIPSIZE_MIDDLE);
     gtk_box_append(GTK_BOX(root), heading);
-    state->description = gtk_label_new("");
+    state->description = desk::create({.kind=desk::Kind::Label, .text=""});
     gtk_label_set_xalign(GTK_LABEL(state->description), 0);
     gtk_widget_add_css_class(state->description, "dim-label");
     gtk_box_append(GTK_BOX(root), state->description);
 
-    state->stack = gtk_stack_new();
+    state->stack = desk::create({.kind=desk::Kind::Stack});
     gtk_widget_set_vexpand(state->stack, TRUE);
     gtk_box_append(GTK_BOX(root), state->stack);
-    GtkWidget *scroll = gtk_scrolled_window_new();
+    GtkWidget *scroll = desk::create({.kind=desk::Kind::Scroller});
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),
                                    GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
     state->text = gtk_text_view_new();
@@ -406,7 +400,7 @@ void preview(GtkWindow *owner, std::vector<Target> targets, std::size_t selected
     gtk_widget_add_css_class(state->text, "monospace");
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), state->text);
     gtk_stack_add_named(GTK_STACK(state->stack), scroll, "text");
-    GtkWidget *image_scroll = gtk_scrolled_window_new();
+    GtkWidget *image_scroll = desk::create({.kind=desk::Kind::Scroller});
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(image_scroll),
                                    GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
     state->picture = gtk_picture_new();
@@ -414,7 +408,7 @@ void preview(GtkWindow *owner, std::vector<Target> targets, std::size_t selected
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(image_scroll), state->picture);
     gtk_stack_add_named(GTK_STACK(state->stack), image_scroll, "image");
 
-    GtkWidget *controls = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
+    GtkWidget *controls = desk::create({.kind=desk::Kind::Row, .spacing=6});
     gtk_box_append(GTK_BOX(root), controls);
     state->previous = action(controls, "Previous", G_CALLBACK(navigate), dialog);
     state->next = action(controls, "Next", G_CALLBACK(navigate), dialog);

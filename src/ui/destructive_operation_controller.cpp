@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "destructive_operation_controller.hpp"
+#include "shared/desktop.hpp"
 
 #include "../core/operation_journal.hpp"
 #include "../core/recovery_operation_engine.hpp"
@@ -84,21 +85,18 @@ DestructiveOperationController::DestructiveOperationController(
 
     GtkWidget *titlebar = gtk_window_get_titlebar(window_);
     if (GTK_IS_HEADER_BAR(titlebar)) {
-        menu_button_ = gtk_menu_button_new();
-        GtkWidget *icon = gtk_image_new_from_icon_name("user-trash-symbolic");
+        menu_button_ = desk::create({.kind=desk::Kind::MenuButton});
+        GtkWidget *icon = desk::create({.kind=desk::Kind::Icon, .text="user-trash-symbolic"});
         gtk_menu_button_set_child(GTK_MENU_BUTTON(menu_button_), icon);
         gtk_widget_set_tooltip_text(menu_button_, "Trash, restore and permanent delete");
 
-        popover_ = gtk_popover_new();
-        GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-        gtk_widget_set_margin_start(box, 8);
-        gtk_widget_set_margin_end(box, 8);
-        gtk_widget_set_margin_top(box, 8);
-        gtk_widget_set_margin_bottom(box, 8);
+        popover_ = desk::create({.kind=desk::Kind::Popup});
+        GtkWidget *box = desk::create({.kind=desk::Kind::Column, .spacing=2,
+            .left=8, .right=8, .top=8, .bottom=8});
 
-        trash_button_ = gtk_button_new_with_label("Move to Trash");
-        restore_button_ = gtk_button_new_with_label("Restore");
-        delete_button_ = gtk_button_new_with_label("Delete Permanently…");
+        trash_button_ = desk::create({.kind=desk::Kind::Button, .text="Move to Trash"});
+        restore_button_ = desk::create({.kind=desk::Kind::Button, .text="Restore"});
+        delete_button_ = desk::create({.kind=desk::Kind::Button, .text="Delete Permanently…"});
         for (GtkWidget *button : {trash_button_, restore_button_, delete_button_}) {
             gtk_widget_add_css_class(button, "flat");
             gtk_widget_set_halign(button, GTK_ALIGN_FILL);
@@ -291,33 +289,19 @@ void DestructiveOperationController::confirm_permanent_delete()
     dialog_busy_ = true;
     update_action_state();
 
-    GtkAlertDialog *dialog = gtk_alert_dialog_new("Permanently delete “%s”?", name.c_str());
-    gtk_alert_dialog_set_detail(
-        dialog,
-        "This bypasses recoverable Trash restoration. Files cannot undo this permanent deletion.");
     const char *buttons[] = {"Cancel", "Delete Permanently", nullptr};
-    gtk_alert_dialog_set_buttons(dialog, buttons);
-    gtk_alert_dialog_set_cancel_button(dialog, 0);
-    gtk_alert_dialog_set_default_button(dialog, 0);
-
     g_object_ref(window_);
-    gtk_alert_dialog_choose(dialog,
-                            window_,
-                            nullptr,
-                            &DestructiveOperationController::on_delete_confirmed,
-                            this);
-    g_object_unref(dialog);
+    desk::choose(window_, (std::string("Permanently delete “") + name + "”?").c_str(),
+                 "This bypasses recoverable Trash restoration. Files cannot undo this permanent deletion.", buttons, 0, 0,
+                 &DestructiveOperationController::on_delete_confirmed, this);
 }
 
-void DestructiveOperationController::on_delete_confirmed(GObject *source_object,
-                                                          GAsyncResult *result,
-                                                          gpointer user_data)
+void DestructiveOperationController::on_delete_confirmed(int choice, void *raw_error, void *user_data)
 {
     auto *self = static_cast<DestructiveOperationController *>(user_data);
     GtkWindow *held_window = self->window_;
 
-    GError *error = nullptr;
-    const int choice = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source_object), result, &error);
+    auto *error = static_cast<GError *>(raw_error);
     if (!self->mutation_guard_.alive()) {
         g_clear_error(&error);
         g_object_unref(held_window);
@@ -368,33 +352,21 @@ void DestructiveOperationController::prompt_restore_replace(
     dialog_busy_ = true;
     update_action_state();
 
-    GtkAlertDialog *dialog = gtk_alert_dialog_new("Replace the item at the original location?");
     const std::string explanation = detail +
         " Files will stage the existing item and restore it if the Trash restore fails before verification.";
-    gtk_alert_dialog_set_detail(dialog, explanation.c_str());
     const char *buttons[] = {"Cancel", "Replace", nullptr};
-    gtk_alert_dialog_set_buttons(dialog, buttons);
-    gtk_alert_dialog_set_cancel_button(dialog, 0);
-    gtk_alert_dialog_set_default_button(dialog, 1);
-
     g_object_ref(window_);
-    gtk_alert_dialog_choose(dialog,
-                            window_,
-                            nullptr,
-                            &DestructiveOperationController::on_restore_replace_chosen,
-                            this);
-    g_object_unref(dialog);
+    desk::choose(window_, "Replace the item at the original location?",
+                 explanation.c_str(), buttons, 1, 0,
+                 &DestructiveOperationController::on_restore_replace_chosen, this);
 }
 
-void DestructiveOperationController::on_restore_replace_chosen(GObject *source_object,
-                                                                GAsyncResult *result,
-                                                                gpointer user_data)
+void DestructiveOperationController::on_restore_replace_chosen(int choice, void *raw_error, void *user_data)
 {
     auto *self = static_cast<DestructiveOperationController *>(user_data);
     GtkWindow *held_window = self->window_;
 
-    GError *error = nullptr;
-    const int choice = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source_object), result, &error);
+    auto *error = static_cast<GError *>(raw_error);
     if (!self->mutation_guard_.alive()) {
         g_clear_error(&error);
         g_object_unref(held_window);
@@ -679,10 +651,7 @@ void DestructiveOperationController::show_alert(const char *title,
     if (window_ == nullptr) {
         return;
     }
-    GtkAlertDialog *alert = gtk_alert_dialog_new("%s", title);
-    gtk_alert_dialog_set_detail(alert, detail.c_str());
-    gtk_alert_dialog_show(alert, window_);
-    g_object_unref(alert);
+    desk::message(window_, title, detail.c_str());
 }
 
 bool DestructiveOperationController::current_location_is_trash() const

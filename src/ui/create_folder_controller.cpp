@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "create_folder_controller.hpp"
+#include "shared/desktop.hpp"
 #include "file_manager_window.hpp"
 
 #include "../core/operation_engine.hpp"
@@ -42,16 +43,16 @@ CreateFolderController::CreateFolderController(GtkWindow *window,
 
     GtkWidget *titlebar = gtk_window_get_titlebar(window_);
     if (GTK_IS_HEADER_BAR(titlebar)) {
-        button_ = gtk_button_new_from_icon_name("folder-new-symbolic");
+        button_ = desk::create({.kind=desk::Kind::IconButton, .text="folder-new-symbolic"});
         gtk_widget_set_tooltip_text(button_, "New Folder (Ctrl+Shift+N)");
         gtk_header_bar_pack_end(GTK_HEADER_BAR(titlebar), button_);
         g_signal_connect(button_, "clicked", G_CALLBACK(&CreateFolderController::on_new_folder_clicked), this);
-        new_file_button_ = gtk_button_new_from_icon_name("document-new-symbolic");
+        new_file_button_ = desk::create({.kind=desk::Kind::IconButton, .text="document-new-symbolic"});
         gtk_widget_set_tooltip_text(new_file_button_, "New Empty File (Ctrl+Alt+N)");
         gtk_header_bar_pack_end(GTK_HEADER_BAR(titlebar), new_file_button_);
         g_signal_connect(new_file_button_, "clicked",
                          G_CALLBACK(&CreateFolderController::on_new_file_clicked), this);
-        sparse_button_ = gtk_button_new_from_icon_name("document-new-symbolic");
+        sparse_button_ = desk::create({.kind=desk::Kind::IconButton, .text="document-new-symbolic"});
         gtk_widget_set_tooltip_text(sparse_button_, "New Sparse File (Ctrl+Alt+Shift+N)");
         gtk_header_bar_pack_end(GTK_HEADER_BAR(titlebar), sparse_button_);
         g_signal_connect(sparse_button_, "clicked",
@@ -223,38 +224,29 @@ void CreateFolderController::show_dialog(const bool file, const bool sparse)
 
     creating_file_ = file;
     creating_sparse_ = sparse;
-    dialog_ = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(dialog_), sparse ? "New Sparse File" :
-                             file ? "New Empty File" : "New Folder");
-    gtk_window_set_transient_for(GTK_WINDOW(dialog_), window_);
-    gtk_window_set_modal(GTK_WINDOW(dialog_), TRUE);
-    gtk_window_set_resizable(GTK_WINDOW(dialog_), FALSE);
-    gtk_window_set_default_size(GTK_WINDOW(dialog_), 420, -1);
+    dialog_ = desk::window({nullptr, window_, sparse ? "New Sparse File" : file ? "New Empty File" : "New Folder",
+        420, -1, true, false, false});
     g_signal_connect(dialog_, "destroy", G_CALLBACK(&CreateFolderController::on_dialog_destroy), this);
 
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-    gtk_widget_set_margin_start(box, 18);
-    gtk_widget_set_margin_end(box, 18);
-    gtk_widget_set_margin_top(box, 18);
-    gtk_widget_set_margin_bottom(box, 18);
+    GtkWidget *box = desk::create({.kind=desk::Kind::Column, .spacing=10,
+        .left=18, .right=18, .top=18, .bottom=18});
     gtk_window_set_child(GTK_WINDOW(dialog_), box);
 
-    GtkWidget *label = gtk_label_new(file ? "File name" : "Folder name");
+    GtkWidget *label = desk::create({.kind=desk::Kind::Label, .text=file ? "File name" : "Folder name"});
     gtk_label_set_xalign(GTK_LABEL(label), 0.0F);
     gtk_box_append(GTK_BOX(box), label);
 
-    entry_ = gtk_entry_new();
+    entry_ = desk::create({.kind=desk::Kind::Entry});
     gtk_entry_set_placeholder_text(GTK_ENTRY(entry_), sparse ? "New Sparse File.bin" :
                                             file ? "New File.txt" : "New Folder");
     gtk_box_append(GTK_BOX(box), entry_);
-    inline_rename_checkbox_ = GTK_WIDGET(gtk_check_button_new_with_label(
-        "Edit filename inline immediately after creation"));
+    inline_rename_checkbox_ = GTK_WIDGET(desk::create({.kind=desk::Kind::Check, .text="Edit filename inline immediately after creation"}));
     gtk_box_append(GTK_BOX(box), inline_rename_checkbox_);
     g_signal_connect(entry_, "activate",
                      G_CALLBACK(&CreateFolderController::on_dialog_entry_activate), this);
 
     if (sparse) {
-        GtkWidget *size_label = gtk_label_new("Logical size (MiB, initially unallocated)");
+        GtkWidget *size_label = desk::create({.kind=desk::Kind::Label, .text="Logical size (MiB, initially unallocated)"});
         gtk_label_set_xalign(GTK_LABEL(size_label), 0.0F);
         gtk_box_append(GTK_BOX(box), size_label);
         sparse_size_ = gtk_spin_button_new_with_range(1, 1048576, 1);
@@ -262,19 +254,19 @@ void CreateFolderController::show_dialog(const bool file, const bool sparse)
         gtk_box_append(GTK_BOX(box), sparse_size_);
     }
 
-    dialog_message_ = gtk_label_new("");
+    dialog_message_ = desk::create({.kind=desk::Kind::Label, .text=""});
     gtk_label_set_xalign(GTK_LABEL(dialog_message_), 0.0F);
     gtk_label_set_wrap(GTK_LABEL(dialog_message_), TRUE);
     gtk_widget_add_css_class(dialog_message_, "error");
     gtk_widget_set_visible(dialog_message_, FALSE);
     gtk_box_append(GTK_BOX(box), dialog_message_);
 
-    GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *actions = desk::create({.kind=desk::Kind::Row, .spacing=8});
     gtk_widget_set_halign(actions, GTK_ALIGN_END);
     gtk_box_append(GTK_BOX(box), actions);
 
-    GtkWidget *cancel = gtk_button_new_with_label("Cancel");
-    GtkWidget *create = gtk_button_new_with_label("Create");
+    GtkWidget *cancel = desk::create({.kind=desk::Kind::Button, .text="Cancel"});
+    GtkWidget *create = desk::create({.kind=desk::Kind::Button, .text="Create"});
     gtk_widget_add_css_class(create, "suggested-action");
     gtk_box_append(GTK_BOX(actions), cancel);
     gtk_box_append(GTK_BOX(actions), create);
@@ -541,10 +533,7 @@ void CreateFolderController::show_alert(const char *title, const std::string &de
     if (window_ == nullptr) {
         return;
     }
-    GtkAlertDialog *alert = gtk_alert_dialog_new("%s", title);
-    gtk_alert_dialog_set_detail(alert, detail.c_str());
-    gtk_alert_dialog_show(alert, window_);
-    g_object_unref(alert);
+    desk::message(window_, title, detail.c_str());
 }
 
 bool CreateFolderController::current_location_is(const std::string &uri) const

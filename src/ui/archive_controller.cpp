@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "archive_controller.hpp"
+#include "shared/desktop.hpp"
 #include "../core/archive_engine.hpp"
 #include "../core/operation_journal.hpp"
 #include <memory>
@@ -136,19 +137,13 @@ void ArchiveController::on_finished(GObject *, GAsyncResult *result, gpointer da
     if (self->status_ != nullptr) gtk_label_set_text(GTK_LABEL(self->status_),
         preview ? "Archive inspection finished." : text.c_str());
     if (preview && self->window_ != nullptr) {
-        GtkAlertDialog *dialog = gtk_alert_dialog_new("Archive contents and logical size");
-        gtk_alert_dialog_set_detail(dialog, text.c_str());
-        gtk_alert_dialog_show(dialog, self->window_);
-        g_object_unref(dialog);
+        desk::message(self->window_, "Archive contents and logical size", text.c_str());
         g_clear_error(&error);
         return;
     }
     if ((error != nullptr || (operation != nullptr && !operation->ok())) &&
         self->window_ != nullptr) {
-        GtkAlertDialog *dialog = gtk_alert_dialog_new("Archive operation incomplete");
-        gtk_alert_dialog_set_detail(dialog, text.c_str());
-        gtk_alert_dialog_show(dialog, self->window_);
-        g_object_unref(dialog);
+        desk::message(self->window_, "Archive operation incomplete", text.c_str());
     }
     g_clear_error(&error);
 }

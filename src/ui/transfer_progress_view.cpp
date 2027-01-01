@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "transfer_progress_view.hpp"
+#include "shared/desktop.hpp"
 #include <infiltratr/format.h>
 #include <algorithm>
 #include <string>
@@ -20,15 +21,16 @@ TransferProgressView::TransferProgressView(GtkWindow *window, DirectoryMutationG
     if (window == nullptr) return;
     GtkWidget *header = gtk_window_get_titlebar(window);
     if (!GTK_IS_HEADER_BAR(header)) return;
-    box_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    bar_ = gtk_progress_bar_new();
-    gtk_progress_bar_set_show_text(GTK_PROGRESS_BAR(bar_), TRUE);
-    gtk_widget_set_size_request(bar_, 170, -1);
-    gtk_widget_set_tooltip_text(bar_, description);
-    cancel_ = gtk_button_new_from_icon_name("process-stop-symbolic");
-    gtk_widget_set_tooltip_text(cancel_, "Cancel at the next safe boundary");
-    gtk_box_append(GTK_BOX(box_), bar_);
-    gtk_box_append(GTK_BOX(box_), cancel_);
+    void *bar = nullptr, *stop = nullptr;
+    const desk::Gadget controls[] = {
+        {.kind=desk::Kind::Gauge, .hint=description, .width=170, .result=&bar},
+        {.kind=desk::Kind::IconButton, .text="process-stop-symbolic",
+         .hint="Cancel at the next safe boundary", .result=&stop}
+    };
+    box_ = desk::create({.kind=desk::Kind::Row, .spacing=6,
+        .children=controls, .count=std::size(controls)});
+    bar_ = GTK_WIDGET(bar);
+    cancel_ = GTK_WIDGET(stop);
     gtk_widget_set_visible(box_, FALSE);
     gtk_header_bar_pack_end(GTK_HEADER_BAR(header), box_);
     g_signal_connect(cancel_, "clicked", G_CALLBACK(cancel), this);
@@ -75,20 +77,22 @@ void TransferProgressView::refresh()
 {
     if (!lifetime_.alive() || control_ == nullptr || bar_ == nullptr) return;
     const TransferProgress p = control_->progress();
-    double fraction = 0.0;
-    std::string text = "Preparing…";
-    const bool determinate = p.bytes_total != 0U || p.items_total != 0U;
-    if (p.bytes_total != 0U) {
-        fraction = static_cast<double>(p.bytes_done) / static_cast<double>(p.bytes_total);
+    const auto presentation = desk::gauge({p.bytes_done, p.bytes_total, p.items_done,
+                                           p.items_total, control_->cancelled()});
+    if (presentation.pulse) gtk_progress_bar_pulse(GTK_PROGRESS_BAR(bar_));
+    else gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(bar_), presentation.fraction);
+    std::string text;
+    switch (presentation.phase) {
+    case gadtools::Gauge::Preparing: text = "Preparing…"; break;
+    case gadtools::Gauge::Finishing: text = "Finishing…"; break;
+    case gadtools::Gauge::Cancelling: text = "Cancelling…"; break;
+    case gadtools::Gauge::Bytes:
         text = capacity(p.bytes_done) + " / " + capacity(p.bytes_total);
-    } else if (p.items_total != 0U) {
-        fraction = static_cast<double>(p.items_done) / static_cast<double>(p.items_total);
+        break;
+    case gadtools::Gauge::Items:
         text = std::to_string(p.items_done) + " / " + std::to_string(p.items_total) + " items";
+        break;
     }
-    if (determinate) gtk_progress_bar_set_fraction(GTK_PROGRESS_BAR(bar_), std::clamp(fraction, 0.0, 1.0));
-    else gtk_progress_bar_pulse(GTK_PROGRESS_BAR(bar_));
-    if (control_->cancelled()) text = "Cancelling…";
-    else if (determinate && fraction >= 1.0) text = "Finishing…";
     gtk_progress_bar_set_text(GTK_PROGRESS_BAR(bar_), text.c_str());
 }
 } // namespace infiltrator::files

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "interaction_controller.hpp"
+#include "shared/desktop.hpp"
 
 #include "archive_controller.hpp"
 #include "clipboard_controller.hpp"
@@ -100,7 +101,7 @@ GtkWidget *menu_action(GtkWidget *menu_button, const char *label)
 
 void add_separator(GtkWidget *box)
 {
-    GtkWidget *separator = gtk_separator_new(GTK_ORIENTATION_HORIZONTAL);
+    GtkWidget *separator = desk::create({.kind=desk::Kind::Separator});
     gtk_widget_set_margin_top(separator, 3);
     gtk_widget_set_margin_bottom(separator, 3);
     gtk_box_append(GTK_BOX(box), separator);
@@ -127,12 +128,12 @@ std::string file_display_name(GFile *file)
 
 void add_property_row(GtkGrid *grid, int row, const char *name, const std::string &value)
 {
-    GtkWidget *name_label = gtk_label_new(name);
+    GtkWidget *name_label = desk::create({.kind=desk::Kind::Label, .text=name});
     gtk_label_set_xalign(GTK_LABEL(name_label), 0.0F);
     gtk_widget_add_css_class(name_label, "dim-label");
     gtk_widget_set_valign(name_label, GTK_ALIGN_START);
 
-    GtkWidget *value_label = gtk_label_new(value.c_str());
+    GtkWidget *value_label = desk::create({.kind=desk::Kind::Label, .text=value.c_str()});
     gtk_label_set_xalign(GTK_LABEL(value_label), 0.0F);
     gtk_label_set_selectable(GTK_LABEL(value_label), TRUE);
     gtk_label_set_wrap(GTK_LABEL(value_label), TRUE);
@@ -280,16 +281,16 @@ void InteractionController::install_breadcrumb_surface()
 
     g_object_ref(location_entry_);
 
-    title_root_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 4);
+    title_root_ = desk::create({.kind=desk::Kind::Row, .spacing=4});
     gtk_widget_set_hexpand(title_root_, TRUE);
     gtk_widget_set_size_request(title_root_, 220, -1);
 
-    title_stack_ = gtk_stack_new();
+    title_stack_ = desk::create({.kind=desk::Kind::Stack});
     gtk_stack_set_transition_type(GTK_STACK(title_stack_), GTK_STACK_TRANSITION_TYPE_NONE);
     gtk_widget_set_hexpand(title_stack_, TRUE);
     gtk_box_append(GTK_BOX(title_root_), title_stack_);
 
-    breadcrumb_box_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 2);
+    breadcrumb_box_ = desk::create({.kind=desk::Kind::Row, .spacing=2});
     gtk_widget_set_hexpand(breadcrumb_box_, TRUE);
     gtk_widget_set_halign(breadcrumb_box_, GTK_ALIGN_FILL);
     gtk_stack_add_named(GTK_STACK(title_stack_), breadcrumb_box_, "breadcrumbs");
@@ -298,7 +299,7 @@ void InteractionController::install_breadcrumb_surface()
     gtk_stack_add_named(GTK_STACK(title_stack_), location_entry_, "entry");
     g_object_unref(location_entry_);
 
-    edit_location_button_ = gtk_button_new_from_icon_name("document-edit-symbolic");
+    edit_location_button_ = desk::create({.kind=desk::Kind::IconButton, .text="document-edit-symbolic"});
     gtk_widget_set_tooltip_text(edit_location_button_, "Edit location (Ctrl+L)");
     gtk_widget_add_css_class(edit_location_button_, "flat");
     gtk_box_append(GTK_BOX(title_root_), edit_location_button_);
@@ -316,8 +317,9 @@ GtkWidget *InteractionController::create_action_button(
     std::vector<ProxyAction> &proxies,
     const GCallback callback)
 {
-    GtkWidget *button = gtk_button_new_with_label(label);
-    gtk_widget_add_css_class(button, "flat");
+    GtkWidget *button = &proxies == &context_proxies_
+        ? desk::command(label)
+        : desk::create({.kind=desk::Kind::Button, .text=label, .flat=true});
     gtk_widget_set_halign(button, GTK_ALIGN_FILL);
     gtk_box_append(GTK_BOX(box), button);
 
@@ -347,11 +349,8 @@ GtkWidget *InteractionController::build_action_box(std::vector<ProxyAction> &pro
                                                    GtkWidget **open_button,
                                                    GtkWidget **properties_button)
 {
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-    gtk_widget_set_margin_start(box, 8);
-    gtk_widget_set_margin_end(box, 8);
-    gtk_widget_set_margin_top(box, 8);
-    gtk_widget_set_margin_bottom(box, 8);
+    GtkWidget *box = desk::create({.kind=desk::Kind::Column, .spacing=2,
+        .left=8, .right=8, .top=8, .bottom=8});
 
     *open_button = create_action_button(
         box, "Open", nullptr, ActionScope::SingleSelection, proxies,
@@ -360,8 +359,7 @@ GtkWidget *InteractionController::build_action_box(std::vector<ProxyAction> &pro
                                        ActionScope::SingleSelection, proxies);
     open_with_actions_.push_back(open_with);
 
-    GtkWidget *open_tab = gtk_button_new_with_label("Open folder in new tab");
-    gtk_widget_add_css_class(open_tab, "flat");
+    GtkWidget *open_tab = desk::create({.kind=desk::Kind::Button, .text="Open folder in new tab", .flat=true});
     gtk_box_append(GTK_BOX(box), open_tab);
     open_in_tab_actions_.push_back(open_tab);
     g_signal_connect(open_tab, "clicked", G_CALLBACK(+[](GtkButton *, gpointer data) {
@@ -448,7 +446,7 @@ GtkWidget *InteractionController::build_action_box(std::vector<ProxyAction> &pro
         add_separator(box);
         GtkWidget *tools_expander = gtk_expander_new("Inspection and tools");
         gtk_box_append(GTK_BOX(box), tools_expander);
-        GtkWidget *tools = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+        GtkWidget *tools = desk::create({.kind=desk::Kind::Column, .spacing=2});
         gtk_expander_set_child(GTK_EXPANDER(tools_expander), tools);
         add_command(tools, "Open terminal here", "terminal-current",
                     ActionScope::Always, proxies);
@@ -479,7 +477,7 @@ GtkWidget *InteractionController::build_action_box(std::vector<ProxyAction> &pro
         GtkWidget *expander = gtk_expander_new("View and layout");
         gtk_widget_add_css_class(expander, "ifm-layout-section");
         gtk_box_append(GTK_BOX(box), expander);
-        GtkWidget *layout = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
+        GtkWidget *layout = desk::create({.kind=desk::Kind::Column, .spacing=2});
         gtk_expander_set_child(GTK_EXPANDER(expander), layout);
         hidden_actions_.push_back(add_command(layout, "Show Hidden Files", "toggle-hidden",
                                               ActionScope::Always, proxies));
@@ -514,15 +512,12 @@ GtkWidget *InteractionController::build_action_box(std::vector<ProxyAction> &pro
 // on every selection/location change rather than duplicating operation logic.
 GtkWidget *InteractionController::build_context_action_box()
 {
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
-    gtk_widget_add_css_class(box, "ifm-context-actions");
-    gtk_widget_set_margin_start(box, 5);
-    gtk_widget_set_margin_end(box, 5);
-    gtk_widget_set_margin_top(box, 5);
-    gtk_widget_set_margin_bottom(box, 5);
+    const int pad = desk::metrics().padding;
+    GtkWidget *box = desk::create({.kind=desk::Kind::Column, .style="ifm-context-actions",
+        .left=pad, .right=pad, .top=pad, .bottom=pad});
 
     const auto section = [&](bool separated) {
-        GtkWidget *group = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+        GtkWidget *group = desk::create({.kind=desk::Kind::Column, .spacing=0});
         if (separated) add_separator(group);
         gtk_box_append(GTK_BOX(box), group);
         context_sections_.push_back(group);
@@ -537,8 +532,7 @@ GtkWidget *InteractionController::build_context_action_box()
         opening, "Open With…", "open-with", ActionScope::SingleSelection,
         context_proxies_));
 
-    GtkWidget *new_tab = gtk_button_new_with_label("Open folder in new tab");
-    gtk_widget_add_css_class(new_tab, "flat");
+    GtkWidget *new_tab = desk::command("Open folder in new tab");
     gtk_box_append(GTK_BOX(opening), new_tab);
     open_in_tab_actions_.push_back(new_tab);
     g_signal_connect(new_tab, "clicked", G_CALLBACK(+[](GtkButton *, gpointer data) {
@@ -633,54 +627,33 @@ void InteractionController::install_action_surfaces()
         return;
     }
 
-    overflow_menu_button_ = gtk_menu_button_new();
+    overflow_menu_button_ = desk::create({.kind=desk::Kind::MenuButton});
     gtk_menu_button_set_child(
         GTK_MENU_BUTTON(overflow_menu_button_),
-        gtk_image_new_from_icon_name("open-menu-symbolic"));
+        desk::create({.kind=desk::Kind::Icon, .text="open-menu-symbolic"}));
     gtk_widget_set_tooltip_text(overflow_menu_button_, "File actions");
     gtk_header_bar_pack_end(GTK_HEADER_BAR(titlebar), overflow_menu_button_);
 
-    overflow_popover_ = gtk_popover_new();
+    overflow_popover_ = desk::create({.kind=desk::Kind::Popup});
     gtk_popover_set_has_arrow(GTK_POPOVER(overflow_popover_), TRUE);
 
     // The action catalogue is taller than a laptop screen. Never make the
     // native popover grow to the full unbounded height of every action:
     // constrain its scrolled main section, leaving file clipboard controls
     // permanently available at the bottom of the menu.
-    GtkWidget *overflow_root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *overflow_root = desk::create({.kind=desk::Kind::Column, .spacing=0});
     gtk_widget_add_css_class(overflow_root, "ifm-overflow-menu");
-    GtkWidget *overflow_scroller = gtk_scrolled_window_new();
-    gtk_widget_add_css_class(overflow_scroller, "ifm-overflow-scroll");
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(overflow_scroller),
-                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_scrolled_window_set_propagate_natural_height(
-        GTK_SCROLLED_WINDOW(overflow_scroller), TRUE);
-    gtk_scrolled_window_set_max_content_height(
-        GTK_SCROLLED_WINDOW(overflow_scroller), 340);
-    gtk_widget_set_size_request(overflow_scroller, 270, -1);
-    GtkWidget *overflow_box =
-        build_action_box(overflow_proxies_,
-                         &overflow_open_button_,
-                         &overflow_properties_button_);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(overflow_scroller), overflow_box);
+    GtkWidget *overflow_scroller = desk::create({.kind=desk::Kind::Scroller,
+        .style="ifm-overflow-scroll", .width=270, .horizontal=desk::Scroll::Never, .maxHeight=340,
+        .child=build_action_box(overflow_proxies_, &overflow_open_button_, &overflow_properties_button_)});
     gtk_box_append(GTK_BOX(overflow_root), overflow_scroller);
     gtk_popover_set_child(GTK_POPOVER(overflow_popover_), overflow_root);
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(overflow_menu_button_), overflow_popover_);
 
-    context_popover_ = gtk_popover_new();
+    context_popover_ = desk::context_menu();
     g_object_ref_sink(context_popover_);
-    gtk_popover_set_has_arrow(GTK_POPOVER(context_popover_), TRUE);
-    gtk_widget_add_css_class(context_popover_, "ifm-context-popover");
-    GtkWidget *context_scroller = gtk_scrolled_window_new();
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(context_scroller),
-                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_scrolled_window_set_propagate_natural_height(
-        GTK_SCROLLED_WINDOW(context_scroller), TRUE);
-    gtk_scrolled_window_set_max_content_height(
-        GTK_SCROLLED_WINDOW(context_scroller), 330);
-    gtk_widget_set_size_request(context_scroller, 220, -1);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(context_scroller),
-                                  build_context_action_box());
+    GtkWidget *context_scroller = desk::create({.kind=desk::Kind::Scroller,
+        .horizontal=desk::Scroll::Never, .child=build_context_action_box()});
     gtk_popover_set_child(GTK_POPOVER(context_popover_), context_scroller);
     // Unowned test/inspection handle; the interaction controller and popover
     // remain governed by the existing native window lifetime.
@@ -891,39 +864,34 @@ void InteractionController::on_workspace_clicked(GtkButton *button, gpointer use
 void InteractionController::show_import_tags_dialog()
 {
     if (window_ == nullptr) return;
-    GtkWidget *dialog = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(dialog), "Import tag catalogue");
-    gtk_window_set_transient_for(GTK_WINDOW(dialog), window_);
-    gtk_window_set_destroy_with_parent(GTK_WINDOW(dialog), TRUE);
-    gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(dialog), 640, 430);
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    GtkWidget *dialog = desk::window({nullptr, window_, "Import tag catalogue",
+        640, 430, true, true, true});
+    GtkWidget *box = desk::create({.kind=desk::Kind::Column, .spacing=10});
     for (auto margin : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom,
                         gtk_widget_set_margin_start, gtk_widget_set_margin_end})
         margin(box, 16);
     gtk_window_set_child(GTK_WINDOW(dialog), box);
-    GtkWidget *label = gtk_label_new(
-        "Paste an exact exported TSV table (File URI and Tag columns).\n"
+    GtkWidget *label = desk::create({.kind=desk::Kind::Label, .text="Paste an exact exported TSV table (File URI and Tag columns).\n"
         "Import replaces the entire derived tag catalogue only after full validation; "
-        "it never renames or changes user files. Export a backup first.");
+        "it never renames or changes user files. Export a backup first."});
     gtk_label_set_wrap(GTK_LABEL(label), TRUE);
     gtk_label_set_xalign(GTK_LABEL(label), 0);
     gtk_box_append(GTK_BOX(box), label);
-    GtkWidget *scroller = gtk_scrolled_window_new();
+    GtkWidget *scroller = desk::create({.kind=desk::Kind::Scroller});
     gtk_widget_set_vexpand(scroller, TRUE);
     gtk_box_append(GTK_BOX(box), scroller);
     GtkWidget *entry = gtk_text_view_new();
     gtk_text_view_set_monospace(GTK_TEXT_VIEW(entry), TRUE);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroller), entry);
-    GtkWidget *notice = gtk_label_new("");
+    GtkWidget *notice = desk::create({.kind=desk::Kind::Label, .text=""});
     gtk_widget_set_halign(notice, GTK_ALIGN_START);
     gtk_label_set_wrap(GTK_LABEL(notice), TRUE);
     gtk_box_append(GTK_BOX(box), notice);
-    GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *actions = desk::create({.kind=desk::Kind::Row, .spacing=8});
     gtk_widget_set_halign(actions, GTK_ALIGN_END);
     gtk_box_append(GTK_BOX(box), actions);
-    GtkWidget *cancel = gtk_button_new_with_label("Cancel");
-    GtkWidget *apply = gtk_button_new_with_label("Replace tag catalogue");
+    GtkWidget *cancel = desk::create({.kind=desk::Kind::Button, .text="Cancel"});
+    GtkWidget *apply = desk::create({.kind=desk::Kind::Button, .text="Replace tag catalogue"});
     gtk_widget_add_css_class(apply, "destructive-action");
     gtk_box_append(GTK_BOX(actions), cancel);
     gtk_box_append(GTK_BOX(actions), apply);
@@ -971,20 +939,15 @@ void InteractionController::show_import_tags_dialog()
 void InteractionController::show_selection_pattern_dialog()
 {
     if (window_ == nullptr || selection_ == nullptr) return;
-    GtkWidget *dialog = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(dialog), "Select by pattern, size or date");
-    gtk_window_set_transient_for(GTK_WINDOW(dialog), window_);
-    gtk_window_set_destroy_with_parent(GTK_WINDOW(dialog), TRUE);
-    gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(dialog), 420, -1);
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 8);
+    GtkWidget *dialog = desk::window({nullptr, window_, "Select by pattern, size or date",
+        420, -1, true, true, true});
+    GtkWidget *box = desk::create({.kind=desk::Kind::Column, .spacing=8});
     for (auto setter : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom,
                          gtk_widget_set_margin_start, gtk_widget_set_margin_end})
         setter(box, 16);
     gtk_window_set_child(GTK_WINDOW(dialog), box);
-    GtkWidget *note = gtk_label_new(
-        "Select currently visible items; leave unwanted criteria blank.\n"
-        "Unknown file size or modification time never matches a required filter.");
+    GtkWidget *note = desk::create({.kind=desk::Kind::Label, .text="Select currently visible items; leave unwanted criteria blank.\n"
+        "Unknown file size or modification time never matches a required filter."});
     gtk_label_set_xalign(GTK_LABEL(note), 0);
     gtk_label_set_wrap(GTK_LABEL(note), TRUE);
     gtk_box_append(GTK_BOX(box), note);
@@ -993,22 +956,22 @@ void InteractionController::show_selection_pattern_dialog()
         "Filename pattern (* and ?)", "Minimum bytes", "Maximum bytes",
         "Modified on/after (YYYY-MM-DD)", "Modified on/before (YYYY-MM-DD)"};
     for (std::size_t index = 0; index < entries.size(); ++index) {
-        GtkWidget *label = gtk_label_new(captions[index]);
+        GtkWidget *label = desk::create({.kind=desk::Kind::Label, .text=captions[index]});
         gtk_label_set_xalign(GTK_LABEL(label), 0);
         gtk_box_append(GTK_BOX(box), label);
-        entries[index] = gtk_entry_new();
+        entries[index] = desk::create({.kind=desk::Kind::Entry});
         gtk_entry_set_max_length(GTK_ENTRY(entries[index]), index == 0 ? 256 : index < 3 ? 20 : 10);
         gtk_box_append(GTK_BOX(box), entries[index]);
     }
-    GtkWidget *message = gtk_label_new("");
+    GtkWidget *message = desk::create({.kind=desk::Kind::Label, .text=""});
     gtk_label_set_wrap(GTK_LABEL(message), TRUE);
     gtk_widget_add_css_class(message, "error");
     gtk_box_append(GTK_BOX(box), message);
-    GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *actions = desk::create({.kind=desk::Kind::Row, .spacing=8});
     gtk_widget_set_halign(actions, GTK_ALIGN_END);
     gtk_box_append(GTK_BOX(box), actions);
-    GtkWidget *cancel = gtk_button_new_with_label("Cancel");
-    GtkWidget *apply = gtk_button_new_with_label("Select matches");
+    GtkWidget *cancel = desk::create({.kind=desk::Kind::Button, .text="Cancel"});
+    GtkWidget *apply = desk::create({.kind=desk::Kind::Button, .text="Select matches"});
     gtk_box_append(GTK_BOX(actions), cancel);
     gtk_box_append(GTK_BOX(actions), apply);
     struct Inputs {
@@ -1245,30 +1208,22 @@ void InteractionController::show_template_chooser()
         location = fallback.c_str();
     }
     GFile *root = g_file_new_for_path(location);
-    GtkFileDialog *dialog = gtk_file_dialog_new();
-    gtk_file_dialog_set_title(dialog, "Create from a template");
-    gtk_file_dialog_set_initial_folder(dialog, root);
-    // The held GTK window keeps callback user data valid. Window destruction
-    // still revokes mutation authority in ClipboardController before dispatch.
-    gtk_file_dialog_open(dialog, window_, nullptr,
-                         &InteractionController::on_template_chosen,
-                         g_object_ref(window_));
-    g_object_unref(dialog);
+    desk::request(window_, ASL_OPEN, "Create from a template", root,
+                  &InteractionController::on_template_chosen, window_);
     g_object_unref(root);
 }
 
-void InteractionController::on_template_chosen(GObject *source, GAsyncResult *result,
-                                                gpointer raw_window)
+void InteractionController::on_template_chosen(void *raw_window, const char *path,
+                                                const char *error)
 {
+    // ASL keeps the window alive. Destruction still revokes mutation authority.
     auto *window = GTK_WINDOW(raw_window);
-    GError *error = nullptr;
-    GFile *file = gtk_file_dialog_open_finish(GTK_FILE_DIALOG(source), result, &error);
-    if (file == nullptr) {
-        // Cancellation is not an operation failure and never mutates files.
-        g_clear_error(&error);
-        g_object_unref(window);
+    if (error != nullptr) {
+        desk::message(window, "Create from a template", error);
         return;
     }
+    if (path == nullptr) return;
+    GFile *file = g_file_new_for_path(path);
     const char *templates = g_get_user_special_dir(G_USER_DIRECTORY_TEMPLATES);
     std::string fallback;
     if (templates == nullptr || *templates == '\0') {
@@ -1298,7 +1253,6 @@ void InteractionController::on_template_chosen(GObject *source, GAsyncResult *re
     g_free(destination_path);
     g_object_unref(root);
     g_object_unref(file);
-    g_object_unref(window);
 }
 
 void InteractionController::show_open_with()
@@ -1338,23 +1292,16 @@ void InteractionController::show_open_with()
             if (file) g_object_unref(file);
         }
     };
-    GtkWidget *dialog = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(dialog), "Open With");
-    gtk_window_set_transient_for(GTK_WINDOW(dialog), window_);
-    gtk_window_set_destroy_with_parent(GTK_WINDOW(dialog), TRUE);
-    gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(dialog), 440, -1);
+    GtkWidget *dialog = desk::window({nullptr, window_, "Open With",
+        440, -1, true, true, true});
     auto *choice = new Choice{apps, g_file_get_child(parent, name), nullptr, nullptr,
                               type != nullptr ? type : ""};
     g_object_set_data_full(G_OBJECT(dialog), "ifm-open-with",
                            choice, [](gpointer data) { delete static_cast<Choice *>(data); });
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
-    gtk_widget_set_margin_start(box, 18);
-    gtk_widget_set_margin_end(box, 18);
-    gtk_widget_set_margin_top(box, 18);
-    gtk_widget_set_margin_bottom(box, 18);
+    GtkWidget *box = desk::create({.kind=desk::Kind::Column, .spacing=12,
+        .left=18, .right=18, .top=18, .bottom=18});
     gtk_window_set_child(GTK_WINDOW(dialog), box);
-    gtk_box_append(GTK_BOX(box), gtk_label_new("Choose an installed application"));
+    gtk_box_append(GTK_BOX(box), desk::create({.kind=desk::Kind::Label, .text="Choose an installed application"}));
     GPtrArray *names = g_ptr_array_new_with_free_func(g_free);
     for (GList *iter = apps; iter != nullptr; iter = iter->next) {
         auto *app = G_APP_INFO(iter->data);
@@ -1367,15 +1314,14 @@ void InteractionController::show_open_with()
     choice->drop = GTK_DROP_DOWN(dropdown);
     gtk_widget_set_hexpand(dropdown, TRUE);
     gtk_box_append(GTK_BOX(box), dropdown);
-    GtkWidget *defaults = gtk_check_button_new_with_label(
-        "Use this application as the default for this file type");
+    GtkWidget *defaults = desk::create({.kind=desk::Kind::Check, .text="Use this application as the default for this file type"});
     choice->default_box = GTK_CHECK_BUTTON(defaults);
     gtk_box_append(GTK_BOX(box), defaults);
-    GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *actions = desk::create({.kind=desk::Kind::Row, .spacing=8});
     gtk_widget_set_halign(actions, GTK_ALIGN_END);
     gtk_box_append(GTK_BOX(box), actions);
-    GtkWidget *cancel = gtk_button_new_with_label("Cancel");
-    GtkWidget *launch = gtk_button_new_with_label("Open");
+    GtkWidget *cancel = desk::create({.kind=desk::Kind::Button, .text="Cancel"});
+    GtkWidget *launch = desk::create({.kind=desk::Kind::Button, .text="Open"});
     gtk_widget_add_css_class(launch, "suggested-action");
     gtk_box_append(GTK_BOX(actions), cancel);
     gtk_box_append(GTK_BOX(actions), launch);
@@ -1392,20 +1338,14 @@ void InteractionController::show_open_with()
         GList items{data->file, nullptr, nullptr};
         GError *error = nullptr;
         if (!g_app_info_launch(app, &items, nullptr, &error)) {
-            GtkAlertDialog *alert = gtk_alert_dialog_new("Could not open file");
-            gtk_alert_dialog_set_detail(alert, error != nullptr ? error->message : "Application launch failed.");
-            gtk_alert_dialog_show(alert, win);
-            g_object_unref(alert);
+            desk::message(win, "Could not open file", error != nullptr ? error->message : "Application launch failed.");
             g_clear_error(&error);
             return;
         }
         if (gtk_check_button_get_active(data->default_box) &&
             !data->type.empty() &&
             !g_app_info_set_as_default_for_type(app, data->type.c_str(), &error)) {
-            GtkAlertDialog *alert = gtk_alert_dialog_new("Default application could not be saved");
-            gtk_alert_dialog_set_detail(alert, error != nullptr ? error->message : "Association update failed.");
-            gtk_alert_dialog_show(alert, win);
-            g_object_unref(alert);
+            desk::message(win, "Default application could not be saved", error != nullptr ? error->message : "Association update failed.");
             g_clear_error(&error);
             return;
         }
@@ -1578,14 +1518,7 @@ void InteractionController::on_context_pressed(GtkGestureClick *gesture,
         gtk_widget_set_parent(self->context_popover_, view);
     }
 
-    GdkRectangle rectangle{
-        static_cast<int>(x),
-        static_cast<int>(y),
-        1,
-        1,
-    };
-    gtk_popover_set_pointing_to(GTK_POPOVER(self->context_popover_), &rectangle);
-    gtk_popover_popup(GTK_POPOVER(self->context_popover_));
+    desk::popup(self->context_popover_, view, x, y);
 }
 
 void InteractionController::on_launch_finished(GObject *source,
@@ -1636,24 +1569,7 @@ void InteractionController::update_action_state()
 
     const auto update = [count, in_trash, this](std::vector<ProxyAction> &proxies) {
         for (ProxyAction &proxy : proxies) {
-            bool visible = false;
-            switch (proxy.scope) {
-            case ActionScope::Always:
-                visible = true;
-                break;
-            case ActionScope::NoSelection:
-                visible = count == 0U;
-                break;
-            case ActionScope::SingleSelection:
-                visible = count == 1U;
-                break;
-            case ActionScope::MultiSelection:
-                visible = count > 1U;
-                break;
-            case ActionScope::AnySelection:
-                visible = count > 0U;
-                break;
-            }
+            bool visible = desk::visible(proxy.scope, count);
 
             // These are mutually exclusive locations, not merely disabled
             // alternatives. No recovery command should appear in /sbin.
@@ -1763,22 +1679,7 @@ void InteractionController::update_action_state()
         gtk_widget_set_visible(button, compare_two_regular);
         gtk_widget_set_sensitive(button, compare_two_regular);
     }
-    // Suppress empty groups and leading dividers in both selected-file and
-    // background menus. Scrolling is only for genuinely crowded contexts.
-    bool preceding_section = false;
-    for (GtkWidget *section : context_sections_) {
-        bool has_action = false;
-        GtkWidget *divider = nullptr;
-        for (GtkWidget *child = gtk_widget_get_first_child(section);
-             child != nullptr; child = gtk_widget_get_next_sibling(child)) {
-            if (GTK_IS_SEPARATOR(child)) divider = child;
-            else if (gtk_widget_get_visible(child)) has_action = true;
-        }
-        gtk_widget_set_visible(section, has_action);
-        if (divider != nullptr)
-            gtk_widget_set_visible(divider, has_action && preceding_section);
-        if (has_action) preceding_section = true;
-    }
+    desk::sections(context_sections_);
     auto *window = static_cast<FileManagerWindow *>(
         g_object_get_data(G_OBJECT(window_), "ifm-window-controller"));
     if (window != nullptr) {
@@ -2009,25 +1910,18 @@ void InteractionController::show_tags_dialog()
         GtkWidget *input{nullptr};
         GtkWidget *message{nullptr};
     };
-    GtkWidget *dialog = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(dialog), "Edit Tags");
-    gtk_window_set_transient_for(GTK_WINDOW(dialog), window_);
-    gtk_window_set_destroy_with_parent(GTK_WINDOW(dialog), TRUE);
-    gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(dialog), 490, -1);
+    GtkWidget *dialog = desk::window({nullptr, window_, "Edit Tags",
+        490, -1, true, true, true});
     auto *request = new TagsRequest{std::move(uris)};
     g_object_set_data_full(G_OBJECT(dialog), "ifm-tags-request", request,
         [](gpointer data) { delete static_cast<TagsRequest *>(data); });
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 9);
-    gtk_widget_set_margin_start(box, 16);
-    gtk_widget_set_margin_end(box, 16);
-    gtk_widget_set_margin_top(box, 14);
-    gtk_widget_set_margin_bottom(box, 14);
+    GtkWidget *box = desk::create({.kind=desk::Kind::Column, .spacing=9,
+        .left=16, .right=16, .top=14, .bottom=14});
     gtk_window_set_child(GTK_WINDOW(dialog), box);
     std::string label = "Assign the same tags to " +
         std::to_string(request->uris.size()) + " selected item(s).";
-    gtk_box_append(GTK_BOX(box), gtk_label_new(label.c_str()));
-    GtkWidget *input = gtk_entry_new();
+    gtk_box_append(GTK_BOX(box), desk::create({.kind=desk::Kind::Label, .text=label.c_str()}));
+    GtkWidget *input = desk::create({.kind=desk::Kind::Entry});
     request->input = input;
     gtk_entry_set_placeholder_text(GTK_ENTRY(input),
         "Comma-separated labels; leave empty to clear tags");
@@ -2041,17 +1935,16 @@ void InteractionController::show_tags_dialog()
         }
         gtk_editable_set_text(GTK_EDITABLE(input), value.c_str());
     }
-    request->message = gtk_label_new(
-        "Tags are private derived URI references; external moves can leave them stale.");
+    request->message = desk::create({.kind=desk::Kind::Label, .text="Tags are private derived URI references; external moves can leave them stale."});
     gtk_label_set_wrap(GTK_LABEL(request->message), TRUE);
     gtk_widget_add_css_class(request->message, "dim-label");
     gtk_box_append(GTK_BOX(box), request->message);
-    GtkWidget *row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *row = desk::create({.kind=desk::Kind::Row, .spacing=8});
     gtk_box_append(GTK_BOX(box), row);
-    GtkWidget *save = gtk_button_new_with_label("Save tags");
+    GtkWidget *save = desk::create({.kind=desk::Kind::Button, .text="Save tags"});
     gtk_widget_add_css_class(save, "suggested-action");
     gtk_box_append(GTK_BOX(row), save);
-    GtkWidget *close = gtk_button_new_with_label("Close");
+    GtkWidget *close = desk::create({.kind=desk::Kind::Button, .text="Close"});
     gtk_box_append(GTK_BOX(row), close);
     g_signal_connect_swapped(close, "clicked", G_CALLBACK(gtk_window_destroy), dialog);
     g_signal_connect(save, "clicked", G_CALLBACK((+[](GtkButton *, gpointer data) {
@@ -2154,26 +2047,18 @@ void InteractionController::show_properties()
     GFile *child = g_file_get_child(parent, name);
     char *location = g_file_get_parse_name(child);
 
-    GtkWidget *dialog = gtk_window_new();
     const char *display_name = g_file_info_get_display_name(info);
     const std::string title =
         std::string("Properties — ") +
         (display_name != nullptr ? display_name : name);
-    gtk_window_set_title(GTK_WINDOW(dialog), title.c_str());
-    gtk_window_set_transient_for(GTK_WINDOW(dialog), window_);
-    gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(dialog), 520, -1);
-    gtk_window_set_resizable(GTK_WINDOW(dialog), FALSE);
+    GtkWidget *dialog = desk::window({nullptr, window_, title.c_str(),
+        520, -1, true, false, false});
 
-    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 14);
-    gtk_widget_set_margin_start(root, 18);
-    gtk_widget_set_margin_end(root, 18);
-    gtk_widget_set_margin_top(root, 18);
-    gtk_widget_set_margin_bottom(root, 18);
+    GtkWidget *root = desk::create({.kind=desk::Kind::Column, .spacing=14,
+        .left=18, .right=18, .top=18, .bottom=18});
     gtk_window_set_child(GTK_WINDOW(dialog), root);
 
-    GtkWidget *heading = gtk_label_new(
-        display_name != nullptr ? display_name : name);
+    GtkWidget *heading = desk::create({.kind=desk::Kind::Label, .text=display_name != nullptr ? display_name : name});
     gtk_label_set_xalign(GTK_LABEL(heading), 0.0F);
     gtk_widget_add_css_class(heading, "title-2");
     gtk_label_set_wrap(GTK_LABEL(heading), TRUE);
@@ -2223,7 +2108,7 @@ void InteractionController::show_properties()
                          target != nullptr ? target : "Unknown");
     }
 
-    GtkWidget *close = gtk_button_new_with_label("Close");
+    GtkWidget *close = desk::create({.kind=desk::Kind::Button, .text="Close"});
     gtk_widget_set_halign(close, GTK_ALIGN_END);
     g_signal_connect_swapped(
         close, "clicked", G_CALLBACK(gtk_window_destroy), dialog);
@@ -2246,7 +2131,7 @@ void InteractionController::rebuild_breadcrumbs()
 
     GFile *current = gtk_directory_list_get_file(directory_list_);
     if (current == nullptr) {
-        GtkWidget *label = gtk_label_new("Location");
+        GtkWidget *label = desk::create({.kind=desk::Kind::Label, .text="Location"});
         gtk_label_set_xalign(GTK_LABEL(label), 0.0F);
         gtk_widget_set_hexpand(label, TRUE);
         gtk_box_append(GTK_BOX(breadcrumb_box_), label);
@@ -2268,7 +2153,7 @@ void InteractionController::rebuild_breadcrumbs()
             : 0U;
 
     const auto append_crumb = [this, current](GFile *file, const char *label) {
-        GtkWidget *button = gtk_button_new_with_label(label);
+        GtkWidget *button = desk::create({.kind=desk::Kind::Button, .text=label});
         gtk_widget_add_css_class(button, "flat");
         gtk_widget_add_css_class(button, "ifm-breadcrumb");
         if (g_file_equal(file, current))
@@ -2284,7 +2169,7 @@ void InteractionController::rebuild_breadcrumbs()
 
     if (start > 0U) {
         append_crumb(chain[start - 1U], "…");
-        GtkWidget *separator = gtk_label_new("›");
+        GtkWidget *separator = desk::create({.kind=desk::Kind::Label, .text="›"});
         gtk_widget_add_css_class(separator, "dim-label");
         gtk_box_append(GTK_BOX(breadcrumb_box_), separator);
     }
@@ -2293,7 +2178,7 @@ void InteractionController::rebuild_breadcrumbs()
         const std::string label = file_display_name(chain[index]);
         append_crumb(chain[index], label.empty() ? "/" : label.c_str());
         if (index + 1U < chain.size()) {
-            GtkWidget *separator = gtk_label_new("›");
+            GtkWidget *separator = desk::create({.kind=desk::Kind::Label, .text="›"});
             gtk_widget_add_css_class(separator, "dim-label");
             gtk_box_append(GTK_BOX(breadcrumb_box_), separator);
         }

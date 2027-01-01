@@ -118,6 +118,8 @@ infiltrator_enable_warnings(infiltrator-files-core)
 # Compile the GTK implementation once. The application and hosted UI tests
 # consume this target instead of maintaining duplicate source-file inventories.
 add_library(infiltrator-files-ui STATIC
+    src/ui/shared/desktop.cpp
+    src/ui/shared/controls.cpp
     src/ui/archive_controller.cpp
     src/ui/batch_item_operation_controller.cpp
     src/ui/clipboard_controller.cpp
@@ -153,7 +155,8 @@ target_compile_features(infiltrator-files-ui PUBLIC cxx_std_20)
 target_link_libraries(infiltrator-files-ui PUBLIC
     infiltrator-files-core
     PkgConfig::GTK4
-    PkgConfig::GDKPIXBUF)
+    PkgConfig::GDKPIXBUF
+    ${CMAKE_DL_LIBS})
 infiltrator_enable_warnings(infiltrator-files-ui)
 
 add_executable(files src/main.cpp)

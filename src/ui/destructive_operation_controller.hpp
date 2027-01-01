@@ -45,12 +45,8 @@ private:
                                    gpointer user_data);
     static void on_selection_changed(GObject *object, GParamSpec *pspec, gpointer user_data);
     static void on_location_changed(GObject *object, GParamSpec *pspec, gpointer user_data);
-    static void on_delete_confirmed(GObject *source_object,
-                                    GAsyncResult *result,
-                                    gpointer user_data);
-    static void on_restore_replace_chosen(GObject *source_object,
-                                          GAsyncResult *result,
-                                          gpointer user_data);
+    static void on_delete_confirmed(int choice, void *error, void *user_data);
+    static void on_restore_replace_chosen(int choice, void *error, void *user_data);
     static void on_operation_thread(GTask *task,
                                     gpointer source_object,
                                     gpointer task_data,

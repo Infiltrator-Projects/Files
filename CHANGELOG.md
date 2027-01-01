@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0 — 2027-01-01
+
+- Share file and folder requesters, window setup, confirmations, control layout, transfer progress and image preparation with ASL, Intuition, GadTools and Graphics.
+- Align right-click commands to the left. Use the same single-border popup for items, empty space and mounted volumes. Fit the menu to the monitor and keep scrolling available for long lists.
+- Keep the existing file models, desktop renderer, clipboard, drag and drop, permissions, recovery and transfer policies. Standalone installations can use the native controls when a desktop library is absent.
+
 ## 0.1.86 — 2027-01-01
 
 - Retry a denied Move to Trash for readable local regular files in protected folders, including loose installers in `/`. Single and batch operations use the current user’s Trash without another password prompt. The retry requires the same filesystem and an installed copy of Files with the Linux move helper enabled.

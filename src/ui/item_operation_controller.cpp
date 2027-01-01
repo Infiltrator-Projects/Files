@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "item_operation_controller.hpp"
+#include "shared/desktop.hpp"
 #include "file_manager_window.hpp"
 
 #include "../core/operation_engine.hpp"
@@ -72,23 +73,20 @@ ItemOperationController::ItemOperationController(GtkWindow *window,
 
     GtkWidget *titlebar = gtk_window_get_titlebar(window_);
     if (GTK_IS_HEADER_BAR(titlebar)) {
-        menu_button_ = gtk_menu_button_new();
-        gtk_menu_button_set_child(GTK_MENU_BUTTON(menu_button_), gtk_label_new("Actions"));
+        menu_button_ = desk::create({.kind=desk::Kind::MenuButton});
+        gtk_menu_button_set_child(GTK_MENU_BUTTON(menu_button_), desk::create({.kind=desk::Kind::Label, .text="Actions"}));
         gtk_widget_set_tooltip_text(menu_button_, "Selected item actions");
 
-        popover_ = gtk_popover_new();
-        GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-        gtk_widget_set_margin_start(box, 8);
-        gtk_widget_set_margin_end(box, 8);
-        gtk_widget_set_margin_top(box, 8);
-        gtk_widget_set_margin_bottom(box, 8);
+        popover_ = desk::create({.kind=desk::Kind::Popup});
+        GtkWidget *box = desk::create({.kind=desk::Kind::Column, .spacing=2,
+            .left=8, .right=8, .top=8, .bottom=8});
 
-        rename_button_ = gtk_button_new_with_label("Rename");
-        copy_button_ = gtk_button_new_with_label("Copy to…");
-        move_button_ = gtk_button_new_with_label("Move to…");
-        permissions_button_ = gtk_button_new_with_label("Edit Permissions…");
-        symbolic_link_button_ = gtk_button_new_with_label("Create Symbolic Link…");
-        hard_link_button_ = gtk_button_new_with_label("Create Hard Link…");
+        rename_button_ = desk::create({.kind=desk::Kind::Button, .text="Rename"});
+        copy_button_ = desk::create({.kind=desk::Kind::Button, .text="Copy to…"});
+        move_button_ = desk::create({.kind=desk::Kind::Button, .text="Move to…"});
+        permissions_button_ = desk::create({.kind=desk::Kind::Button, .text="Edit Permissions…"});
+        symbolic_link_button_ = desk::create({.kind=desk::Kind::Button, .text="Create Symbolic Link…"});
+        hard_link_button_ = desk::create({.kind=desk::Kind::Button, .text="Create Hard Link…"});
         for (GtkWidget *button : {rename_button_, copy_button_, move_button_, permissions_button_,
                                   symbolic_link_button_, hard_link_button_}) {
             gtk_widget_add_css_class(button, "flat");
@@ -412,34 +410,26 @@ void ItemOperationController::show_permissions_dialog()
     std::string name;
     if (!selected_source(source_path, name)) return;
     permissions_source_path_ = source_path;
-    GtkWidget *dialog = gtk_window_new();
+    GtkWidget *dialog = desk::window({nullptr, window_, "Edit Permissions",
+        400, -1, true, false, false});
     permissions_dialog_ = dialog;
-    gtk_window_set_title(GTK_WINDOW(dialog), "Edit Permissions");
-    gtk_window_set_transient_for(GTK_WINDOW(dialog), window_);
-    gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
-    gtk_window_set_resizable(GTK_WINDOW(dialog), FALSE);
-    gtk_window_set_default_size(GTK_WINDOW(dialog), 400, -1);
     g_signal_connect(dialog, "destroy",
                      G_CALLBACK(&ItemOperationController::on_permissions_dialog_destroy), this);
 
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-    gtk_widget_set_margin_start(box, 18);
-    gtk_widget_set_margin_end(box, 18);
-    gtk_widget_set_margin_top(box, 18);
-    gtk_widget_set_margin_bottom(box, 18);
+    GtkWidget *box = desk::create({.kind=desk::Kind::Column, .spacing=10,
+        .left=18, .right=18, .top=18, .bottom=18});
     gtk_window_set_child(GTK_WINDOW(dialog), box);
-    GtkWidget *heading = gtk_label_new(name.c_str());
+    GtkWidget *heading = desk::create({.kind=desk::Kind::Label, .text=name.c_str()});
     gtk_label_set_xalign(GTK_LABEL(heading), 0.0F);
     gtk_box_append(GTK_BOX(box), heading);
-    GtkWidget *instruction = gtk_label_new(
-        "Owner / group / other permissions (octal: e.g. 0644 or 0755). "
+    GtkWidget *instruction = desk::create({.kind=desk::Kind::Label, .text="Owner / group / other permissions (octal: e.g. 0644 or 0755). "
         "Native regular files and directories only. Special bits, symlinks, "
-        "ACLs and privilege elevation are not changed.");
+        "ACLs and privilege elevation are not changed."});
     gtk_label_set_wrap(GTK_LABEL(instruction), TRUE);
     gtk_label_set_xalign(GTK_LABEL(instruction), 0.0F);
     gtk_box_append(GTK_BOX(box), instruction);
 
-    permissions_entry_ = gtk_entry_new();
+    permissions_entry_ = desk::create({.kind=desk::Kind::Entry});
     guint32 presented_mode = 0U;
     bool has_mode = false;
     bool ordinary_mode = false;
@@ -469,11 +459,11 @@ void ItemOperationController::show_permissions_dialog()
                                0040U, 0020U, 0010U,
                                0004U, 0002U, 0001U};
     for (guint row = 0; row != 3U; ++row) {
-        GtkWidget *group = gtk_label_new(groups[row]);
+        GtkWidget *group = desk::create({.kind=desk::Kind::Label, .text=groups[row]});
         gtk_widget_set_halign(group, GTK_ALIGN_START);
         gtk_grid_attach(GTK_GRID(permissions_grid_), group, 0, static_cast<int>(row), 1, 1);
         for (guint col = 0; col != 3U; ++col) {
-            GtkWidget *check = gtk_check_button_new_with_label(flags[col]);
+            GtkWidget *check = desk::create({.kind=desk::Kind::Check, .text=flags[col]});
             const guint mask = masks[row * 3U + col];
             g_object_set_data(G_OBJECT(check), "ifm-mode-bit", GUINT_TO_POINTER(mask));
             gtk_check_button_set_active(GTK_CHECK_BUTTON(check), (presented_mode & mask) != 0U);
@@ -488,18 +478,18 @@ void ItemOperationController::show_permissions_dialog()
     g_signal_connect(permissions_entry_, "changed", G_CALLBACK(on_permissions_text_changed), this);
     g_signal_connect(permissions_entry_, "activate",
                      G_CALLBACK(&ItemOperationController::on_permissions_entry_activate), this);
-    permissions_message_ = gtk_label_new("");
+    permissions_message_ = desk::create({.kind=desk::Kind::Label, .text=""});
     gtk_label_set_xalign(GTK_LABEL(permissions_message_), 0.0F);
     gtk_label_set_wrap(GTK_LABEL(permissions_message_), TRUE);
     gtk_widget_add_css_class(permissions_message_, "error");
     gtk_widget_set_visible(permissions_message_, FALSE);
     gtk_box_append(GTK_BOX(box), permissions_message_);
 
-    GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *actions = desk::create({.kind=desk::Kind::Row, .spacing=8});
     gtk_widget_set_halign(actions, GTK_ALIGN_END);
     gtk_box_append(GTK_BOX(box), actions);
-    GtkWidget *cancel = gtk_button_new_with_label("Cancel");
-    GtkWidget *apply = gtk_button_new_with_label("Apply Permissions");
+    GtkWidget *cancel = desk::create({.kind=desk::Kind::Button, .text="Cancel"});
+    GtkWidget *apply = desk::create({.kind=desk::Kind::Button, .text="Apply Permissions"});
     gtk_widget_add_css_class(apply, "suggested-action");
     gtk_box_append(GTK_BOX(actions), cancel);
     gtk_box_append(GTK_BOX(actions), apply);
@@ -555,29 +545,20 @@ void ItemOperationController::show_rename_dialog(const Kind kind)
     rename_source_path_ = source_path;
     rename_dialog_kind_ = kind;
 
-    rename_dialog_ = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(rename_dialog_),
-        kind == Kind::Rename ? "Rename" :
-        kind == Kind::SymbolicLink ? "Create Symbolic Link" : "Create Hard Link");
-    gtk_window_set_transient_for(GTK_WINDOW(rename_dialog_), window_);
-    gtk_window_set_modal(GTK_WINDOW(rename_dialog_), TRUE);
-    gtk_window_set_resizable(GTK_WINDOW(rename_dialog_), FALSE);
-    gtk_window_set_default_size(GTK_WINDOW(rename_dialog_), 420, -1);
+    rename_dialog_ = desk::window({nullptr, window_, kind == Kind::Rename ? "Rename" : kind == Kind::SymbolicLink ? "Create Symbolic Link" : "Create Hard Link",
+        420, -1, true, false, false});
     g_signal_connect(rename_dialog_, "destroy",
                      G_CALLBACK(&ItemOperationController::on_rename_dialog_destroy), this);
 
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-    gtk_widget_set_margin_start(box, 18);
-    gtk_widget_set_margin_end(box, 18);
-    gtk_widget_set_margin_top(box, 18);
-    gtk_widget_set_margin_bottom(box, 18);
+    GtkWidget *box = desk::create({.kind=desk::Kind::Column, .spacing=10,
+        .left=18, .right=18, .top=18, .bottom=18});
     gtk_window_set_child(GTK_WINDOW(rename_dialog_), box);
 
-    GtkWidget *label = gtk_label_new(kind == Kind::Rename ? "New name" : "New link name");
+    GtkWidget *label = desk::create({.kind=desk::Kind::Label, .text=kind == Kind::Rename ? "New name" : "New link name"});
     gtk_label_set_xalign(GTK_LABEL(label), 0.0F);
     gtk_box_append(GTK_BOX(box), label);
 
-    rename_entry_ = gtk_entry_new();
+    rename_entry_ = desk::create({.kind=desk::Kind::Entry});
     const std::string suggested_name = kind == Kind::Rename ? current_name :
         current_name + (kind == Kind::SymbolicLink ? " link" : " hard link");
     gtk_editable_set_text(GTK_EDITABLE(rename_entry_), suggested_name.c_str());
@@ -585,20 +566,19 @@ void ItemOperationController::show_rename_dialog(const Kind kind)
     g_signal_connect(rename_entry_, "activate",
                      G_CALLBACK(&ItemOperationController::on_rename_entry_activate), this);
 
-    rename_message_ = gtk_label_new("");
+    rename_message_ = desk::create({.kind=desk::Kind::Label, .text=""});
     gtk_label_set_xalign(GTK_LABEL(rename_message_), 0.0F);
     gtk_label_set_wrap(GTK_LABEL(rename_message_), TRUE);
     gtk_widget_add_css_class(rename_message_, "error");
     gtk_widget_set_visible(rename_message_, FALSE);
     gtk_box_append(GTK_BOX(box), rename_message_);
 
-    GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *actions = desk::create({.kind=desk::Kind::Row, .spacing=8});
     gtk_widget_set_halign(actions, GTK_ALIGN_END);
     gtk_box_append(GTK_BOX(box), actions);
 
-    GtkWidget *cancel = gtk_button_new_with_label("Cancel");
-    GtkWidget *rename = gtk_button_new_with_label(
-        kind == Kind::Rename ? "Rename" : "Create Link");
+    GtkWidget *cancel = desk::create({.kind=desk::Kind::Button, .text="Cancel"});
+    GtkWidget *rename = desk::create({.kind=desk::Kind::Button, .text=kind == Kind::Rename ? "Rename" : "Create Link"});
     gtk_widget_add_css_class(rename, "suggested-action");
     gtk_box_append(GTK_BOX(actions), cancel);
     gtk_box_append(GTK_BOX(actions), rename);
@@ -660,77 +640,29 @@ void ItemOperationController::choose_destination(const Kind kind)
     chooser_source_path_ = source_path;
     update_action_state();
 
-    GtkFileDialog *dialog = gtk_file_dialog_new();
-    gtk_file_dialog_set_title(dialog, kind == Kind::Copy ? "Copy to" : "Move to");
-    if (GFile *current = gtk_directory_list_get_file(directory_list_); current != nullptr) {
-        gtk_file_dialog_set_initial_folder(dialog, current);
-    }
-
-    g_object_ref(window_);
-    gtk_file_dialog_select_folder(dialog,
-                                  window_,
-                                  nullptr,
-                                  &ItemOperationController::on_destination_chosen,
-                                  this);
-    g_object_unref(dialog);
+    desk::request(window_, ASL_FOLDER, kind == Kind::Copy
+        ? "Copy to" : "Move to",
+        gtk_directory_list_get_file(directory_list_),
+        &ItemOperationController::on_destination_chosen, this);
 }
 
-void ItemOperationController::on_destination_chosen(GObject *source_object,
-                                                    GAsyncResult *result,
-                                                    gpointer user_data)
+void ItemOperationController::on_destination_chosen(void *data, const char *path,
+                                                         const char *error)
 {
-    auto *self = static_cast<ItemOperationController *>(user_data);
-    GtkWindow *held_window = self->window_;
-
-    GError *error = nullptr;
-    GFile *folder = gtk_file_dialog_select_folder_finish(GTK_FILE_DIALOG(source_object), result, &error);
-    if (!self->mutation_guard_.alive()) {
-        g_clear_error(&error);
-        g_clear_object(&folder);
-        g_object_unref(held_window);
-        return;
-    }
+    auto *self = static_cast<ItemOperationController *>(data);
+    if (!self->mutation_guard_.alive()) return;
     self->chooser_busy_ = false;
-
-    if (error != nullptr) {
-        if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
-            self->show_alert("Choose destination", error->message);
-        }
-        g_error_free(error);
+    if (path == nullptr || error != nullptr) {
+        if (error != nullptr) self->show_alert("Choose destination", error);
         self->chooser_source_path_.clear();
         self->update_action_state();
-        g_object_unref(held_window);
-        return;
-    }
-    if (folder == nullptr || !g_file_is_native(folder)) {
-        if (folder != nullptr) {
-            g_object_unref(folder);
-        }
-        self->show_alert("Choose destination", "Copy and move currently require a local destination.");
-        self->chooser_source_path_.clear();
-        self->update_action_state();
-        g_object_unref(held_window);
         return;
     }
 
-    char *destination_path = g_file_get_path(folder);
-    g_object_unref(folder);
-    if (destination_path == nullptr) {
-        self->show_alert("Choose destination", "The destination folder could not be resolved.");
-        self->chooser_source_path_.clear();
-        self->update_action_state();
-        g_object_unref(held_window);
-        return;
-    }
-
-    const std::string source_path = self->chooser_source_path_;
-    const std::string destination_parent = destination_path;
-    const Kind kind = self->chooser_kind_;
+    auto source = std::move(self->chooser_source_path_);
     self->chooser_source_path_.clear();
-    g_free(destination_path);
-
-    self->start_operation(kind, source_path, destination_parent, {});
-    g_object_unref(held_window);
+    const std::string destination_parent(path);
+    self->start_operation(self->chooser_kind_, source, destination_parent, {});
 }
 
 void ItemOperationController::prompt_conflict(const Kind completed_kind,
@@ -748,33 +680,21 @@ void ItemOperationController::prompt_conflict(const Kind completed_kind,
     pending_conflict_destination_parent_ = destination_parent;
     update_action_state();
 
-    GtkAlertDialog *dialog = gtk_alert_dialog_new("An item with that name already exists");
     const std::string explanation = detail +
         " Choose Skip to leave both locations unchanged, Keep Both to create a unique destination name, or Replace to stage the existing destination and replace it recoverably.";
-    gtk_alert_dialog_set_detail(dialog, explanation.c_str());
     const char *buttons[] = {"Cancel", "Skip", "Keep Both", "Replace", nullptr};
-    gtk_alert_dialog_set_buttons(dialog, buttons);
-    gtk_alert_dialog_set_cancel_button(dialog, 0);
-    gtk_alert_dialog_set_default_button(dialog, 2);
-
     g_object_ref(window_);
-    gtk_alert_dialog_choose(dialog,
-                            window_,
-                            nullptr,
-                            &ItemOperationController::on_conflict_chosen,
-                            this);
-    g_object_unref(dialog);
+    desk::choose(window_, "An item with that name already exists",
+                 explanation.c_str(), buttons, 2, 0,
+                 &ItemOperationController::on_conflict_chosen, this);
 }
 
-void ItemOperationController::on_conflict_chosen(GObject *source_object,
-                                                  GAsyncResult *result,
-                                                  gpointer user_data)
+void ItemOperationController::on_conflict_chosen(int choice, void *raw_error, void *user_data)
 {
     auto *self = static_cast<ItemOperationController *>(user_data);
     GtkWindow *held_window = self->window_;
 
-    GError *error = nullptr;
-    const int choice = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source_object), result, &error);
+    auto *error = static_cast<GError *>(raw_error);
     if (!self->mutation_guard_.alive()) {
         g_clear_error(&error);
         g_object_unref(held_window);
@@ -1098,10 +1018,7 @@ void ItemOperationController::show_alert(const char *title, const std::string &d
     if (window_ == nullptr) {
         return;
     }
-    GtkAlertDialog *alert = gtk_alert_dialog_new("%s", title);
-    gtk_alert_dialog_set_detail(alert, detail.c_str());
-    gtk_alert_dialog_show(alert, window_);
-    g_object_unref(alert);
+    desk::message(window_, title, detail.c_str());
 }
 
 bool ItemOperationController::selected_source(std::string &path, std::string &name) const

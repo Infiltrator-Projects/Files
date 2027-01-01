@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "file_manager_window.hpp"
+#include "shared/desktop.hpp"
 #include "volume_format_controller.hpp"
 #include "search_persistence.hpp"
 #include "detail_metadata.hpp"
@@ -46,31 +47,20 @@ struct DetailSortContext {
 
 GtkWidget *make_sidebar_content(const char *title, const char *icon_name)
 {
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 10);
-    gtk_widget_set_margin_start(box, 10);
-    gtk_widget_set_margin_end(box, 10);
-    gtk_widget_set_margin_top(box, 5);
-    gtk_widget_set_margin_bottom(box, 5);
-
-    GtkWidget *icon = gtk_image_new_from_icon_name(icon_name);
+    void *icon = nullptr;
+    const desk::Gadget items[] = {
+        {.kind=desk::Kind::Icon, .text=icon_name, .result=&icon},
+        {.kind=desk::Kind::Label, .text=title, .expandX=true, .leftAlign=true}
+    };
+    auto *box = desk::create({.kind=desk::Kind::Row, .spacing=10,
+        .left=10, .right=10, .top=5, .bottom=5, .children=items, .count=std::size(items)});
     gtk_image_set_pixel_size(GTK_IMAGE(icon), 18);
-    gtk_box_append(GTK_BOX(box), icon);
-
-    GtkWidget *label = gtk_label_new(title);
-    gtk_label_set_xalign(GTK_LABEL(label), 0.0F);
-    gtk_widget_set_hexpand(label, TRUE);
-    gtk_box_append(GTK_BOX(box), label);
     return box;
 }
 
 GtkWidget *make_scroller(GtkWidget *child)
 {
-    GtkWidget *scroll = gtk_scrolled_window_new();
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),
-                                   GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), child);
-    gtk_widget_add_css_class(scroll, "ifm-browser-scroll");
-    return scroll;
+    return desk::create({.kind=desk::Kind::Scroller, .style="ifm-browser-scroll", .child=child});
 }
 
 int compare_detail_items(gconstpointer left, gconstpointer right, gpointer user_data)
@@ -326,72 +316,53 @@ void FileManagerWindow::on_window_finalized(gpointer user_data, GObject *where_o
 
 void FileManagerWindow::build_ui(GtkApplication *application)
 {
-    window_ = gtk_application_window_new(application);
-    gtk_window_set_title(GTK_WINDOW(window_), "Files");
-    gtk_window_set_default_size(GTK_WINDOW(window_), 1180, 780);
+    window_ = desk::window({application, nullptr, "Files",
+        1180, 780, false, false, true});
 
     GtkWidget *header = gtk_header_bar_new();
     gtk_window_set_titlebar(GTK_WINDOW(window_), header);
 
-    GtkWidget *brand = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_add_css_class(brand, "ifm-brand");
-    GtkWidget *brand_icon = gtk_image_new_from_icon_name("folder-symbolic");
-    gtk_image_set_pixel_size(GTK_IMAGE(brand_icon), 19);
-    gtk_widget_add_css_class(brand_icon, "ifm-brand-mark");
-    GtkWidget *brand_title = gtk_label_new("Files");
-    gtk_widget_add_css_class(brand_title, "ifm-brand-title");
-    gtk_box_append(GTK_BOX(brand), brand_icon);
-    gtk_box_append(GTK_BOX(brand), brand_title);
+    void *mark = nullptr;
+    const desk::Gadget identity[] = {
+        {.kind=desk::Kind::Icon, .text="folder-symbolic", .style="ifm-brand-mark", .result=&mark},
+        {.kind=desk::Kind::Label, .text="Files", .style="ifm-brand-title"}
+    };
+    auto *brand = desk::create({.kind=desk::Kind::Row, .style="ifm-brand", .spacing=8,
+        .children=identity, .count=std::size(identity)});
+    gtk_image_set_pixel_size(GTK_IMAGE(mark), 19);
     gtk_header_bar_pack_start(GTK_HEADER_BAR(header), brand);
 
-    GtkWidget *nav_box = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
-    gtk_widget_add_css_class(nav_box, "ifm-nav-actions");
-    back_button_ = gtk_button_new_from_icon_name("go-previous-symbolic");
-    forward_button_ = gtk_button_new_from_icon_name("go-next-symbolic");
-    up_button_ = gtk_button_new_from_icon_name("go-up-symbolic");
-    gtk_widget_set_tooltip_text(back_button_, "Back");
-    gtk_widget_set_tooltip_text(forward_button_, "Forward");
-    gtk_widget_set_tooltip_text(up_button_, "Up");
-    gtk_box_append(GTK_BOX(nav_box), back_button_);
-    gtk_box_append(GTK_BOX(nav_box), forward_button_);
-    gtk_box_append(GTK_BOX(nav_box), up_button_);
-    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), nav_box);
-
-    location_entry_ = gtk_entry_new();
-    gtk_widget_set_hexpand(location_entry_, TRUE);
-    // Keep the path useful at normal widths without forcing the whole window to
-    // remain wider than compact/split-screen layouts can provide.
-    gtk_widget_set_size_request(location_entry_, 180, -1);
-    gtk_entry_set_placeholder_text(GTK_ENTRY(location_entry_), "Location");
+    void *nav[3]{};
+    const desk::Gadget navigation[] = {
+        {.kind=desk::Kind::IconButton, .text="go-previous-symbolic", .hint="Back", .result=&nav[0]},
+        {.kind=desk::Kind::IconButton, .text="go-next-symbolic", .hint="Forward", .result=&nav[1]},
+        {.kind=desk::Kind::IconButton, .text="go-up-symbolic", .hint="Up", .result=&nav[2]}
+    };
+    gtk_header_bar_pack_start(GTK_HEADER_BAR(header), desk::create({
+        .kind=desk::Kind::Row, .style="ifm-nav-actions", .spacing=3,
+        .children=navigation, .count=std::size(navigation)}));
+    back_button_ = GTK_WIDGET(nav[0]);
+    forward_button_ = GTK_WIDGET(nav[1]);
+    up_button_ = GTK_WIDGET(nav[2]);
+    location_entry_ = desk::create({.kind=desk::Kind::Entry, .text="Location",
+        .width=180, .expandX=true});
     gtk_header_bar_set_title_widget(GTK_HEADER_BAR(header), location_entry_);
 
-    GtkWidget *view_switcher = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+    void *modes[3]{};
+    const desk::Gadget views[] = {
+        {.kind=desk::Kind::Toggle, .text="view-list-symbolic", .hint="Details (Ctrl+1)",
+         .style="ifm-view-button", .width=32, .height=32, .result=&modes[0]},
+        {.kind=desk::Kind::Toggle, .text="view-grid-symbolic", .hint="Icons (Ctrl+2)",
+         .style="ifm-view-button", .width=32, .height=32, .result=&modes[1]},
+        {.kind=desk::Kind::Toggle, .text="view-list-bullet-symbolic", .hint="Compact (Ctrl+3)",
+         .style="ifm-view-button", .width=32, .height=32, .result=&modes[2]}
+    };
+    auto *view_switcher = desk::create({.kind=desk::Kind::Row, .style="ifm-view-switcher",
+        .children=views, .count=std::size(views)});
     header_view_switcher_ = view_switcher;
-    // A native GTK linked group paints its own filled button backgrounds on
-    // some Day themes. Files supplies one consistent Common-owned treatment.
-    gtk_widget_add_css_class(view_switcher, "ifm-view-switcher");
-
-    list_view_button_ = gtk_toggle_button_new();
-    icon_view_button_ = gtk_toggle_button_new();
-    compact_view_button_ = gtk_toggle_button_new();
-    gtk_button_set_child(GTK_BUTTON(list_view_button_),
-                         gtk_image_new_from_icon_name("view-list-symbolic"));
-    gtk_button_set_child(GTK_BUTTON(icon_view_button_),
-                         gtk_image_new_from_icon_name("view-grid-symbolic"));
-    gtk_button_set_child(GTK_BUTTON(compact_view_button_),
-                         gtk_image_new_from_icon_name("view-list-bullet-symbolic"));
-    for (GtkWidget *button : {list_view_button_, icon_view_button_, compact_view_button_}) {
-        gtk_widget_add_css_class(button, "ifm-view-button");
-        gtk_widget_set_size_request(button, 32, 32);
-    }
-    gtk_widget_set_tooltip_text(list_view_button_, "Details (Ctrl+1)");
-    gtk_widget_set_tooltip_text(icon_view_button_, "Icons (Ctrl+2)");
-    gtk_widget_set_tooltip_text(compact_view_button_, "Compact (Ctrl+3)");
-
-    gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(icon_view_button_),
-                                GTK_TOGGLE_BUTTON(list_view_button_));
-    gtk_toggle_button_set_group(GTK_TOGGLE_BUTTON(compact_view_button_),
-                                GTK_TOGGLE_BUTTON(list_view_button_));
+    list_view_button_ = GTK_WIDGET(modes[0]);
+    icon_view_button_ = GTK_WIDGET(modes[1]);
+    compact_view_button_ = GTK_WIDGET(modes[2]);
 
     g_object_set_data(G_OBJECT(list_view_button_), "ifm-view-mode", GINT_TO_POINTER(1));
     g_object_set_data(G_OBJECT(icon_view_button_), "ifm-view-mode", GINT_TO_POINTER(2));
@@ -401,9 +372,6 @@ void FileManagerWindow::build_ui(GtkApplication *application)
     g_signal_connect(icon_view_button_, "toggled", G_CALLBACK(on_view_mode_toggled), this);
     g_signal_connect(compact_view_button_, "toggled", G_CALLBACK(on_view_mode_toggled), this);
 
-    gtk_box_append(GTK_BOX(view_switcher), list_view_button_);
-    gtk_box_append(GTK_BOX(view_switcher), icon_view_button_);
-    gtk_box_append(GTK_BOX(view_switcher), compact_view_button_);
     // View-mode controls belong to the quiet status strip, not the location bar.
     // The header is reserved for navigation, path and the single action menu.
 
@@ -412,46 +380,34 @@ void FileManagerWindow::build_ui(GtkApplication *application)
     g_signal_connect(up_button_, "clicked", G_CALLBACK(on_up_clicked), this);
     g_signal_connect(location_entry_, "activate", G_CALLBACK(on_location_activate), this);
 
-    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *root = desk::create({.kind=desk::Kind::Column, .spacing=0});
     gtk_window_set_child(GTK_WINDOW(window_), root);
 
-    GtkWidget *tab_line = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    gtk_widget_set_margin_start(tab_line, 0);
-    gtk_widget_set_margin_end(tab_line, 0);
-    gtk_widget_add_css_class(tab_line, "ifm-tab-line");
-    gtk_box_append(GTK_BOX(root), tab_line);
-    GtkWidget *tab_scroll = gtk_scrolled_window_new();
-    gtk_widget_set_hexpand(tab_scroll, TRUE);
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(tab_scroll),
-                                   GTK_POLICY_AUTOMATIC, GTK_POLICY_NEVER);
-    tab_strip_ = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 3);
-    gtk_widget_set_margin_start(tab_strip_, 12);
-    gtk_widget_set_margin_top(tab_strip_, 2);
-    gtk_widget_set_margin_bottom(tab_strip_, 2);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(tab_scroll), tab_strip_);
-    gtk_box_append(GTK_BOX(tab_line), tab_scroll);
-    search_entry_ = gtk_search_entry_new();
-    gtk_search_entry_set_placeholder_text(GTK_SEARCH_ENTRY(search_entry_), "Find in folder");
-    gtk_widget_set_size_request(search_entry_, 195, -1);
+    void *tabs[5]{};
+    const desk::Gadget strip{.kind=desk::Kind::Row, .spacing=3, .left=12,
+        .top=2, .bottom=2, .result=&tabs[0]};
+    const desk::Gadget actions[] = {
+        {.kind=desk::Kind::Scroller, .expandX=true, .vertical=desk::Scroll::Never,
+         .children=&strip, .count=1},
+        {.kind=desk::Kind::Search, .text="Find in folder", .width=195, .result=&tabs[1]},
+        {.kind=desk::Kind::IconButton, .text="system-search-symbolic",
+         .hint="Find in this folder (Ctrl+F)", .flat=true, .result=&tabs[2]},
+        {.kind=desk::Kind::IconButton, .text="list-add-symbolic",
+         .hint="New tab (Ctrl+T)", .flat=true, .result=&tabs[3]},
+        {.kind=desk::Kind::IconButton, .text="non-starred-symbolic",
+         .hint="Pin or unpin current folder", .right=12, .flat=true, .result=&tabs[4]}
+    };
+    gtk_box_append(GTK_BOX(root), desk::create({.kind=desk::Kind::Row, .style="ifm-tab-line",
+        .spacing=6, .children=actions, .count=std::size(actions)}));
+    tab_strip_ = GTK_WIDGET(tabs[0]);
+    search_entry_ = GTK_WIDGET(tabs[1]);
+    search_button_ = GTK_WIDGET(tabs[2]);
+    bookmark_button_ = GTK_WIDGET(tabs[4]);
     gtk_widget_set_visible(search_entry_, FALSE);
     g_signal_connect(search_entry_, "search-changed", G_CALLBACK(on_search_changed), this);
-    gtk_box_append(GTK_BOX(tab_line), search_entry_);
-    search_button_ = gtk_button_new_from_icon_name("system-search-symbolic");
-    gtk_widget_add_css_class(search_button_, "flat");
-    gtk_widget_set_tooltip_text(search_button_, "Find in this folder (Ctrl+F)");
     g_signal_connect(search_button_, "clicked", G_CALLBACK(on_search_toggle), this);
-    gtk_box_append(GTK_BOX(tab_line), search_button_);
-    GtkWidget *add_tab_button = gtk_button_new_from_icon_name("list-add-symbolic");
-    gtk_widget_add_css_class(add_tab_button, "flat");
-    gtk_widget_set_tooltip_text(add_tab_button, "New tab (Ctrl+T)");
-    g_signal_connect(add_tab_button, "clicked", G_CALLBACK(on_tab_add_clicked), this);
-    gtk_box_append(GTK_BOX(tab_line), add_tab_button);
-    bookmark_button_ = gtk_button_new_from_icon_name("non-starred-symbolic");
-    gtk_widget_add_css_class(bookmark_button_, "flat");
-    gtk_widget_set_tooltip_text(bookmark_button_, "Pin or unpin current folder");
+    g_signal_connect(tabs[3], "clicked", G_CALLBACK(on_tab_add_clicked), this);
     g_signal_connect(bookmark_button_, "clicked", G_CALLBACK(on_bookmark_toggle), this);
-    gtk_box_append(GTK_BOX(tab_line), bookmark_button_);
-    gtk_widget_set_margin_end(bookmark_button_, 12);
     GtkEventController *tab_keys = gtk_event_controller_key_new();
     g_signal_connect(tab_keys, "key-pressed", G_CALLBACK(on_tab_key_pressed), this);
     gtk_widget_add_controller(window_, tab_keys);
@@ -470,20 +426,14 @@ void FileManagerWindow::build_ui(GtkApplication *application)
     })), this);
     gtk_widget_add_controller(window_, mouse_navigation);
 
-    GtkWidget *paned = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+    GtkWidget *paned = desk::create({.kind=desk::Kind::Split});
     gtk_widget_set_vexpand(paned, TRUE);
     gtk_box_append(GTK_BOX(root), paned);
 
-    sidebar_ = gtk_list_box_new();
-    gtk_list_box_set_selection_mode(GTK_LIST_BOX(sidebar_), GTK_SELECTION_NONE);
-    gtk_widget_set_size_request(sidebar_, 228, -1);
-    gtk_widget_add_css_class(sidebar_, "ifm-sidebar");
-
-    GtkWidget *sidebar_scroll = gtk_scrolled_window_new();
+    sidebar_ = desk::create({.kind=desk::Kind::Sidebar, .style="ifm-sidebar", .width=228});
+    GtkWidget *sidebar_scroll = desk::create({.kind=desk::Kind::Scroller,
+        .horizontal=desk::Scroll::Never, .child=sidebar_});
     sidebar_scroll_ = sidebar_scroll;
-    gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(sidebar_scroll),
-                                   GTK_POLICY_NEVER, GTK_POLICY_AUTOMATIC);
-    gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(sidebar_scroll), sidebar_);
     gtk_paned_set_start_child(GTK_PANED(paned), sidebar_scroll);
     gtk_paned_set_position(GTK_PANED(paned), 228);
     gtk_paned_set_resize_start_child(GTK_PANED(paned), FALSE);
@@ -491,7 +441,7 @@ void FileManagerWindow::build_ui(GtkApplication *application)
 
     GtkWidget *places_header = gtk_list_box_row_new();
     gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(places_header), FALSE);
-    GtkWidget *places_label = gtk_label_new("PLACES");
+    GtkWidget *places_label = desk::create({.kind=desk::Kind::Label, .text="PLACES"});
     gtk_widget_add_css_class(places_label, "ifm-section-caption");
     gtk_widget_set_margin_start(places_label, 18);
     gtk_widget_set_margin_top(places_label, 12);
@@ -514,7 +464,7 @@ void FileManagerWindow::build_ui(GtkApplication *application)
     add_sidebar_location("Trash", "user-trash-symbolic", "trash:///");
     GtkWidget *recent_row = gtk_list_box_row_new();
     gtk_list_box_row_set_activatable(GTK_LIST_BOX_ROW(recent_row), FALSE);
-    recent_menu_button_ = gtk_menu_button_new();
+    recent_menu_button_ = desk::create({.kind=desk::Kind::MenuButton});
     gtk_menu_button_set_child(GTK_MENU_BUTTON(recent_menu_button_),
                               make_sidebar_content("Recent", "document-open-recent-symbolic"));
     gtk_widget_set_halign(recent_menu_button_, GTK_ALIGN_FILL);
@@ -522,7 +472,7 @@ void FileManagerWindow::build_ui(GtkApplication *application)
     // Recent is a menu button, not an ordinary sidebar row. Its native inner
     // button needs scoped Day/Night styling independent of the host GTK theme.
     gtk_widget_add_css_class(recent_menu_button_, "ifm-recent-button");
-    recent_popover_ = gtk_popover_new();
+    recent_popover_ = desk::create({.kind=desk::Kind::Popup});
     gtk_menu_button_set_popover(GTK_MENU_BUTTON(recent_menu_button_), recent_popover_);
     gtk_list_box_row_set_child(GTK_LIST_BOX_ROW(recent_row), recent_menu_button_);
     gtk_list_box_append(GTK_LIST_BOX(sidebar_), recent_row);
@@ -562,12 +512,8 @@ void FileManagerWindow::build_ui(GtkApplication *application)
     g_signal_connect(primary_selection_, "notify::selected",
                      G_CALLBACK(on_primary_selection_changed), this);
 
-    GtkWidget *list = gtk_column_view_new(GTK_SELECTION_MODEL(g_object_ref(selection_)));
-    detail_view_ = GTK_COLUMN_VIEW(list);
-    gtk_column_view_set_single_click_activate(GTK_COLUMN_VIEW(list), FALSE);
-    gtk_column_view_set_enable_rubberband(GTK_COLUMN_VIEW(list), TRUE);
-    gtk_column_view_set_reorderable(GTK_COLUMN_VIEW(list), TRUE);
-    gtk_widget_add_css_class(list, "ifm-file-list");
+    GtkWidget *list = desk::create({.kind=desk::Kind::Details, .style="ifm-file-list",
+        .model=selection_});
     g_signal_connect(list, "activate", G_CALLBACK(on_list_activate), this);
 
     const auto append_detail_column = [this, list](const char *title,
@@ -629,12 +575,8 @@ void FileManagerWindow::build_ui(GtkApplication *application)
 
     // Each view consumes its own reference. The window retains the original
     // selection reference so callback teardown never depends on view disposal order.
-    GtkWidget *icons = gtk_grid_view_new(
-        GTK_SELECTION_MODEL(g_object_ref(selection_)), icon_factory);
-    gtk_grid_view_set_single_click_activate(GTK_GRID_VIEW(icons), FALSE);
-    gtk_grid_view_set_enable_rubberband(GTK_GRID_VIEW(icons), TRUE);
-    gtk_grid_view_set_max_columns(GTK_GRID_VIEW(icons), 64U);
-    gtk_widget_add_css_class(icons, "ifm-icon-grid");
+    GtkWidget *icons = desk::create({.kind=desk::Kind::Grid, .style="ifm-icon-grid",
+        .model=selection_, .factory=icon_factory});
     g_signal_connect(icons, "activate", G_CALLBACK(on_grid_activate), this);
 
     GtkListItemFactory *compact_factory = gtk_signal_list_item_factory_new();
@@ -642,16 +584,12 @@ void FileManagerWindow::build_ui(GtkApplication *application)
     g_signal_connect(compact_factory, "bind", G_CALLBACK(on_icon_factory_bind), this);
     g_signal_connect(compact_factory, "unbind", G_CALLBACK(on_icon_factory_unbind), this);
 
-    GtkWidget *compact = gtk_grid_view_new(
-        GTK_SELECTION_MODEL(g_object_ref(selection_)), compact_factory);
-    gtk_grid_view_set_single_click_activate(GTK_GRID_VIEW(compact), FALSE);
-    gtk_grid_view_set_enable_rubberband(GTK_GRID_VIEW(compact), TRUE);
-    gtk_grid_view_set_max_columns(GTK_GRID_VIEW(compact), 64U);
-    gtk_widget_add_css_class(compact, "ifm-icon-grid");
+    GtkWidget *compact = desk::create({.kind=desk::Kind::Grid, .style="ifm-icon-grid",
+        .model=selection_, .factory=compact_factory});
     gtk_widget_add_css_class(compact, "ifm-compact-grid");
     g_signal_connect(compact, "activate", G_CALLBACK(on_grid_activate), this);
 
-    content_stack_ = gtk_stack_new();
+    content_stack_ = desk::create({.kind=desk::Kind::Stack});
     gtk_widget_add_css_class(content_stack_, "ifm-content-stack");
     gtk_stack_set_transition_type(GTK_STACK(content_stack_), GTK_STACK_TRANSITION_TYPE_NONE);
     gtk_stack_add_named(GTK_STACK(content_stack_), make_scroller(list), "list");
@@ -659,20 +597,20 @@ void FileManagerWindow::build_ui(GtkApplication *application)
     gtk_stack_add_named(GTK_STACK(content_stack_), make_scroller(compact), "compact");
     GtkWidget *content_overlay = gtk_overlay_new();
     gtk_overlay_set_child(GTK_OVERLAY(content_overlay), content_stack_);
-    empty_state_ = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
+    empty_state_ = desk::create({.kind=desk::Kind::Column, .spacing=10});
     gtk_widget_add_css_class(empty_state_, "ifm-empty-state");
     gtk_widget_set_halign(empty_state_, GTK_ALIGN_CENTER);
     gtk_widget_set_valign(empty_state_, GTK_ALIGN_CENTER);
     gtk_widget_set_can_target(empty_state_, FALSE);
-    GtkWidget *empty_icon = gtk_image_new_from_icon_name("folder-open-symbolic");
+    GtkWidget *empty_icon = desk::create({.kind=desk::Kind::Icon, .text="folder-open-symbolic"});
     gtk_image_set_pixel_size(GTK_IMAGE(empty_icon), 42);
     gtk_widget_add_css_class(empty_icon, "dim-label");
     gtk_box_append(GTK_BOX(empty_state_), empty_icon);
-    GtkWidget *empty_title = gtk_label_new("This folder is empty");
+    GtkWidget *empty_title = desk::create({.kind=desk::Kind::Label, .text="This folder is empty"});
     empty_title_ = empty_title;
     gtk_widget_add_css_class(empty_title, "title-3");
     gtk_box_append(GTK_BOX(empty_state_), empty_title);
-    GtkWidget *empty_detail = gtk_label_new("Create a folder or drop files here");
+    GtkWidget *empty_detail = desk::create({.kind=desk::Kind::Label, .text="Create a folder or drop files here"});
     gtk_widget_add_css_class(empty_detail, "dim-label");
     gtk_box_append(GTK_BOX(empty_state_), empty_detail);
     gtk_widget_set_visible(empty_state_, FALSE);
@@ -680,11 +618,11 @@ void FileManagerWindow::build_ui(GtkApplication *application)
     // Two independent browse models share one GTK window. Only the primary
     // pane owns mutation controllers; the secondary pane routes transfers
     // through their existing journalled operation authority.
-    GtkWidget *workspace_split = gtk_paned_new(GTK_ORIENTATION_HORIZONTAL);
+    GtkWidget *workspace_split = desk::create({.kind=desk::Kind::Split});
     gtk_paned_set_start_child(GTK_PANED(workspace_split), content_overlay);
     gtk_paned_set_resize_start_child(GTK_PANED(workspace_split), TRUE);
     gtk_paned_set_shrink_start_child(GTK_PANED(workspace_split), FALSE);
-    GtkWidget *secondary_host = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *secondary_host = desk::create({.kind=desk::Kind::Column, .spacing=0});
     gtk_widget_set_size_request(secondary_host, 320, -1);
     gtk_paned_set_end_child(GTK_PANED(workspace_split), secondary_host);
     gtk_paned_set_resize_end_child(GTK_PANED(workspace_split), TRUE);
@@ -696,11 +634,7 @@ void FileManagerWindow::build_ui(GtkApplication *application)
 
     gtk_toggle_button_set_active(GTK_TOGGLE_BUTTON(list_view_button_), TRUE);
 
-    GtkWidget *status = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
-    gtk_widget_set_margin_start(status, 0);
-    gtk_widget_set_margin_end(status, 0);
-    gtk_widget_set_margin_top(status, 0);
-    gtk_widget_set_margin_bottom(status, 0);
+    GtkWidget *status = desk::create({.kind=desk::Kind::Row, .spacing=8});
     gtk_widget_add_css_class(status, "ifm-status");
 
     spinner_ = gtk_spinner_new();
@@ -708,7 +642,7 @@ void FileManagerWindow::build_ui(GtkApplication *application)
     gtk_box_append(GTK_BOX(status), spinner_);
     gtk_widget_set_margin_start(spinner_, 14);
 
-    status_label_ = gtk_label_new("");
+    status_label_ = desk::create({.kind=desk::Kind::Label, .text=""});
     gtk_widget_add_css_class(status_label_, "ifm-status-text");
     gtk_label_set_xalign(GTK_LABEL(status_label_), 0.0F);
     gtk_widget_set_margin_start(status_label_, 16);
@@ -783,10 +717,9 @@ gboolean FileManagerWindow::on_search_timeout(gpointer user_data)
     const char *text = gtk_editable_get_text(GTK_EDITABLE(self->search_entry_));
     if (text == nullptr || !g_utf8_validate(text, -1, nullptr)) text = "";
     // A bounded current-directory filter, not a recursive or indexed search.
-    char *limited = g_utf8_substring(text, 0, MIN(g_utf8_strlen(text, -1), 160));
-    char *folded = g_utf8_casefold(limited != nullptr ? limited : "", -1);
+    const std::string limited = desk::prefix(text, 160);
+    char *folded = g_utf8_casefold(limited.c_str(), -1);
     self->filter_state_->query = folded != nullptr ? folded : "";
-    g_free(limited);
     g_free(folded);
     gtk_filter_changed(GTK_FILTER(self->visibility_filter_), GTK_FILTER_CHANGE_DIFFERENT);
     self->update_status();
@@ -903,7 +836,7 @@ void FileManagerWindow::record_recent_kind(GFile *file, const bool regular_file)
 void FileManagerWindow::rebuild_recent_menu()
 {
     if (recent_popover_ == nullptr) return;
-    GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
+    GtkWidget *box = desk::create({.kind=desk::Kind::Column, .spacing=4});
     const SearchPrivacy privacy = load_search_privacy();
     guint rendered = 0U;
     for (int group = 0; group != 2; ++group) {
@@ -912,13 +845,13 @@ void FileManagerWindow::rebuild_recent_menu()
     for (const auto &uri : recent) {
         if (!privacy_allows_recent_uri(privacy, uri)) continue;
         if (!group_title) {
-            gtk_box_append(GTK_BOX(box), gtk_label_new(group == 0 ? "Recent files" : "Recent folders"));
+            gtk_box_append(GTK_BOX(box), desk::create({.kind=desk::Kind::Label, .text=group == 0 ? "Recent files" : "Recent folders"}));
             group_title = true;
         }
         ++rendered;
         GFile *file = g_file_new_for_uri(uri.c_str());
         char *name = g_file_get_parse_name(file);
-        GtkWidget *button = gtk_button_new_with_label(name != nullptr ? name : uri.c_str());
+        GtkWidget *button = desk::create({.kind=desk::Kind::Button, .text=name != nullptr ? name : uri.c_str()});
         gtk_widget_add_css_class(button, "flat");
         gtk_widget_set_halign(button, GTK_ALIGN_FILL);
         g_object_set_data_full(G_OBJECT(button), "recent-uri", g_strdup(uri.c_str()), g_free);
@@ -930,12 +863,12 @@ void FileManagerWindow::rebuild_recent_menu()
     }
     }
     if (rendered == 0U)
-        gtk_box_append(GTK_BOX(box), gtk_label_new(privacy.valid
-            ? "No recent files or folders" : "Recent locations unavailable: privacy settings are invalid"));
-    GtkWidget *clear = gtk_button_new_with_label("Clear recent history");
+        gtk_box_append(GTK_BOX(box), desk::create({.kind=desk::Kind::Label, .text=privacy.valid
+            ? "No recent files or folders" : "Recent locations unavailable: privacy settings are invalid"}));
+    GtkWidget *clear = desk::create({.kind=desk::Kind::Button, .text="Clear recent history"});
     gtk_widget_set_sensitive(clear, (!recent_locations_.empty() || !recent_files_.empty()) && privacy.valid);
     g_signal_connect(clear, "clicked", G_CALLBACK(on_recent_clear), this);
-    gtk_box_append(GTK_BOX(box), gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
+    gtk_box_append(GTK_BOX(box), desk::create({.kind=desk::Kind::Separator}));
     gtk_box_append(GTK_BOX(box), clear);
     gtk_popover_set_child(GTK_POPOVER(recent_popover_), box);
 }
@@ -1468,19 +1401,11 @@ void FileManagerWindow::install_mounted_place_context_menu(GtkWidget *row)
             g_object_set_data(G_OBJECT(row), "ifm-mounted-popover", nullptr);
         }
 
-        GtkWidget *popover = gtk_popover_new();
-        gtk_popover_set_has_arrow(GTK_POPOVER(popover), TRUE);
-        gtk_popover_set_position(GTK_POPOVER(popover), GTK_POS_RIGHT);
-        gtk_widget_add_css_class(popover, "ifm-context-popover");
-        GtkWidget *actions = gtk_box_new(GTK_ORIENTATION_VERTICAL, 4);
-        gtk_widget_set_margin_top(actions, 8);
-        gtk_widget_set_margin_bottom(actions, 8);
-        gtk_widget_set_margin_start(actions, 8);
-        gtk_widget_set_margin_end(actions, 8);
-
-        GtkWidget *open = gtk_button_new_with_label("Open volume");
-        gtk_widget_add_css_class(open, "flat");
-        gtk_widget_set_halign(open, GTK_ALIGN_FILL);
+        GtkWidget *popover = desk::context_menu();
+        const int pad = desk::metrics().padding;
+        GtkWidget *actions = desk::create({.kind=desk::Kind::Column,
+            .left=pad, .right=pad, .top=pad, .bottom=pad});
+        GtkWidget *open = desk::command("Open volume");
         g_object_set_data_full(G_OBJECT(open), "ifm-mounted-folder",
                                g_object_ref(folder), g_object_unref);
         g_signal_connect(open, "clicked", G_CALLBACK(+[](GtkButton *button, gpointer raw) {
@@ -1492,9 +1417,7 @@ void FileManagerWindow::install_mounted_place_context_menu(GtkWidget *row)
         }), self);
         gtk_box_append(GTK_BOX(actions), open);
 
-        GtkWidget *format = gtk_button_new_with_label("Format volume…");
-        gtk_widget_add_css_class(format, "flat");
-        gtk_widget_set_halign(format, GTK_ALIGN_FILL);
+        GtkWidget *format = desk::command("Format volume…");
         const bool allowed = volume_format_available(folder);
         gtk_widget_set_sensitive(format, allowed);
         if (!allowed)
@@ -1515,9 +1438,7 @@ void FileManagerWindow::install_mounted_place_context_menu(GtkWidget *row)
         gtk_popover_set_child(GTK_POPOVER(popover), actions);
         gtk_widget_set_parent(popover, row);
         g_object_set_data(G_OBJECT(row), "ifm-mounted-popover", popover);
-        GdkRectangle rectangle = {static_cast<int>(x), static_cast<int>(y), 1, 1};
-        gtk_popover_set_pointing_to(GTK_POPOVER(popover), &rectangle);
-        gtk_popover_popup(GTK_POPOVER(popover));
+        desk::popup(popover, row, x, y);
         gtk_gesture_set_state(GTK_GESTURE(click), GTK_EVENT_SEQUENCE_CLAIMED);
         g_object_unref(folder);
     })), this);
@@ -2143,9 +2064,9 @@ void FileManagerWindow::update_tab_buttons()
         gtk_box_remove(GTK_BOX(tab_strip_), child);
     }
     for (std::size_t index = 0; index < tabs_.size(); ++index) {
-        GtkWidget *group = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 0);
+        GtkWidget *group = desk::create({.kind=desk::Kind::Row, .spacing=0});
         gtk_widget_add_css_class(group, "ifm-tab-group");
-        GtkWidget *button = gtk_button_new();
+        GtkWidget *button = desk::create({.kind=desk::Kind::Button});
         gtk_widget_set_size_request(button, 84, 32);
         gtk_widget_set_hexpand(button, FALSE);
         gtk_widget_add_css_class(button, "ifm-tab-button");
@@ -2166,7 +2087,7 @@ void FileManagerWindow::update_tab_buttons()
             g_free(name);
             g_object_unref(file);
         }
-        GtkWidget *label = gtk_label_new(text.c_str());
+        GtkWidget *label = desk::create({.kind=desk::Kind::Label, .text=text.c_str()});
         gtk_label_set_max_width_chars(GTK_LABEL(label), 18);
         gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_MIDDLE);
         gtk_button_set_child(GTK_BUTTON(button), label);
@@ -2175,7 +2096,7 @@ void FileManagerWindow::update_tab_buttons()
         g_signal_connect(button, "clicked", G_CALLBACK(on_tab_clicked), this);
         install_tab_drag(button, tabs_[index].id);
         gtk_box_append(GTK_BOX(group), button);
-        GtkWidget *close = gtk_button_new_from_icon_name("window-close-symbolic");
+        GtkWidget *close = desk::create({.kind=desk::Kind::IconButton, .text="window-close-symbolic"});
         gtk_widget_set_tooltip_text(close, "Close tab (Ctrl+W)");
         gtk_widget_add_css_class(close, "flat");
         gtk_widget_add_css_class(close, "ifm-tab-close");
@@ -2373,11 +2294,11 @@ void FileManagerWindow::on_view_mode_toggled(GtkToggleButton *button, gpointer u
 
 GtkWidget *FileManagerWindow::make_inline_editor(GtkWidget *cell, GtkWidget *label)
 {
-    GtkWidget *stack = gtk_stack_new();
+    GtkWidget *stack = desk::create({.kind=desk::Kind::Stack});
     gtk_stack_set_transition_type(GTK_STACK(stack), GTK_STACK_TRANSITION_TYPE_NONE);
     gtk_widget_set_hexpand(stack, TRUE);
     gtk_stack_add_named(GTK_STACK(stack), label, "name");
-    GtkWidget *entry = gtk_entry_new();
+    GtkWidget *entry = desk::create({.kind=desk::Kind::Entry});
     gtk_widget_set_hexpand(entry, TRUE);
     gtk_widget_set_size_request(entry, 112, -1);
     gtk_stack_add_named(GTK_STACK(stack), entry, "edit");
@@ -2489,7 +2410,7 @@ void FileManagerWindow::on_factory_setup(GtkSignalListItemFactory *factory,
 
     const auto field = static_cast<DetailField>(encoded);
     if (field == DetailField::Name) {
-        GtkWidget *cell = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GtkWidget *cell = desk::create({.kind=desk::Kind::Row, .spacing=8});
         gtk_widget_add_css_class(cell, "ifm-detail-cell");
         gtk_widget_set_margin_start(cell, 8);
         gtk_widget_set_margin_end(cell, 6);
@@ -2501,7 +2422,7 @@ void FileManagerWindow::on_factory_setup(GtkSignalListItemFactory *factory,
         gtk_widget_set_size_request(icon, kDetailIconSize, -1);
         gtk_box_append(GTK_BOX(cell), icon);
 
-        GtkWidget *name = gtk_label_new("");
+        GtkWidget *name = desk::create({.kind=desk::Kind::Label, .text=""});
         gtk_label_set_xalign(GTK_LABEL(name), 0.0F);
         gtk_label_set_single_line_mode(GTK_LABEL(name), TRUE);
         gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
@@ -2516,7 +2437,7 @@ void FileManagerWindow::on_factory_setup(GtkSignalListItemFactory *factory,
         return;
     }
 
-    GtkWidget *label = gtk_label_new("");
+    GtkWidget *label = desk::create({.kind=desk::Kind::Label, .text=""});
     gtk_label_set_xalign(GTK_LABEL(label), field == DetailField::Size ? 1.0F : 0.0F);
     gtk_label_set_single_line_mode(GTK_LABEL(label), TRUE);
     gtk_label_set_ellipsize(GTK_LABEL(label), PANGO_ELLIPSIZE_END);
@@ -2640,7 +2561,7 @@ void FileManagerWindow::on_icon_factory_setup(GtkSignalListItemFactory *factory,
     const int tile_width = std::max(108, GPOINTER_TO_INT(
         g_object_get_data(G_OBJECT(factory), "ifm-tile-width")));
 
-    GtkWidget *tile = gtk_box_new(GTK_ORIENTATION_VERTICAL, 7);
+    GtkWidget *tile = desk::create({.kind=desk::Kind::Column, .spacing=7});
     gtk_widget_set_size_request(tile, tile_width, -1);
     gtk_widget_set_halign(tile, GTK_ALIGN_CENTER);
     gtk_widget_set_valign(tile, GTK_ALIGN_START);
@@ -2651,7 +2572,7 @@ void FileManagerWindow::on_icon_factory_setup(GtkSignalListItemFactory *factory,
     gtk_widget_set_halign(icon, GTK_ALIGN_CENTER);
     gtk_box_append(GTK_BOX(tile), icon);
 
-    GtkWidget *name = gtk_label_new("");
+    GtkWidget *name = desk::create({.kind=desk::Kind::Label, .text=""});
     gtk_label_set_xalign(GTK_LABEL(name), 0.5F);
     gtk_label_set_justify(GTK_LABEL(name), GTK_JUSTIFY_CENTER);
     gtk_label_set_wrap(GTK_LABEL(name), TRUE);
@@ -2676,7 +2597,7 @@ void FileManagerWindow::on_compact_factory_setup(GtkSignalListItemFactory *facto
 
     // Compact is a distinct dense-scan composition, not a scaled-down Visual tile:
     // the name sits beside a small icon so several readable columns can coexist.
-    GtkWidget *tile = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *tile = desk::create({.kind=desk::Kind::Row, .spacing=8});
     gtk_widget_set_size_request(tile, 196, -1);
     gtk_widget_set_halign(tile, GTK_ALIGN_FILL);
     gtk_widget_set_valign(tile, GTK_ALIGN_CENTER);
@@ -2688,7 +2609,7 @@ void FileManagerWindow::on_compact_factory_setup(GtkSignalListItemFactory *facto
     gtk_widget_set_halign(icon, GTK_ALIGN_START);
     gtk_box_append(GTK_BOX(tile), icon);
 
-    GtkWidget *name = gtk_label_new("");
+    GtkWidget *name = desk::create({.kind=desk::Kind::Label, .text=""});
     gtk_label_set_xalign(GTK_LABEL(name), 0.0F);
     gtk_label_set_single_line_mode(GTK_LABEL(name), TRUE);
     gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);

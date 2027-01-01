@@ -2,6 +2,7 @@
 #pragma once
 
 #include <gtk/gtk.h>
+#include "shared/visual.hpp"
 
 #include <vector>
 
@@ -22,13 +23,7 @@ public:
     InteractionController &operator=(const InteractionController &) = delete;
 
 private:
-    enum class ActionScope {
-        Always,
-        NoSelection,
-        SingleSelection,
-        MultiSelection,
-        AnySelection,
-    };
+    using ActionScope = gadtools::Scope;
 
     struct ProxyAction {
         GtkWidget *button{nullptr};
@@ -40,7 +35,7 @@ private:
     static void on_window_finalized(gpointer user_data, GObject *where_object_was);
     static void on_proxy_clicked(GtkButton *button, gpointer user_data);
     static void on_open_clicked(GtkButton *button, gpointer user_data);
-    static void on_template_chosen(GObject *source, GAsyncResult *result, gpointer window);
+    static void on_template_chosen(void *window, const char *path, const char *error);
     static void on_workspace_clicked(GtkButton *button, gpointer user_data);
     static void on_properties_clicked(GtkButton *button, gpointer user_data);
     static void on_edit_location_clicked(GtkButton *button, gpointer user_data);

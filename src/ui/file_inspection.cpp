@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "file_inspection.hpp"
+#include "shared/desktop.hpp"
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
 #include <gio/gio.h>
@@ -585,24 +586,17 @@ void begin(GtkWindow *dialog, InspectionKind kind, GFile *other = nullptr,
 
 GtkWindow *make_dialog(GtkWindow *parent, GFile *file, const char *title)
 {
-    GtkWidget *dialog = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(dialog), title);
-    gtk_window_set_transient_for(GTK_WINDOW(dialog), parent);
-    gtk_window_set_destroy_with_parent(GTK_WINDOW(dialog), TRUE);
-    gtk_window_set_modal(GTK_WINDOW(dialog), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(dialog), 600, 480);
+    GtkWidget *dialog = desk::window({nullptr, parent, title,
+        600, 480, true, true, true});
 
     auto *state = new DialogState;
     state->file = G_FILE(g_object_ref(file));
     g_object_set_data_full(G_OBJECT(dialog), "ifm-inspection-state", state,
                            [](gpointer data) { delete static_cast<DialogState *>(data); });
-    GtkWidget *root = gtk_box_new(GTK_ORIENTATION_VERTICAL, 10);
-    gtk_widget_set_margin_start(root, 14);
-    gtk_widget_set_margin_end(root, 14);
-    gtk_widget_set_margin_top(root, 14);
-    gtk_widget_set_margin_bottom(root, 14);
+    GtkWidget *root = desk::create({.kind=desk::Kind::Column, .spacing=10,
+        .left=14, .right=14, .top=14, .bottom=14});
     gtk_window_set_child(GTK_WINDOW(dialog), root);
-    GtkWidget *scroll = gtk_scrolled_window_new();
+    GtkWidget *scroll = desk::create({.kind=desk::Kind::Scroller});
     gtk_widget_set_vexpand(scroll, TRUE);
     gtk_scrolled_window_set_policy(GTK_SCROLLED_WINDOW(scroll),
                                    GTK_POLICY_AUTOMATIC, GTK_POLICY_AUTOMATIC);
@@ -612,9 +606,9 @@ GtkWindow *make_dialog(GtkWindow *parent, GFile *file, const char *title)
     gtk_text_view_set_wrap_mode(GTK_TEXT_VIEW(state->view), GTK_WRAP_WORD_CHAR);
     gtk_scrolled_window_set_child(GTK_SCROLLED_WINDOW(scroll), state->view);
     gtk_box_append(GTK_BOX(root), scroll);
-    GtkWidget *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    GtkWidget *buttons = desk::create({.kind=desk::Kind::Row, .spacing=8});
     gtk_box_append(GTK_BOX(root), buttons);
-    GtkWidget *copy = gtk_button_new_with_label("Copy details");
+    GtkWidget *copy = desk::create({.kind=desk::Kind::Button, .text="Copy details"});
     gtk_box_append(GTK_BOX(buttons), copy);
     g_signal_connect(copy, "clicked", G_CALLBACK((+[](GtkButton *, gpointer data) {
         auto *state = static_cast<DialogState *>(
@@ -629,7 +623,7 @@ GtkWindow *make_dialog(GtkWindow *parent, GFile *file, const char *title)
             gdk_clipboard_set_text(clipboard, text);
         g_free(text);
     })), dialog);
-    state->cancel = gtk_button_new_with_label("Cancel");
+    state->cancel = desk::create({.kind=desk::Kind::Button, .text="Cancel"});
     gtk_box_append(GTK_BOX(buttons), state->cancel);
     gtk_widget_set_sensitive(state->cancel, FALSE);
     g_signal_connect(state->cancel, "clicked", G_CALLBACK((+[](GtkButton *, gpointer data) {
@@ -638,7 +632,7 @@ GtkWindow *make_dialog(GtkWindow *parent, GFile *file, const char *title)
         if (state != nullptr && state->active != nullptr)
             g_cancellable_cancel(state->active);
     })), dialog);
-    GtkWidget *close = gtk_button_new_with_label("Close");
+    GtkWidget *close = desk::create({.kind=desk::Kind::Button, .text="Close"});
     gtk_widget_set_hexpand(close, TRUE);
     gtk_widget_set_halign(close, GTK_ALIGN_END);
     gtk_box_append(GTK_BOX(buttons), close);
@@ -655,33 +649,33 @@ void show_file_inspection(GtkWindow *parent, GFile *file, GFileInfo *known)
     auto *state = static_cast<DialogState *>(
         g_object_get_data(G_OBJECT(dialog), "ifm-inspection-state"));
     GtkWidget *buttons = gtk_widget_get_last_child(gtk_window_get_child(dialog));
-    state->details = gtk_button_new_with_label("Details");
+    state->details = desk::create({.kind=desk::Kind::Button, .text="Details"});
     gtk_box_prepend(GTK_BOX(buttons), state->details);
     g_signal_connect(state->details, "clicked", G_CALLBACK((+[](GtkButton *, gpointer data) {
         begin(GTK_WINDOW(data), InspectionKind::Details);
     })), dialog);
     if (g_file_info_get_file_type(known) == G_FILE_TYPE_DIRECTORY) {
-        state->folder = gtk_button_new_with_label("Calculate folder size");
+        state->folder = desk::create({.kind=desk::Kind::Button, .text="Calculate folder size"});
         gtk_box_prepend(GTK_BOX(buttons), state->folder);
         g_signal_connect(state->folder, "clicked", G_CALLBACK((+[](GtkButton *, gpointer data) {
             begin(GTK_WINDOW(data), InspectionKind::FolderSize);
         })), dialog);
     } else if (g_file_info_get_file_type(known) == G_FILE_TYPE_REGULAR) {
-        state->hash = gtk_button_new_with_label("SHA-256");
+        state->hash = desk::create({.kind=desk::Kind::Button, .text="SHA-256"});
         gtk_box_prepend(GTK_BOX(buttons), state->hash);
         g_signal_connect(state->hash, "clicked", G_CALLBACK((+[](GtkButton *, gpointer data) {
             begin(GTK_WINDOW(data), InspectionKind::Sha256);
         })), dialog);
         GtkWidget *root = gtk_window_get_child(dialog);
         GtkWidget *readout = gtk_widget_get_first_child(root);
-        GtkWidget *verify_row = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+        GtkWidget *verify_row = desk::create({.kind=desk::Kind::Row, .spacing=8});
         gtk_box_insert_child_after(GTK_BOX(root), verify_row, readout);
-        state->expected_hash = gtk_entry_new();
+        state->expected_hash = desk::create({.kind=desk::Kind::Entry});
         gtk_entry_set_placeholder_text(GTK_ENTRY(state->expected_hash),
             "SHA-256 or sha256sum line for this filename");
         gtk_widget_set_hexpand(state->expected_hash, TRUE);
         gtk_box_append(GTK_BOX(verify_row), state->expected_hash);
-        state->verify_hash = gtk_button_new_with_label("Verify SHA-256");
+        state->verify_hash = desk::create({.kind=desk::Kind::Button, .text="Verify SHA-256"});
         gtk_box_append(GTK_BOX(verify_row), state->verify_hash);
         g_signal_connect(state->verify_hash, "clicked", G_CALLBACK((+[](GtkButton *, gpointer data) {
             GtkWindow *dialog = GTK_WINDOW(data);
@@ -740,9 +734,7 @@ void open_terminal_in_directory(GtkWindow *parent, GFile *directory)
     if (parent == nullptr || directory == nullptr) return;
     char *path = g_file_get_path(directory);
     if (path == nullptr) {
-        GtkAlertDialog *alert = gtk_alert_dialog_new("Terminal requires a native folder");
-        gtk_alert_dialog_show(alert, parent);
-        g_object_unref(alert);
+        desk::message(parent, "Terminal requires a native folder", nullptr);
         return;
     }
     constexpr const char *programs[] = {
@@ -769,9 +761,7 @@ void open_terminal_in_directory(GtkWindow *parent, GFile *directory)
     }
     g_free(path);
     if (!launched) {
-        GtkAlertDialog *alert = gtk_alert_dialog_new("No supported terminal could be started");
-        gtk_alert_dialog_show(alert, parent);
-        g_object_unref(alert);
+        desk::message(parent, "No supported terminal could be started", nullptr);
     }
 }
 

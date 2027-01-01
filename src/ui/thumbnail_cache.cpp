@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "thumbnail_cache.hpp"
+#include "shared/desktop.hpp"
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
 
@@ -188,7 +189,7 @@ void ThumbnailCache::finished(GObject *, GAsyncResult *result, gpointer)
         g_clear_error(&error);
         return;
     }
-    GdkTexture *texture = pixels != nullptr ? gdk_texture_new_for_pixbuf(pixels) : nullptr;
+    GdkTexture *texture = desk::texture(pixels, job->pixel_size, job->pixel_size);
     if (pixels != nullptr) g_object_unref(pixels);
     g_clear_error(&error);
     if (texture != nullptr) {

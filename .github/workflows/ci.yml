@@ -112,6 +112,26 @@ jobs:
       - name: Build
         run: cmake --build build --parallel
 
+      - name: Exercise published desktop libraries in the hosted UI session
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Runner only. The application and both installers are independent
+          # of these artifacts. Never install or run package maintainer scripts.
+          staging=$(mktemp -d)
+          trap 'rm -rf "$staging"' EXIT
+          while read -r component digest url; do
+            curl --retry 3 --max-time 30 -fsSL "$url" -o "$staging/$component.deb"
+            echo "$digest  $staging/$component.deb" | sha256sum -c -
+            dpkg-deb -x "$staging/$component.deb" "$staging/root"
+            sudo install -Dm644 "$staging/root/System/Libraries/$component.so" "/System/Libraries/$component.so"
+          done <<'DESKTOP'
+          graphics 196fdd75b32dc9cb6f54666405cbecc1c4092663a088bbd5d27161fac44eba20 https://github.com/Infiltrator-Projects/Graphics/releases/download/v0.2.0/graphics_0.2.0_amd64.deb
+          gadtools ab27c0303d183706486442ef196ea6f3f430d447793bd9d8997ad0cf3b085f1b https://github.com/Infiltrator-Projects/GadTools/releases/download/v0.5.0/gadtools_0.5.0_amd64.deb
+          intuition deb510d0ba39eebdb750ada644083862c3340c160d0e809aeef4fe7dea962d59 https://github.com/Infiltrator-Projects/Intuition/releases/download/v0.5.0/intuition_0.5.0_amd64.deb
+          asl ba2a632828d86bec9454ea47baec4c628d897e753b89da7ee2ffff096e6ba998 https://github.com/Infiltrator-Projects/ASL/releases/download/v0.5.0/asl_0.5.0_amd64.deb
+          DESKTOP
+
       - name: Verify isolated native PGO workload
         shell: bash
         run: |

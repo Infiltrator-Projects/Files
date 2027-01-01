@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "file_manager_window.hpp"
+#include "shared/desktop.hpp"
 #include "presentation_store.hpp"
 #include "theme_controller.hpp"
 
@@ -116,24 +117,24 @@ void FileManagerWindow::append_bookmark(const std::string &uri, const std::strin
     GFile *file = g_file_new_for_uri(uri.c_str());
     char *label = g_file_get_basename(file);
     GtkWidget *row = gtk_list_box_row_new();
-    GtkWidget *content = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 6);
-    GtkWidget *symbol = gtk_image_new_from_icon_name("starred-symbolic");
+    GtkWidget *content = desk::create({.kind=desk::Kind::Row, .spacing=6});
+    GtkWidget *symbol = desk::create({.kind=desk::Kind::Icon, .text="starred-symbolic"});
     gtk_box_append(GTK_BOX(content), symbol);
-    GtkWidget *name = gtk_label_new(!custom_label.empty() ? custom_label.c_str() : (label != nullptr ? label : uri.c_str()));
+    GtkWidget *name = desk::create({.kind=desk::Kind::Label, .text=!custom_label.empty() ? custom_label.c_str() : (label != nullptr ? label : uri.c_str())});
     gtk_label_set_xalign(GTK_LABEL(name), 0.0F);
     gtk_label_set_ellipsize(GTK_LABEL(name), PANGO_ELLIPSIZE_END);
     gtk_label_set_max_width_chars(GTK_LABEL(name), 24);
     gtk_widget_set_tooltip_text(row, uri.c_str());
     gtk_widget_set_hexpand(name, TRUE);
     gtk_box_append(GTK_BOX(content), name);
-    GtkWidget *options = gtk_menu_button_new();
+    GtkWidget *options = desk::create({.kind=desk::Kind::MenuButton});
     gtk_menu_button_set_icon_name(GTK_MENU_BUTTON(options), "view-more-symbolic");
     gtk_widget_set_tooltip_text(options, "Bookmark options");
-    GtkWidget *popup = gtk_popover_new();
-    GtkWidget *items = gtk_box_new(GTK_ORIENTATION_VERTICAL, 0);
+    GtkWidget *popup = desk::create({.kind=desk::Kind::Popup});
+    GtkWidget *items = desk::create({.kind=desk::Kind::Column, .spacing=0});
     for (const char *verb : {"Open in new tab", "Open in new window",
                               "Rename label…", "Move up", "Move down", "Remove"}) {
-        GtkWidget *action = gtk_button_new_with_label(verb);
+        GtkWidget *action = desk::create({.kind=desk::Kind::Button, .text=verb});
         gtk_widget_add_css_class(action, "flat");
         g_object_set_data(G_OBJECT(action), "ifm-bookmark-row", row);
         g_signal_connect(action, "clicked", G_CALLBACK(on_bookmark_action), this);
@@ -369,33 +370,29 @@ void FileManagerWindow::show_bookmark_label_dialog(const std::string &uri)
     });
     if (found == bookmarks_.end()) return;
     auto *state = new BookmarkLabelDialog(native_window(), uri);
-    state->dialog = gtk_window_new();
-    gtk_window_set_title(GTK_WINDOW(state->dialog), "Rename Bookmark");
-    gtk_window_set_transient_for(GTK_WINDOW(state->dialog), native_window());
-    gtk_window_set_destroy_with_parent(GTK_WINDOW(state->dialog), TRUE);
-    gtk_window_set_modal(GTK_WINDOW(state->dialog), TRUE);
-    gtk_window_set_default_size(GTK_WINDOW(state->dialog), 420, -1);
+    state->dialog = desk::window({nullptr, native_window(), "Rename Bookmark",
+        420, -1, true, true, true});
     new ThemeController(GTK_WINDOW(state->dialog));
     g_object_set_data_full(G_OBJECT(state->dialog), "ifm-bookmark-label", state,
         +[](gpointer data) { delete static_cast<BookmarkLabelDialog *>(data); });
-    auto *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 12);
+    auto *box = desk::create({.kind=desk::Kind::Column, .spacing=12});
     for (auto setter : {gtk_widget_set_margin_top, gtk_widget_set_margin_bottom,
                        gtk_widget_set_margin_start, gtk_widget_set_margin_end}) setter(box, 18);
     gtk_window_set_child(GTK_WINDOW(state->dialog), box);
-    auto *explanation = gtk_label_new("Choose a sidebar label. Leave it empty to use the folder name.");
+    auto *explanation = desk::create({.kind=desk::Kind::Label, .text="Choose a sidebar label. Leave it empty to use the folder name."});
     gtk_label_set_wrap(GTK_LABEL(explanation), TRUE);
     gtk_box_append(GTK_BOX(box), explanation);
-    state->entry = gtk_entry_new();
+    state->entry = desk::create({.kind=desk::Kind::Entry});
     gtk_entry_set_max_length(GTK_ENTRY(state->entry), 128);
     gtk_editable_set_text(GTK_EDITABLE(state->entry), found->label.c_str());
     gtk_box_append(GTK_BOX(box), state->entry);
-    state->message = gtk_label_new("");
+    state->message = desk::create({.kind=desk::Kind::Label, .text=""});
     gtk_label_set_wrap(GTK_LABEL(state->message), TRUE);
     gtk_box_append(GTK_BOX(box), state->message);
-    auto *buttons = gtk_box_new(GTK_ORIENTATION_HORIZONTAL, 8);
+    auto *buttons = desk::create({.kind=desk::Kind::Row, .spacing=8});
     gtk_widget_set_halign(buttons, GTK_ALIGN_END);
-    auto *cancel = gtk_button_new_with_label("Cancel");
-    auto *save = gtk_button_new_with_label("Save Label");
+    auto *cancel = desk::create({.kind=desk::Kind::Button, .text="Cancel"});
+    auto *save = desk::create({.kind=desk::Kind::Button, .text="Save Label"});
     gtk_box_append(GTK_BOX(buttons), cancel); gtk_box_append(GTK_BOX(buttons), save);
     gtk_box_append(GTK_BOX(box), buttons);
     g_signal_connect_object(cancel, "clicked", G_CALLBACK(gtk_window_destroy), state->dialog, G_CONNECT_SWAPPED);

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "batch_item_operation_controller.hpp"
+#include "shared/desktop.hpp"
 
 #include <filesystem>
 #include <memory>
@@ -44,19 +45,16 @@ BatchItemOperationController::BatchItemOperationController(
 
     GtkWidget *titlebar = gtk_window_get_titlebar(window_);
     if (GTK_IS_HEADER_BAR(titlebar)) {
-        menu_button_ = gtk_menu_button_new();
-        gtk_menu_button_set_child(GTK_MENU_BUTTON(menu_button_), gtk_label_new("Selected"));
+        menu_button_ = desk::create({.kind=desk::Kind::MenuButton});
+        gtk_menu_button_set_child(GTK_MENU_BUTTON(menu_button_), desk::create({.kind=desk::Kind::Label, .text="Selected"}));
         gtk_widget_set_tooltip_text(menu_button_, "Actions for multiple selected items");
 
-        popover_ = gtk_popover_new();
-        GtkWidget *box = gtk_box_new(GTK_ORIENTATION_VERTICAL, 2);
-        gtk_widget_set_margin_start(box, 8);
-        gtk_widget_set_margin_end(box, 8);
-        gtk_widget_set_margin_top(box, 8);
-        gtk_widget_set_margin_bottom(box, 8);
+        popover_ = desk::create({.kind=desk::Kind::Popup});
+        GtkWidget *box = desk::create({.kind=desk::Kind::Column, .spacing=2,
+            .left=8, .right=8, .top=8, .bottom=8});
 
-        copy_button_ = gtk_button_new_with_label("Copy selected to…");
-        move_button_ = gtk_button_new_with_label("Move selected to…");
+        copy_button_ = desk::create({.kind=desk::Kind::Button, .text="Copy selected to…"});
+        move_button_ = desk::create({.kind=desk::Kind::Button, .text="Move selected to…"});
         for (GtkWidget *button : {copy_button_, move_button_}) {
             gtk_widget_add_css_class(button, "flat");
             gtk_widget_set_halign(button, GTK_ALIGN_FILL);
@@ -168,78 +166,29 @@ void BatchItemOperationController::choose_destination(const BatchTransferKind ki
     chooser_sources_ = std::move(sources);
     update_action_state();
 
-    GtkFileDialog *dialog = gtk_file_dialog_new();
-    gtk_file_dialog_set_title(dialog, kind == BatchTransferKind::Copy
-                                         ? "Copy selected items to"
-                                         : "Move selected items to");
-    if (GFile *current = gtk_directory_list_get_file(directory_list_); current != nullptr) {
-        gtk_file_dialog_set_initial_folder(dialog, current);
-    }
-
-    g_object_ref(window_);
-    gtk_file_dialog_select_folder(dialog,
-                                  window_,
-                                  nullptr,
-                                  &BatchItemOperationController::on_destination_chosen,
-                                  this);
-    g_object_unref(dialog);
+    desk::request(window_, ASL_FOLDER, kind == BatchTransferKind::Copy
+        ? "Copy selected items to" : "Move selected items to",
+        gtk_directory_list_get_file(directory_list_),
+        &BatchItemOperationController::on_destination_chosen, this);
 }
 
-void BatchItemOperationController::on_destination_chosen(GObject *source_object,
-                                                         GAsyncResult *result,
-                                                         gpointer user_data)
+void BatchItemOperationController::on_destination_chosen(void *data, const char *path,
+                                                              const char *error)
 {
-    auto *self = static_cast<BatchItemOperationController *>(user_data);
-    GtkWindow *held_window = self->window_;
-
-    GError *error = nullptr;
-    GFile *folder = gtk_file_dialog_select_folder_finish(GTK_FILE_DIALOG(source_object), result, &error);
-    if (!self->mutation_guard_.alive()) {
-        g_clear_error(&error);
-        g_clear_object(&folder);
-        g_object_unref(held_window);
-        return;
-    }
+    auto *self = static_cast<BatchItemOperationController *>(data);
+    if (!self->mutation_guard_.alive()) return;
     self->chooser_busy_ = false;
-
-    if (error != nullptr) {
-        if (!g_error_matches(error, G_IO_ERROR, G_IO_ERROR_CANCELLED)) {
-            self->show_alert("Choose destination", error->message);
-        }
-        g_error_free(error);
+    if (path == nullptr || error != nullptr) {
+        if (error != nullptr) self->show_alert("Choose destination", error);
         self->chooser_sources_.clear();
         self->update_action_state();
-        g_object_unref(held_window);
-        return;
-    }
-    if (folder == nullptr || !g_file_is_native(folder)) {
-        if (folder != nullptr) {
-            g_object_unref(folder);
-        }
-        self->show_alert("Choose destination", "Batch copy and move currently require a local destination.");
-        self->chooser_sources_.clear();
-        self->update_action_state();
-        g_object_unref(held_window);
         return;
     }
 
-    char *destination_path = g_file_get_path(folder);
-    g_object_unref(folder);
-    if (destination_path == nullptr) {
-        self->show_alert("Choose destination", "The destination folder could not be resolved.");
-        self->chooser_sources_.clear();
-        self->update_action_state();
-        g_object_unref(held_window);
-        return;
-    }
-
-    std::vector<std::string> sources = std::move(self->chooser_sources_);
+    auto sources = std::move(self->chooser_sources_);
     self->chooser_sources_.clear();
-    const std::string destination_parent = destination_path;
-    g_free(destination_path);
-
+    const std::string destination_parent(path);
     self->start_operation(self->chooser_kind_, sources, destination_parent, BatchConflictPolicy::Fail);
-    g_object_unref(held_window);
 }
 
 void BatchItemOperationController::prompt_conflict(
@@ -258,33 +207,21 @@ void BatchItemOperationController::prompt_conflict(
     pending_destination_parent_ = destination_parent;
     update_action_state();
 
-    GtkAlertDialog *dialog = gtk_alert_dialog_new("Some selected items already exist there");
     const std::string explanation = detail +
         " Choose one policy for conflicting items in this batch. Non-conflicting items keep their original names.";
-    gtk_alert_dialog_set_detail(dialog, explanation.c_str());
     const char *buttons[] = {"Cancel", "Skip Conflicts", "Keep Both", "Replace Conflicts", nullptr};
-    gtk_alert_dialog_set_buttons(dialog, buttons);
-    gtk_alert_dialog_set_cancel_button(dialog, 0);
-    gtk_alert_dialog_set_default_button(dialog, 2);
-
     g_object_ref(window_);
-    gtk_alert_dialog_choose(dialog,
-                            window_,
-                            nullptr,
-                            &BatchItemOperationController::on_conflict_chosen,
-                            this);
-    g_object_unref(dialog);
+    desk::choose(window_, "Some selected items already exist there",
+                 explanation.c_str(), buttons, 2, 0,
+                 &BatchItemOperationController::on_conflict_chosen, this);
 }
 
-void BatchItemOperationController::on_conflict_chosen(GObject *source_object,
-                                                      GAsyncResult *result,
-                                                      gpointer user_data)
+void BatchItemOperationController::on_conflict_chosen(int choice, void *raw_error, void *user_data)
 {
     auto *self = static_cast<BatchItemOperationController *>(user_data);
     GtkWindow *held_window = self->window_;
 
-    GError *error = nullptr;
-    const int choice = gtk_alert_dialog_choose_finish(GTK_ALERT_DIALOG(source_object), result, &error);
+    auto *error = static_cast<GError *>(raw_error);
     if (!self->mutation_guard_.alive()) {
         g_clear_error(&error);
         g_object_unref(held_window);
@@ -525,10 +462,7 @@ void BatchItemOperationController::show_alert(const char *title, const std::stri
     if (window_ == nullptr) {
         return;
     }
-    GtkAlertDialog *alert = gtk_alert_dialog_new("%s", title);
-    gtk_alert_dialog_set_detail(alert, detail.c_str());
-    gtk_alert_dialog_show(alert, window_);
-    g_object_unref(alert);
+    desk::message(window_, title, detail.c_str());
 }
 
 } // namespace infiltrator::files
