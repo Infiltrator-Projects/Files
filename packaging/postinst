@@ -4,8 +4,8 @@ set -e
 
 case "${1:-}" in
     configure)
-        /System/Commands/files-ensure-fonts
-        worker=/System/Commands/files-trash-move
+        "/System/Commands/Files/Ensure Fonts"
+        worker="/System/Commands/Files/Move to Trash"
         if getent group sudo >/dev/null; then
             chown root:sudo "$worker"
             chmod 0750 "$worker"

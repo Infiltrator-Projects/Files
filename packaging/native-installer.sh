@@ -205,19 +205,19 @@ deb=${packages[0]}
 
 inspect="$work/package"
 dpkg-deb -x "$deb" "$inspect"
-test -x "$inspect/Programs/files"
+test -x "$inspect/Programs/Files"
 test ! -e "$inspect/usr/bin/files"
 test -f "$inspect/usr/share/applications/files.desktop"
-grep -Fxq 'Exec=/Programs/files %U' "$inspect/usr/share/applications/files.desktop"
+grep -Fxq 'Exec=/Programs/Files %U' "$inspect/usr/share/applications/files.desktop"
 grep -Fxq 'MimeType=inode/directory;' "$inspect/usr/share/applications/files.desktop"
-test -f "$inspect/System/Resources/Documentation/Files-BUILD-INFO"
-test -x "$inspect/System/Commands/files-ensure-fonts"
+test -f "$inspect/System/Installation/Records/files.buildinfo"
+test -x "$inspect/System/Commands/Files/Ensure Fonts"
 test ! -e "$inspect/usr/lib/files"
 test ! -e "$inspect/usr/share/doc/files"
-grep -Fxq 'Profile: aggressive' "$inspect/System/Resources/Documentation/Files-BUILD-INFO"
-grep -Fxq 'PGO: trained two-pass profile' "$inspect/System/Resources/Documentation/Files-BUILD-INFO"
-grep -Fq -- '-O3' "$inspect/System/Resources/Documentation/Files-BUILD-INFO"
-grep -Fq -- '-march=native' "$inspect/System/Resources/Documentation/Files-BUILD-INFO"
+grep -Fxq 'Profile: aggressive' "$inspect/System/Installation/Records/files.buildinfo"
+grep -Fxq 'PGO: trained two-pass profile' "$inspect/System/Installation/Records/files.buildinfo"
+grep -Fq -- '-O3' "$inspect/System/Installation/Records/files.buildinfo"
+grep -Fq -- '-march=native' "$inspect/System/Installation/Records/files.buildinfo"
 
 if ((build_only)); then
     mkdir -p -- "$output_dir"
@@ -234,14 +234,14 @@ printf 'Installing Files %s into /Programs...\n' "$native_version"
 run_root /usr/bin/apt-get -o DPkg::Lock::Timeout=300 install -y --reinstall "$deb"
 
 [[ "$(dpkg-query -W -f='${Version}' files)" == "$native_version" ]]
-test -x /Programs/files
+test -x /Programs/Files
 test ! -e /usr/bin/files
-grep -Fxq 'Exec=/Programs/files %U' /usr/share/applications/files.desktop
+grep -Fxq 'Exec=/Programs/Files %U' /usr/share/applications/files.desktop
 grep -Fxq 'MimeType=inode/directory;' /usr/share/applications/files.desktop
-grep -Fxq 'Profile: aggressive' /System/Resources/Documentation/Files-BUILD-INFO
-grep -Fxq 'PGO: trained two-pass profile' /System/Resources/Documentation/Files-BUILD-INFO
+grep -Fxq 'Profile: aggressive' /System/Installation/Records/files.buildinfo
+grep -Fxq 'PGO: trained two-pass profile' /System/Installation/Records/files.buildinfo
 
-printf 'Files %s native installation complete: /Programs/files\n' "$native_version"
+printf 'Files %s native installation complete: /Programs/Files\n' "$native_version"
 exit 0
 
 __FILES_PAYLOAD_BELOW__

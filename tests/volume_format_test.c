@@ -44,6 +44,8 @@ int main(int argc,char **argv)
 {
     REQUIRE(argc==4);
     REQUIRE(module_name_valid("any-provider.so"));
+    REQUIRE(module_name_valid("XFS 5.so"));
+    REQUIRE(module_name_valid("HFS+.so"));
     REQUIRE(!module_name_valid("../any-provider.so"));
     exercise_formatter(argv[1],"ntfs","custom");
     exercise_formatter(argv[2],"custom","ntfs");

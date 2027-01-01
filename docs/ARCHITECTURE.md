@@ -444,9 +444,9 @@ Files pins Libraries/Common 1.19.66 and packages the small `InfiltratrEnsureExte
 
 ## Formatting through independent filesystem modules
 
-**Format volume** resolves the selected mounted partition, including internal and removable media, and shows its device path, volume name and current on-disk filesystem. Files discovers installed hosted Common V2 providers under `/System/Filesystems` and lists those offering `VOLUME_FORMAT`. When the detected format has one matching provider, it is selected initially. The user may select any listed format. The module defines its numeric format variant, which Files passes through unchanged. Only a selected volume root is eligible; the active root filesystem is excluded.
+**Format volume** resolves the selected mounted partition, including internal and removable media, and shows its device path, volume name and current on-disk filesystem. Files discovers installed hosted Common V2 providers under `/System/Libraries/Filesystems` and lists those offering `VOLUME_FORMAT`. When the detected format has one matching provider, it is selected initially. The user may select any listed format. The module defines its numeric format variant, which Files passes through unchanged. Only a selected volume root is eligible; the active root filesystem is excluded.
 
-After explicit `FORMAT` confirmation, Files unmounts the volume through GIO and invokes `/System/Commands/files-volume-format` via `pkexec`. The host checks the selected root-owned module's format identity and Common V2 capability again, then opens the exact partition exclusively. Both its device number and the disk sequence captured before unmounting must match, preventing a replacement disk from inheriting a pending request. The selected `.so` owns the format operation and read-only probe of the resulting filesystem. The host supplies partition-relative I/O and a durable flush. It leaves the partition unmounted after any failure that may have modified filesystem metadata.
+After explicit `FORMAT` confirmation, Files unmounts the volume through GIO and invokes `/System/Commands/Files/Format Volume` via `pkexec`. The host checks the selected root-owned module's format identity and Common V2 capability again, then opens the exact partition exclusively. Both its device number and the disk sequence captured before unmounting must match, preventing a replacement disk from inheriting a pending request. The selected `.so` owns the format operation and read-only probe of the resulting filesystem. The host supplies partition-relative I/O and a durable flush. It leaves the partition unmounted after any failure that may have modified filesystem metadata.
 
 ## Desktop components in 0.2.1
 
@@ -475,7 +475,7 @@ point names with project C++ data types.
 
 The image host uses the Image v1 header from Libraries at `6c8afb0a` and the
 identical surface definition already in pinned Common. It discovers modules in
-`/System/Resources/DataTypes/Images` once per process, validates the interface
+`/System/Libraries/Images` once per process, validates the interface
 and checks the contents of each candidate with the plugin's probe. It recognises
 extensions advertised by installed plugins even when the desktop has no image
 type for them. A thumbnail uses the plugin's thumbnail operation when available

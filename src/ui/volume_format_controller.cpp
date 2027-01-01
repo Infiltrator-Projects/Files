@@ -24,7 +24,7 @@
 
 namespace infiltrator::files {
 namespace {
-constexpr const char *kWorker = "/System/Commands/files-volume-format";
+constexpr const char *kWorker = "/System/Commands/Files/Format Volume";
 struct Target {
     GMount *mount{nullptr};
     GVolume *volume{nullptr};

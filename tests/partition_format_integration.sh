@@ -14,8 +14,8 @@ cleanup() {
     if (( owns_mount )); then umount "$mnt" || true; fi
     if [[ -n $loop ]]; then losetup -d "$loop" || true; fi
     if (( owns_system )); then
-        rm -f /System/Filesystems/NTFS.so
-        rmdir /System/Filesystems /System 2>/dev/null || true
+        rm -f /System/Libraries/Filesystems/NTFS.so
+        rmdir /System/Libraries/Filesystems /System 2>/dev/null || true
     fi
 }
 trap cleanup EXIT
@@ -23,8 +23,8 @@ trap cleanup EXIT
    ! -e $disk && ! -L $disk && ! -e $mnt && ! -L $mnt ]]
 mkdir /System
 owns_system=1
-mkdir -p /System/Filesystems "$mnt"
-install -m 0644 "$provider" /System/Filesystems/NTFS.so
+mkdir -p /System/Libraries/Filesystems "$mnt"
+install -m 0644 "$provider" /System/Libraries/Filesystems/NTFS.so
 truncate -s 160M "$disk"
 printf 'label: gpt\nstart=2048, type=L\n' | sfdisk "$disk" >/dev/null
 loop=$(losetup --find --show --partscan "$disk")

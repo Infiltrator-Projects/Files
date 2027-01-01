@@ -58,7 +58,7 @@ Product-level acceptance is defined in [`docs/PRODUCT-QUALITY.md`](docs/PRODUCT-
 
 ## Current implementation
 
-Files 0.1.86 retries Move to Trash without a password dialog when a local folder such as `/` blocks removal of a readable regular file. Files first uses the desktop Trash. If that returns permission denied, Files reserves a record in the user's own Trash, asks the installed `/System/Commands/files-trash-move` to rename the held file without replacement, and checks the result. The same operation handles each item in a selection.
+Files 0.1.86 retries Move to Trash without a password dialog when a local folder such as `/` blocks removal of a readable regular file. Files first uses the desktop Trash. If that returns permission denied, Files reserves a record in the user's own Trash, asks the installed `/System/Commands/Files/Move to Trash` to rename the held file without replacement, and checks the result. The same operation handles each item in a selection.
 
 On Mint, package configuration makes the helper executable by root and the existing `sudo` group and sets the Linux `CAP_DAC_OVERRIDE` file capability on that helper only. Programs running with this group can also invoke the helper. It accepts open descriptors for one regular file, its directory, a private Trash directory and its metadata record. It has no shell, permanent delete or arbitrary destination operation. No process stays running. This requires a filesystem that honours file capabilities, a source directory without group or other write access, and space in the same filesystem's home Trash. Existing restore permissions, other volumes, directories and links retain their desktop behaviour.
 
@@ -140,7 +140,7 @@ It currently provides:
 - a read-only Properties surface for selected-item metadata;
 - system clipboard file-reference Copy/Cut/Paste (`Ctrl+C`/`Ctrl+X`/`Ctrl+V`) using the same batch transfer engine and collision decisions;
 - journalled drag-and-drop of local file selections onto native folders/sidebar destinations, with copy as the default and explicit Shift+drag to negotiate an in-process move through the same batch engine; external/ambiguous drops never request Files-owned source deletion;
-- Thumbnails and Quick Look use the same Image v1 plugins as Image Viewer. Files discovers them in `/System/Resources/DataTypes/Images` when it first needs them. Four thumbnail workers drain the queue across view modes. Local thumbnail input is limited to 32 MiB, remote thumbnails and Quick Look to 8 MiB. Files keeps the file icon if no installed plugin can decode a picture.
+- Thumbnails and Quick Look use the same Image v1 plugins as Image Viewer. Files discovers them in `/System/Libraries/Images` when it first needs them. Four thumbnail workers drain the queue across view modes. Local thumbnail input is limited to 32 MiB, remote thumbnails and Quick Look to 8 MiB. Files keeps the file icon if no installed plugin can decode a picture.
 - deterministic single-item **Copy to…** and **Move to…**, using a native folder picker for the destination;
 - isolated multi-item **Copy selected to…** and **Move selected to…** actions rather than expanding the proven single-item controller into a second state machine;
 - full-batch collision preflight before mutation when no batch conflict policy has yet been chosen, so a detected destination conflict does not allow earlier non-conflicting items to be silently transferred first;

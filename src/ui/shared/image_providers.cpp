@@ -28,7 +28,7 @@ struct Providers {
     {
         namespace fs = std::filesystem;
         // Exactly the same directory and Image v1 entry point as Image Viewer.
-        constexpr auto directory = "/System/Resources/DataTypes/Images";
+        constexpr auto directory = "/System/Libraries/Images";
         std::error_code error;
         std::vector<fs::path> paths;
         for (fs::directory_iterator it(directory, error), end;

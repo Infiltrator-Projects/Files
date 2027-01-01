@@ -135,9 +135,13 @@ static int module_directory(void)
 {
     int system=open("/System",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC);
     if(system<0) return -1;
-    int dir=trusted(system,1) ?
-        openat(system,"Filesystems",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC) : -1;
+    int libraries=trusted(system,1) ?
+        openat(system,"Libraries",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC) : -1;
     close(system);
+    if(libraries<0) return -1;
+    int dir=trusted(libraries,1) ?
+        openat(libraries,"Filesystems",O_RDONLY|O_DIRECTORY|O_NOFOLLOW|O_CLOEXEC) : -1;
+    close(libraries);
     if(dir>=0 && !trusted(dir,1)) {close(dir);return -1;}
     return dir;
 }
@@ -146,7 +150,7 @@ static int module_name_valid(const char *name)
 {
     const size_t n=strnlen(name,NAME_MAX+1u);
     return n>3u && n<=NAME_MAX && name[0]!='.' && strcmp(name+n-3u,".so")==0 &&
-           strspn(name,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-")==n;
+           strspn(name,"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._- +")==n;
 }
 
 static int hosted_elf(int fd)
@@ -334,7 +338,7 @@ int main(int argc,char **argv)
 
     if(argc==2 && strcmp(argv[1],"--help")==0) {
         puts("Usage: files-volume-format --list-formats | --list-format-choices\n"
-             "       pkexec /System/Commands/files-volume-format "
+             "       pkexec \"/System/Commands/Files/Format Volume\" "
              "--format FORMAT_ID MODULE.so VARIANT /dev/PARTITION MAJOR MINOR DISK_SEQUENCE [LABEL [FLAGS]]");
         return 0;
     }

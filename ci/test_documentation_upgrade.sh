@@ -19,6 +19,6 @@ docs="$system/System/Resources/Documentation"
 test ! -e "$docs/Files"
 test "$(cat "$docs/Personal.pdf")" = 'personal document'
 test -s "$docs/Files-BUILD-INFO"
-owner=$(dpkg-query --admindir "$system/var/lib/dpkg" --search /System/Resources/Documentation/Files-BUILD-INFO)
-test "$owner" = 'files: /System/Resources/Documentation/Files-BUILD-INFO'
+owner=$(dpkg-query --admindir "$system/var/lib/dpkg" --search /System/Installation/Records/files.buildinfo)
+test "$owner" = 'files: /System/Installation/Records/files.buildinfo'
 echo 'Files flat build record upgrade and old folder removal passed'

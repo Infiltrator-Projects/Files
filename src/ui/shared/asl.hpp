@@ -3,7 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 
-inline constexpr char ASL_PATH[]="/System/Libraries/asl.so";
+inline constexpr char ASL_PATH[]="/System/Libraries/Interface/ASL.so";
 inline constexpr char ASL_SYMBOL[]="AslRequest";
 
 enum { ASL_OPEN = 1, ASL_SAVE_AS, ASL_FOLDER, ASL_OPEN_OR_FOLDER };

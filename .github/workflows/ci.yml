@@ -124,12 +124,16 @@ jobs:
             curl --retry 3 --max-time 30 -fsSL "$url" -o "$staging/$component.deb"
             echo "$digest  $staging/$component.deb" | sha256sum -c -
             dpkg-deb -x "$staging/$component.deb" "$staging/root"
-            sudo install -Dm644 "$staging/root/System/Libraries/$component.so" "/System/Libraries/$component.so"
+            case "$component" in
+              graphics) name=Graphics ;; gadtools) name=GadTools ;;
+              intuition) name=Intuition ;; asl) name=ASL ;; *) exit 1 ;;
+            esac
+            sudo install -Dm644 "$staging/root/System/Libraries/Interface/$name.so" "/System/Libraries/Interface/$name.so"
           done <<'DESKTOP'
-          graphics 196fdd75b32dc9cb6f54666405cbecc1c4092663a088bbd5d27161fac44eba20 https://github.com/Infiltrator-Projects/Graphics/releases/download/v0.2.0/graphics_0.2.0_amd64.deb
-          gadtools ab27c0303d183706486442ef196ea6f3f430d447793bd9d8997ad0cf3b085f1b https://github.com/Infiltrator-Projects/GadTools/releases/download/v0.5.0/gadtools_0.5.0_amd64.deb
-          intuition deb510d0ba39eebdb750ada644083862c3340c160d0e809aeef4fe7dea962d59 https://github.com/Infiltrator-Projects/Intuition/releases/download/v0.5.0/intuition_0.5.0_amd64.deb
-          asl ba2a632828d86bec9454ea47baec4c628d897e753b89da7ee2ffff096e6ba998 https://github.com/Infiltrator-Projects/ASL/releases/download/v0.5.0/asl_0.5.0_amd64.deb
+          graphics fafc53abbe7d6e4ce278006f4fcd80683cc6d98206a2eacc520752733741e61b https://github.com/Infiltrator-Projects/Graphics/releases/download/v0.2.1/graphics_0.2.1_amd64.deb
+          gadtools e97d12b8aa4cfcdb80e4e6b705fcfa76cc11a7e6e2a40703bac10e4477de5947 https://github.com/Infiltrator-Projects/GadTools/releases/download/v0.5.1/gadtools_0.5.1_amd64.deb
+          intuition 66c59086c768fa4777afec158af0d3f224d9513f9defbfd3c28f216c61028960 https://github.com/Infiltrator-Projects/Intuition/releases/download/v0.5.1/intuition_0.5.1_amd64.deb
+          asl 6ce7d1ba492c2b96925d84e4365c426c0c162547a6334ab3b32fa25766e95b21 https://github.com/Infiltrator-Projects/ASL/releases/download/v0.5.1/asl_0.5.1_amd64.deb
           DESKTOP
           # The hosted session uses real Image v1 decoders, as on InfiltratorOS.
           while read -r digest url; do
@@ -137,10 +141,10 @@ jobs:
             echo "$digest  $staging/image.deb" | sha256sum -c -
             dpkg-deb -x "$staging/image.deb" "$staging/images"
           done <<'IMAGES'
-          791e75e82d47d31aa97f3d28efd31de34ccea51e4183c698d2a0746e8e2c332f https://github.com/Infiltrator-Projects/Image-PNG/releases/download/v0.2.3/image-png_0.2.3_amd64.deb
-          91e851c5b445b6bb2e3f151c2e0be6537f5dab387ebeef19a0d35d221d958579 https://github.com/Infiltrator-Projects/Image-JPEG/releases/download/v0.2.3/image-jpeg_0.2.3_amd64.deb
+          c9efeb71651b6ca7afaf9d3c85661dffaf480c1b4efc5765dcbcbc92e3b9d402 https://github.com/Infiltrator-Projects/Image-PNG/releases/download/v0.2.4/image-png_0.2.4_amd64.deb
+          2a33d7f18c8ec6f2bc671962dec4021e743b510a4e74957ee3260cc375fbac74 https://github.com/Infiltrator-Projects/Image-JPEG/releases/download/v0.2.4/image-jpeg_0.2.4_amd64.deb
           IMAGES
-          directory=/System/Resources/DataTypes/Images
+          directory=/System/Libraries/Images
           sudo install -d "$directory"
           sudo install -m644 "$staging/images$directory/"*.so "$directory/"
 
@@ -204,20 +208,20 @@ jobs:
           dpkg-deb -x "$deb" "$tmp/root"
           dpkg-deb -e "$deb" "$tmp/control"
           test -x "$tmp/control/postinst"
-          grep -Fq '/System/Commands/files-ensure-fonts' "$tmp/control/postinst"
-          test -x "$tmp/root/System/Commands/files-ensure-fonts"
+          grep -Fq '/System/Commands/Files/Ensure Fonts' "$tmp/control/postinst"
+          test -x "$tmp/root/System/Commands/Files/Ensure Fonts"
           test ! -e "$tmp/root/usr/lib/files"
           test ! -e "$tmp/root/usr/share/doc/files"
           grep -Eq '(^|, )ca-certificates(,|$)' <<<"$dependencies"
           grep -Eq '(^|, )fontconfig(,|$)' <<<"$dependencies"
           grep -Fq 'curl | wget' <<<"$dependencies"
-          test -x "$tmp/root/Programs/files"
+          test -x "$tmp/root/Programs/Files"
           test ! -e "$tmp/root/usr/bin/files"
           test -f "$tmp/root/usr/share/applications/files.desktop"
-          grep -Fxq 'Exec=/Programs/files %U' "$tmp/root/usr/share/applications/files.desktop"
+          grep -Fxq 'Exec=/Programs/Files %U' "$tmp/root/usr/share/applications/files.desktop"
           grep -Fxq 'MimeType=inode/directory;' "$tmp/root/usr/share/applications/files.desktop"
-          test -f "$tmp/root/System/Resources/Documentation/Files-BUILD-INFO"
-          grep -Fxq 'Profile: release' "$tmp/root/System/Resources/Documentation/Files-BUILD-INFO"
+          test -f "$tmp/root/System/Installation/Records/files.buildinfo"
+          grep -Fxq 'Profile: release' "$tmp/root/System/Installation/Records/files.buildinfo"
           test ! -d "$tmp/root/System/Resources/Documentation/Files"
           sudo sh ci/test_documentation_upgrade.sh "$deb"
 
@@ -245,13 +249,13 @@ jobs:
           # Regression for real Mint OS-reset bug: dpkg still records the same
           # package while /Programs and /System were wiped. A normal install
           # reports "already the newest version" and restores nothing.
-          sudo rm -f -- /Programs/files /System/Resources/Documentation/Files-BUILD-INFO
+          sudo rm -f -- /Programs/Files /System/Installation/Records/files.buildinfo
           test "$(dpkg-query -W -f='${Version}' files)" = "$VERSION"
-          test ! -e /Programs/files
-          test ! -e /System/Resources/Documentation/Files-BUILD-INFO
+          test ! -e /Programs/Files
+          test ! -e /System/Installation/Records/files.buildinfo
           sudo apt-get -o DPkg::Lock::Timeout=300 install -y --reinstall "./dist/files_${VERSION}_amd64.deb"
-          test -x /Programs/files
-          test -f /System/Resources/Documentation/Files-BUILD-INFO
+          test -x /Programs/Files
+          test -f /System/Installation/Records/files.buildinfo
           # Native installer must likewise force dpkg to restore its own
           # identical +native1 payload, not silently accept the APT no-op.
           grep -Fq 'install -y --reinstall "$deb"' packaging/native-installer.sh
@@ -270,18 +274,18 @@ jobs:
 
           test "$(dpkg-query -W -f='${Version}' files)" = "${VERSION}+native1"
           dpkg --compare-versions "${VERSION}+native1" gt "$VERSION"
-          test -x /Programs/files
+          test -x /Programs/Files
           test ! -e /usr/bin/files
           test ! -e /System/Programs
-          grep -Fxq 'Exec=/Programs/files %U' /usr/share/applications/files.desktop
+          grep -Fxq 'Exec=/Programs/Files %U' /usr/share/applications/files.desktop
           grep -Fxq 'MimeType=inode/directory;' /usr/share/applications/files.desktop
-          grep -Fxq 'Profile: aggressive' /System/Resources/Documentation/Files-BUILD-INFO
-          grep -Fxq 'PGO: trained two-pass profile' /System/Resources/Documentation/Files-BUILD-INFO
-          grep -Fq -- '-O3' /System/Resources/Documentation/Files-BUILD-INFO
-          grep -Fq -- '-march=native' /System/Resources/Documentation/Files-BUILD-INFO
-          grep -Fq -- '-fno-semantic-interposition' /System/Resources/Documentation/Files-BUILD-INFO
-          grep -Fq -- '-fno-plt' /System/Resources/Documentation/Files-BUILD-INFO
-          grep -Fq -- '-fprofile-partial-training' /System/Resources/Documentation/Files-BUILD-INFO
+          grep -Fxq 'Profile: aggressive' /System/Installation/Records/files.buildinfo
+          grep -Fxq 'PGO: trained two-pass profile' /System/Installation/Records/files.buildinfo
+          grep -Fq -- '-O3' /System/Installation/Records/files.buildinfo
+          grep -Fq -- '-march=native' /System/Installation/Records/files.buildinfo
+          grep -Fq -- '-fno-semantic-interposition' /System/Installation/Records/files.buildinfo
+          grep -Fq -- '-fno-plt' /System/Installation/Records/files.buildinfo
+          grep -Fq -- '-fprofile-partial-training' /System/Installation/Records/files.buildinfo
 
           (
             cd dist

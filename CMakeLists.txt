@@ -172,10 +172,10 @@ target_include_directories(files-volume-format PRIVATE
     "${INFILTRATR_COMMON_DIR}/include")
 target_link_libraries(files-volume-format PRIVATE ${CMAKE_DL_LIBS})
 infiltrator_enable_warnings(files-volume-format)
-install(TARGETS files-volume-format RUNTIME DESTINATION "/System/Commands")
+install(PROGRAMS "$<TARGET_FILE:files-volume-format>" DESTINATION "/System/Commands/Files" RENAME "Format Volume")
 add_executable(files-trash-move src/core/files_trash_move.c)
 infiltrator_enable_warnings(files-trash-move)
-install(TARGETS files-trash-move RUNTIME DESTINATION "/System/Commands"
+install(PROGRAMS "$<TARGET_FILE:files-trash-move>" DESTINATION "/System/Commands/Files" RENAME "Move to Trash"
     PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE)
 if(BUILD_TESTING)
     add_test(NAME files-volume-format-help
@@ -339,20 +339,19 @@ file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/BUILD-INFO"
 # under /Programs. Desktop integration remains in the host's standard metadata
 # locations and points at the canonical executable explicitly, so a standalone
 # Files install works even when /Programs is not yet in the shell PATH.
-install(TARGETS files
-    RUNTIME DESTINATION "/Programs")
+install(PROGRAMS "$<TARGET_FILE:files>" DESTINATION "/Programs" RENAME "Files")
 install(FILES data/files.desktop
     DESTINATION "/usr/share/applications")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/BUILD-INFO"
-    DESTINATION "/System/Resources/Documentation" RENAME "Files-BUILD-INFO")
+    DESTINATION "/System/Installation/Records" RENAME "files.buildinfo")
 
 # Standalone Files must resolve the same verified 23-face family as a full
 # InfiltratorOS installation. Font binaries belong to the persistent machine
 # resource cache, not this package. The helper comes from pinned Common.
 install(PROGRAMS
     "${INFILTRATR_COMMON_DIR}/cmake/InfiltratrEnsureExtendedFonts.sh"
-    DESTINATION "/System/Commands"
-    RENAME "files-ensure-fonts")
+    DESTINATION "/System/Commands/Files"
+    RENAME "Ensure Fonts")
 
 set(CPACK_PACKAGE_NAME "files")
 set(CPACK_PACKAGE_VENDOR "Infiltrator Projects")

@@ -46,7 +46,7 @@ jobs:
           dpkg-deb -x "$deb" "$RUNNER_TEMP/provider"
           cc -std=c11 -O2 -Wall -Wextra -Werror -Isrc/infiltratr-common/include tests/ntfs_provider_integration.c -ldl -o "$RUNNER_TEMP/ntfs-test"
           image="$RUNNER_TEMP/files-ntfs.img"
-          "$RUNNER_TEMP/ntfs-test" "$RUNNER_TEMP/provider/System/Filesystems/NTFS.so" "$image"
+          "$RUNNER_TEMP/ntfs-test" "$RUNNER_TEMP/provider/System/Libraries/Filesystems/NTFS.so" "$image"
           before=$(sha256sum "$image")
           test "$(ntfslabel "$image")" = 'V2 Dispatch'
           ntfsfix -n "$image"
@@ -57,4 +57,4 @@ jobs:
           set -euo pipefail
           cc -std=c11 -O2 -Wall -Wextra -Werror -Isrc/infiltratr-common/include src/core/files_volume_format.c -ldl -o "$RUNNER_TEMP/format-worker"
           sudo bash tests/partition_format_integration.sh "$RUNNER_TEMP/format-worker" \
-            "$RUNNER_TEMP/provider/System/Filesystems/NTFS.so" "$RUNNER_TEMP"
+            "$RUNNER_TEMP/provider/System/Libraries/Filesystems/NTFS.so" "$RUNNER_TEMP"

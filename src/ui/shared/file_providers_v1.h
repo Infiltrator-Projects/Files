@@ -92,7 +92,7 @@ typedef int32_t (*InfiltratrReadFrameV1)(
 typedef int32_t (*InfiltratrMarkerV1)(
     void *reader, uint32_t index, uint64_t *time_us, const char **label);
 
-/* Images | /System/Resources/DataTypes/Images */
+/* Images | /System/Libraries/Images */
 #define INFILTRATR_IMAGE_PROVIDER_ABI 1U
 #define INFILTRATR_IMAGE_PROVIDER_SYMBOL "infiltratr_image_provider_v1"
 
@@ -137,7 +137,7 @@ typedef struct InfiltratrImageProviderV1 {
 typedef const InfiltratrImageProviderV1 *(*InfiltratrImageProviderEntryV1)(void);
 const InfiltratrImageProviderV1 *infiltratr_image_provider_v1(void);
 
-/* Video | /System/Resources/DataTypes/Video */
+/* Video | /System/Libraries/Video */
 #define INFILTRATR_VIDEO_PROVIDER_ABI 1U
 #define INFILTRATR_VIDEO_PROVIDER_SYMBOL "infiltratr_video_provider_v1"
 
@@ -177,7 +177,7 @@ typedef struct InfiltratrVideoProviderV1 {
 typedef const InfiltratrVideoProviderV1 *(*InfiltratrVideoProviderEntryV1)(void);
 const InfiltratrVideoProviderV1 *infiltratr_video_provider_v1(void);
 
-/* Audio | /System/Resources/DataTypes/Audio */
+/* Audio | /System/Libraries/Audio */
 #define INFILTRATR_AUDIO_PROVIDER_ABI 1U
 #define INFILTRATR_AUDIO_PROVIDER_SYMBOL "infiltratr_audio_provider_v1"
 
@@ -224,7 +224,7 @@ typedef struct InfiltratrAudioProviderV1 {
 typedef const InfiltratrAudioProviderV1 *(*InfiltratrAudioProviderEntryV1)(void);
 const InfiltratrAudioProviderV1 *infiltratr_audio_provider_v1(void);
 
-/* Archives | /System/Resources/DataTypes/Archives */
+/* Archives | /System/Libraries/Archives */
 #define INFILTRATR_ARCHIVE_PROVIDER_ABI 1U
 #define INFILTRATR_ARCHIVE_PROVIDER_SYMBOL "infiltratr_archive_provider_v1"
 
@@ -278,7 +278,7 @@ typedef struct InfiltratrArchiveProviderV1 {
 typedef const InfiltratrArchiveProviderV1 *(*InfiltratrArchiveProviderEntryV1)(void);
 const InfiltratrArchiveProviderV1 *infiltratr_archive_provider_v1(void);
 
-/* Documents | /System/Resources/DataTypes/Documents */
+/* Documents | /System/Libraries/Documents */
 #define INFILTRATR_DOCUMENT_PROVIDER_ABI 1U
 #define INFILTRATR_DOCUMENT_PROVIDER_SYMBOL "infiltratr_document_provider_v1"
 

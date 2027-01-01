@@ -19,11 +19,11 @@ struct Library {
     }
 };
 const Library &graphics_module() {
-    static const Library lib("/System/Libraries/graphics.so");
+    static const Library lib("/System/Libraries/Interface/Graphics.so");
     return lib;
 }
 const Library &intuition_module() {
-    static const Library lib("/System/Libraries/intuition.so");
+    static const Library lib("/System/Libraries/Interface/Intuition.so");
     return lib;
 }
 
@@ -106,7 +106,7 @@ const AslHost files{
 } // namespace
 
 const gadtools::VisualInfo *visual() {
-    static const Library lib("/System/Libraries/gadtools.so");
+    static const Library lib("/System/Libraries/Interface/GadTools.so");
     static const auto get=lib.find<decltype(&gadtools::GetVisualInfoA)>("GetVisualInfoA");
     static const auto *info=get?get(sizeof(gadtools::VisualInfo)):nullptr;
     return info;
