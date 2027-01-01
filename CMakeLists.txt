@@ -97,6 +97,7 @@ add_library(infiltrator-files-core STATIC
     src/core/batch_removal_engine.cpp
     src/core/batch_transfer_engine.cpp
     src/core/copied_metadata.cpp
+    src/core/local_trash.cpp
     src/core/location.cpp
     src/core/mounted_places.cpp
     src/core/operation_engine.cpp
@@ -166,6 +167,10 @@ target_include_directories(files-volume-format PRIVATE
 target_link_libraries(files-volume-format PRIVATE ${CMAKE_DL_LIBS})
 infiltrator_enable_warnings(files-volume-format)
 install(TARGETS files-volume-format RUNTIME DESTINATION "/System/Commands")
+add_executable(files-trash-move src/core/files_trash_move.c)
+infiltrator_enable_warnings(files-trash-move)
+install(TARGETS files-trash-move RUNTIME DESTINATION "/System/Commands"
+    PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE)
 if(BUILD_TESTING)
     add_test(NAME files-volume-format-help
              COMMAND $<TARGET_FILE:files-volume-format> --help)
@@ -296,6 +301,13 @@ if(BUILD_TESTING)
     infiltrator_add_core_test(transfer-operation-engine-test tests/transfer_operation_engine_test.cpp transfer-operation-engine)
     infiltrator_add_core_test(batch-transfer-engine-test tests/batch_transfer_engine_test.cpp batch-transfer-engine)
     infiltrator_add_core_test(batch-removal-engine-test tests/batch_removal_engine_test.cpp batch-removal-engine)
+    add_executable(local-trash-test tests/local_trash_test.cpp)
+    target_link_libraries(local-trash-test PRIVATE infiltrator-files-core)
+    target_link_options(local-trash-test PRIVATE "-Wl,--wrap=posix_spawn")
+    infiltrator_enable_warnings(local-trash-test)
+    add_dependencies(local-trash-test files-trash-move)
+    add_test(NAME local-trash COMMAND local-trash-test $<TARGET_FILE:files-trash-move>)
+    set_tests_properties(local-trash PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 20)
     infiltrator_add_core_test(operation-journal-test tests/operation_journal_test.cpp operation-journal)
     infiltrator_add_core_test(transfer-safety-test tests/transfer_safety_test.cpp transfer-safety)
     target_link_options(transfer-safety-test PRIVATE "-Wl,--wrap=fsync" "-Wl,--wrap=fsetxattr")

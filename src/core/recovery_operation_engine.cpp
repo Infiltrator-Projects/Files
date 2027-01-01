@@ -2,6 +2,7 @@
 #include "recovery_operation_engine.hpp"
 #include "transfer_operation_engine.hpp"
 #include "destination_ownership.hpp"
+#include "local_trash.hpp"
 
 #include <gio/gio.h>
 
@@ -436,6 +437,9 @@ OperationResult RecoveryOperationEngine::trash_item(const std::filesystem::path 
                       "The selected item no longer exists.");
     }
 
+    // Keep the original entry pinned across the desktop attempt. Never
+    // retry a replacement that appeared after the user selected the file.
+    const int selected = ::open(source.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
     GFile *file = g_file_new_for_path(source.string().c_str());
     GError *gio_error = nullptr;
     const gboolean trashed = g_file_trash(file, nullptr, &gio_error);
@@ -447,12 +451,15 @@ OperationResult RecoveryOperationEngine::trash_item(const std::filesystem::path 
         if (gio_error != nullptr) {
             g_error_free(gio_error);
         }
-        return result(status,
-                      OperationPhase::Execute,
-                      {},
-                      "The item could not be moved to Trash: " + detail);
+        const auto failure = "The item could not be moved to Trash: " + detail;
+        auto outcome = status == OperationStatus::PermissionFailure
+            ? retry_local_trash(source, selected, failure)
+            : result(status, OperationPhase::Execute, {}, failure);
+        if (selected >= 0) ::close(selected);
+        return outcome;
     }
 
+    if (selected >= 0) ::close(selected);
     const bool source_still_exists = path_present(source, error);
     if (error || source_still_exists) {
         return result(OperationStatus::VerificationFailure,

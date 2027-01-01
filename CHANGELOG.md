@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.86 — 2027-01-01
+
+- Retry a denied Move to Trash for readable local regular files in protected folders, including loose installers in `/`. Single and batch operations use the current user’s Trash without another password prompt. The retry requires the same filesystem and an installed copy of Files with the Linux move helper enabled.
+- Preserve the original path and deletion time, keep earlier items with the same name, and verify the selected file after the move. Permanent deletion and restore keep their existing behaviour.
+
 ## 0.1.84 — 2026-11-13
 
 - Preselect the NTFS format variant when the installed Common V2 NTFS formatter is available.
