@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../src/ui/file_manager_window.hpp"
+#include "../src/ui/theme_controller.hpp"
+#include "../src/ui/thumbnail_cache.hpp"
 
 #include <gtk/gtk.h>
 
@@ -47,20 +49,6 @@ GtkWidget *find_by_tooltip(GtkWidget *root, const char *tooltip)
         if (GtkWidget *match = find_by_tooltip(child, tooltip); match != nullptr) {
             return match;
         }
-    }
-    return nullptr;
-}
-
-GtkWidget *find_expander(GtkWidget *root, const char *label)
-{
-    if (root == nullptr) return nullptr;
-    if (GTK_IS_EXPANDER(root) &&
-        g_strcmp0(gtk_expander_get_label(GTK_EXPANDER(root)), label) == 0)
-        return root;
-    for (GtkWidget *child = gtk_widget_get_first_child(root); child != nullptr;
-         child = gtk_widget_get_next_sibling(child)) {
-        if (GtkWidget *result = find_expander(child, label); result != nullptr)
-            return result;
     }
     return nullptr;
 }
@@ -240,6 +228,49 @@ void qualify_selection_actions(infiltrator::files::FileManagerWindow &w,
     require(gdk_pixbuf_save(small_image, (root / "photo.png").c_str(),
                             "png", &image_error, nullptr),
             "Failed to save image preview fixture");
+    // Exercise more than one batch before returning to the main loop. The
+    // first unreadable file must also give its slot back to the queue.
+    {
+        infiltrator::files::ThumbnailCache cache;
+        auto *parent = g_file_new_for_path((root / "alpha").c_str());
+        std::vector<GtkImage *> rows;
+        for (int i = 0; i < 10; ++i) {
+            const auto name = std::to_string(i) + ".JPG";
+            const auto file = root / "alpha" / name;
+            if (i == 0) {
+                std::ofstream(file) << "unreadable";
+            } else {
+                require(gdk_pixbuf_save(small_image, file.c_str(), "jpeg", &image_error, nullptr),
+                        "Failed to write the JPEG input");
+            }
+            auto *info = g_file_info_new();
+            g_file_info_set_file_type(info, G_FILE_TYPE_REGULAR);
+            g_file_info_set_content_type(info, i == 9 ? "application/octet-stream" : "image/jpeg");
+            g_file_info_set_name(info, name.c_str());
+            g_file_info_set_size(info, static_cast<goffset>(fs::file_size(file)));
+            auto *row = GTK_IMAGE(g_object_ref_sink(gtk_image_new()));
+            rows.push_back(row);
+            cache.bind(row, info, parent, 48);
+            g_object_unref(info);
+        }
+        cache.unbind(rows[6]);
+        bool complete = false;
+        for (int n = 0; n < 5000 && !complete; ++n) {
+            while (g_main_context_iteration(nullptr, FALSE)) {}
+            complete = true;
+            for (std::size_t i = 1; i < rows.size(); ++i)
+                if (i != 6 && !gtk_image_get_paintable(rows[i])) complete = false;
+            if (!complete) g_usleep(1000);
+        }
+        require(complete, "JPEG previews must continue past four simultaneous decodes");
+        require(!gtk_image_get_paintable(rows[0]) && !gtk_image_get_paintable(rows[6]),
+                "Damaged or detached cells must not receive a picture");
+        for (std::size_t i = 0; i < rows.size(); ++i) {
+            g_object_unref(rows[i]);
+            fs::remove(root / "alpha" / (std::to_string(i) + ".JPG"));
+        }
+        g_object_unref(parent);
+    }
     g_object_unref(small_image);
     g_clear_error(&image_error);
     GFile *location = g_file_new_for_path(root.c_str());
@@ -607,7 +638,7 @@ void qualify_recursive_search(infiltrator::files::FileManagerWindow &window,
     }
     require(open, "Search UI fixture folder failed to open");
     GtkWidget *action = find_button(popover, "Search in subfolders…");
-    require(action != nullptr, "Recursive search must be exposed in File actions");
+    require(action != nullptr, "Recursive search must be exposed through Go");
     g_signal_emit_by_name(action, "clicked");
     GtkWindow *dialog = window_named("Search files");
     require(dialog != nullptr, "Recursive search dialog did not open");
@@ -695,6 +726,7 @@ int main()
 
     try {
         auto *window = new infiltrator::files::FileManagerWindow(application);
+        new infiltrator::files::ThemeController(window->native_window());
         window->install_operation_surface();
         window->present();
         while (g_main_context_iteration(nullptr, FALSE)) {}
@@ -702,8 +734,20 @@ int main()
         GtkWidget *titlebar = gtk_window_get_titlebar(window->native_window());
         require(GTK_IS_HEADER_BAR(titlebar), "Files must retain a GTK header bar");
 
-        GtkWidget *overflow = find_by_tooltip(titlebar, "File actions");
-        require(GTK_IS_MENU_BUTTON(overflow), "Consolidated File actions menu is missing");
+        require(find_by_tooltip(titlebar, "File actions") == nullptr,
+                "The old overflow button must not duplicate the menu bar");
+        GtkWidget *bar = gtk_widget_get_first_child(gtk_window_get_child(window->native_window()));
+        require(GTK_IS_POPOVER_MENU_BAR(bar) && gtk_widget_get_mapped(bar),
+                "Files needs a visible menu bar above the tabs");
+        auto *model = gtk_popover_menu_bar_get_menu_model(GTK_POPOVER_MENU_BAR(bar));
+        require(g_menu_model_get_n_items(model) == 6, "Unexpected menu count");
+        int index = 0;
+        for (const char *name : {"_File", "_Edit", "_View", "_Go", "_Tools", "_Help"}) {
+            char *label = nullptr;
+            g_menu_model_get_item_attribute(model, index++, G_MENU_ATTRIBUTE_LABEL, "s", &label);
+            require(g_strcmp0(label, name) == 0, "Unexpected menu order");
+            g_free(label);
+        }
 
         GtkWidget *edit_location = find_by_tooltip(titlebar, "Edit location (Ctrl+L)");
         require(GTK_IS_BUTTON(edit_location), "Breadcrumb/edit-location surface is missing");
@@ -720,48 +764,34 @@ int main()
         require(legacy_destructive != nullptr && !gtk_widget_get_visible(legacy_destructive),
                 "Destructive legacy header menu must be consolidated");
 
-        GtkWidget *popover = GTK_WIDGET(
-            gtk_menu_button_get_popover(GTK_MENU_BUTTON(overflow)));
-        require(popover != nullptr, "File actions popover is missing");
-        require(gtk_widget_get_sensitive(overflow),
-                "File actions button must be enabled at an empty location");
-        GtkWidget *menu_root = gtk_popover_get_child(GTK_POPOVER(popover));
-        require(GTK_IS_BOX(menu_root), "File actions needs a menu container");
-        GtkWidget *scroller = gtk_widget_get_first_child(menu_root);
-        require(GTK_IS_SCROLLED_WINDOW(scroller),
-                "File actions must be bounded and scrollable on small displays");
-        require(gtk_scrolled_window_get_max_content_height(
-                    GTK_SCROLLED_WINDOW(scroller)) > 0 &&
-                gtk_scrolled_window_get_max_content_height(
-                    GTK_SCROLLED_WINDOW(scroller)) <= 400,
-                "File actions must fit within a laptop-height popup");
-        gtk_menu_button_popup(GTK_MENU_BUTTON(overflow));
-        for (int i = 0; i < 30 && !gtk_widget_get_mapped(popover); ++i) {
+        GtkWidget *folder = find_button(bar, "New Folder");
+        require(folder != nullptr && find_button(bar, "Properties") != nullptr,
+                "File must retain creation and properties");
+        auto *file_menu = gtk_widget_get_ancestor(folder, GTK_TYPE_POPOVER);
+        require(GTK_IS_POPOVER_MENU(file_menu) && gtk_widget_get_sensitive(bar),
+                "File must have an accessible dropdown at an empty location");
+        require(!gtk_popover_get_has_arrow(GTK_POPOVER(file_menu)),
+                "Menu bar dropdowns must have a flat edge");
+        auto *label = gtk_button_get_child(GTK_BUTTON(folder));
+        require(GTK_IS_LABEL(label) && gtk_label_get_xalign(GTK_LABEL(label)) == 0.0F,
+                "Menu commands must align left");
+        gtk_popover_popup(GTK_POPOVER(file_menu));
+        for (int i = 0; i < 30 && !gtk_widget_get_mapped(file_menu); ++i) {
             while (g_main_context_iteration(nullptr, FALSE)) {}
             g_usleep(1000);
         }
-        require(gtk_widget_get_mapped(popover),
-                "Clicking File actions must display the native GTK popover");
-        require(gtk_widget_get_height(popover) <= 500,
-                "File actions popup must not exceed the compact test window height");
-        require(find_button(popover, "New Folder") != nullptr,
-                "New Folder must remain available after header consolidation");
-        require(find_button(popover, "Properties") != nullptr,
-                "Properties must be available from File actions");
-        GtkWidget *inspection_tools = find_expander(popover, "Inspection and tools");
-        require(inspection_tools != nullptr, "Inspection tools section is missing");
-        gtk_expander_set_expanded(GTK_EXPANDER(inspection_tools), TRUE);
-        while (g_main_context_iteration(nullptr, FALSE)) {}
-        require(find_button(popover, "Open terminal here") != nullptr,
-                "Current-folder terminal action must be reachable in expanded tools");
-        require(find_button(popover, "Inspect file…") != nullptr,
-                "File inspection must be reachable in overflow");
-        require(find_button(popover, "Copy") != nullptr,
-                "Clipboard Copy must be available from File actions");
-        require(find_button(popover, "Cut") != nullptr,
-                "Clipboard Cut must be available from File actions");
-        require(find_button(popover, "Paste") != nullptr,
-                "Clipboard Paste must be available from File actions");
+        require(gtk_widget_get_mapped(file_menu) && gtk_widget_get_mapped(folder),
+                "Opening File must display its commands");
+        require(gtk_widget_get_height(file_menu) <= 500,
+                "File dropdown must fit on a compact display");
+        require(find_button(bar, "Open terminal here") != nullptr &&
+                find_button(bar, "Inspect file…") != nullptr,
+                "Tools must retain terminal and inspection commands");
+        auto *copy = find_button(bar, "Copy");
+        require(copy && find_button(bar, "Cut") && find_button(bar, "Paste"),
+                "Edit must contain all clipboard commands");
+        require(gtk_widget_get_ancestor(copy, GTK_TYPE_POPOVER) != file_menu,
+                "Clipboard commands must be separate from File");
 
         auto *context = GTK_WIDGET(g_object_get_data(
             G_OBJECT(window->native_window()), "ifm-context-popover"));
@@ -781,17 +811,11 @@ int main()
                 "Empty-directory right click must offer folder creation");
         require(!gtk_widget_get_visible(find_button(context, "Restore")),
                 "Restore must not appear outside Trash");
-        gtk_menu_button_popdown(GTK_MENU_BUTTON(overflow));
-        require(!gtk_widget_get_visible(popover),
-                "Closing File actions must dismiss its popover");
+        gtk_popover_popdown(GTK_POPOVER(file_menu));
+        require(!gtk_widget_get_visible(file_menu), "Closing File must dismiss the dropdown");
+        qualify_selection_actions(*window, bar);
 
-        qualify_selection_actions(*window, popover);
-
-        GtkWidget *layout = find_expander(popover, "View and layout");
-        require(layout != nullptr, "View and layout menu is missing");
-        gtk_expander_set_expanded(GTK_EXPANDER(layout), TRUE);
-        while (g_main_context_iteration(nullptr, FALSE)) {}
-        GtkWidget *hide_extensions = find_button(popover, "Hide filename extensions");
+        GtkWidget *hide_extensions = find_button(bar, "Hide filename extensions");
         require(hide_extensions != nullptr && window->show_extensions(),
                 "Default presentation must show real filename extensions");
         auto *selection = infiltrator::files::FileManagerWindowTestAccess::selection(*window);
@@ -800,12 +824,12 @@ int main()
         require(!window->show_extensions(), "Extension visibility command must apply");
         require(selected_count(selection) == before_selection,
                 "Presentation choice may not change the authoritative selection");
-        GtkWidget *show_extensions = find_button(popover, "Show filename extensions");
+        GtkWidget *show_extensions = find_button(bar, "Show filename extensions");
         require(show_extensions != nullptr, "Extension toggle must reflect current policy");
         g_signal_emit_by_name(show_extensions, "clicked");
         require(window->show_extensions(), "Visible file extensions must be restorable");
 
-        qualify_recursive_search(*window, popover);
+        qualify_recursive_search(*window, bar);
 
         bool finalized = false;
         g_object_weak_ref(G_OBJECT(window->native_window()), [](gpointer data, GObject *) {

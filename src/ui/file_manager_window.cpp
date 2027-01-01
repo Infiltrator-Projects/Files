@@ -373,7 +373,7 @@ void FileManagerWindow::build_ui(GtkApplication *application)
     g_signal_connect(compact_view_button_, "toggled", G_CALLBACK(on_view_mode_toggled), this);
 
     // View-mode controls belong to the quiet status strip, not the location bar.
-    // The header is reserved for navigation, path and the single action menu.
+    // The menu bar occupies the first row of the window, above the tabs.
 
     g_signal_connect(back_button_, "clicked", G_CALLBACK(on_back_clicked), this);
     g_signal_connect(forward_button_, "clicked", G_CALLBACK(on_forward_clicked), this);
@@ -460,6 +460,20 @@ void FileManagerWindow::build_ui(GtkApplication *application)
     if (const char *downloads = g_get_user_special_dir(G_USER_DIRECTORY_DOWNLOAD); downloads != nullptr) {
         add_sidebar_location("Downloads", "folder-download-symbolic", downloads);
     }
+    const auto media_place = [this](GUserDirectory kind, const char *title, const char *icon) {
+        // Prefer the user's configured folder, including a redirected or localised one.
+        const char *target = g_get_user_special_dir(kind);
+        char *fallback = nullptr;
+        if (target == nullptr) {
+            fallback = g_build_filename(g_get_home_dir(), title, nullptr);
+            if (g_file_test(fallback, G_FILE_TEST_IS_DIR)) target = fallback;
+        }
+        if (target != nullptr && g_strcmp0(target, g_get_home_dir()) != 0)
+            add_sidebar_location(title, icon, target);
+        g_free(fallback);
+    };
+    media_place(G_USER_DIRECTORY_MUSIC, "Music", "folder-music-symbolic");
+    media_place(G_USER_DIRECTORY_PICTURES, "Pictures", "folder-pictures-symbolic");
     add_sidebar_location("Computer", "drive-harddisk-symbolic", "/");
     add_sidebar_location("Trash", "user-trash-symbolic", "trash:///");
     GtkWidget *recent_row = gtk_list_box_row_new();
@@ -2124,8 +2138,32 @@ void FileManagerWindow::on_tab_close_clicked(GtkButton *button, gpointer data)
 void FileManagerWindow::on_tab_add_clicked(GtkButton *, gpointer data)
 {
     auto *self = static_cast<FileManagerWindow *>(data);
-    if (self->current_location_ != nullptr) self->add_tab(self->current_location_);
+    self->new_tab();
 }
+
+void FileManagerWindow::new_tab()
+{
+    if (current_location_ != nullptr) add_tab(current_location_);
+}
+
+void FileManagerWindow::close_active_tab()
+{
+    close_tab(active_tab_);
+}
+
+void FileManagerWindow::go_home()
+{
+    GFile *home = g_file_new_for_path(g_get_home_dir());
+    navigate_to(home, true);
+    g_object_unref(home);
+}
+
+void FileManagerWindow::choose_view(ViewMode mode)
+{
+    set_view_mode(mode);
+    remember_folder_view(mode);
+}
+
 gboolean FileManagerWindow::on_tab_key_pressed(GtkEventControllerKey *, guint keyval,
                                                 guint, GdkModifierType modifiers, gpointer data)
 {
@@ -2135,9 +2173,7 @@ gboolean FileManagerWindow::on_tab_key_pressed(GtkEventControllerKey *, guint ke
         if (keyval == GDK_KEY_Right) { self->navigate_history(1); return TRUE; }
         if (keyval == GDK_KEY_Up) { on_up_clicked(nullptr, self); return TRUE; }
         if (keyval == GDK_KEY_Home) {
-            GFile *home = g_file_new_for_path(g_get_home_dir());
-            self->navigate_to(home, true);
-            g_object_unref(home);
+            self->go_home();
             return TRUE;
         }
     }
@@ -2159,11 +2195,11 @@ gboolean FileManagerWindow::on_tab_key_pressed(GtkEventControllerKey *, guint ke
     if (!(modifiers & GDK_CONTROL_MASK)) return FALSE;
     if ((keyval == GDK_KEY_t || keyval == GDK_KEY_T) &&
         !(modifiers & GDK_SHIFT_MASK)) {
-        if (self->current_location_ != nullptr) self->add_tab(self->current_location_);
+        self->new_tab();
         return TRUE;
     }
     if (keyval == GDK_KEY_w || keyval == GDK_KEY_W) {
-        self->close_tab(self->active_tab_);
+        self->close_active_tab();
         return TRUE;
     }
     if ((keyval == GDK_KEY_Page_Down || keyval == GDK_KEY_Page_Up) &&
@@ -2185,8 +2221,7 @@ gboolean FileManagerWindow::on_tab_key_pressed(GtkEventControllerKey *, guint ke
     }
     if (keyval == GDK_KEY_1 || keyval == GDK_KEY_2 || keyval == GDK_KEY_3) {
         const auto mode = static_cast<ViewMode>(keyval - GDK_KEY_1);
-        self->set_view_mode(mode);
-        self->remember_folder_view(mode);
+        self->choose_view(mode);
         return TRUE;
     }
     if (keyval == GDK_KEY_h || keyval == GDK_KEY_H) {
@@ -2287,8 +2322,7 @@ void FileManagerWindow::on_view_mode_toggled(GtkToggleButton *button, gpointer u
     auto *self = static_cast<FileManagerWindow *>(user_data);
     if (self->view_mode_programmatic_) return;
     const auto mode = static_cast<ViewMode>(encoded - 1);
-    self->set_view_mode(mode);
-    self->remember_folder_view(mode);
+    self->choose_view(mode);
 }
 
 
@@ -2536,7 +2570,10 @@ void FileManagerWindow::on_factory_unbind(GtkSignalListItemFactory *factory,
         g_object_get_data(G_OBJECT(factory), "ifm-detail-field"));
     if (encoded == static_cast<int>(DetailField::Name)) {
         if (GtkWidget *cell = gtk_list_item_get_child(item); cell != nullptr) {
-            static_cast<FileManagerWindow *>(user_data)->cancel_inline_editor(cell);
+            auto *self = static_cast<FileManagerWindow *>(user_data);
+            if (self->thumbnails_ != nullptr)
+                self->thumbnails_->unbind(GTK_IMAGE(g_object_get_data(G_OBJECT(cell), "ifm-icon")));
+            self->cancel_inline_editor(cell);
             g_object_set_data_full(G_OBJECT(cell), "ifm-source-name", nullptr, nullptr);
             g_object_set_data_full(G_OBJECT(cell), "ifm-visual-info", nullptr, nullptr);
         }
@@ -2667,7 +2704,10 @@ void FileManagerWindow::on_icon_factory_unbind(GtkSignalListItemFactory *, GtkLi
 {
     GtkWidget *cell = gtk_list_item_get_child(item);
     if (cell != nullptr) {
-        static_cast<FileManagerWindow *>(user_data)->cancel_inline_editor(cell);
+        auto *self = static_cast<FileManagerWindow *>(user_data);
+        if (self->thumbnails_ != nullptr)
+            self->thumbnails_->unbind(GTK_IMAGE(g_object_get_data(G_OBJECT(cell), "ifm-icon")));
+        self->cancel_inline_editor(cell);
         g_object_set_data_full(G_OBJECT(cell), "ifm-source-name", nullptr, nullptr);
         g_object_set_data_full(G_OBJECT(cell), "ifm-visual-info", nullptr, nullptr);
     }

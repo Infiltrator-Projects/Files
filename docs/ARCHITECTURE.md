@@ -448,7 +448,7 @@ Files pins Libraries/Common 1.19.66 and packages the small `InfiltratrEnsureExte
 
 After explicit `FORMAT` confirmation, Files unmounts the volume through GIO and invokes `/System/Commands/files-volume-format` via `pkexec`. The host checks the selected root-owned module's format identity and Common V2 capability again, then opens the exact partition exclusively. Both its device number and the disk sequence captured before unmounting must match, preventing a replacement disk from inheriting a pending request. The selected `.so` owns the format operation and read-only probe of the resulting filesystem. The host supplies partition-relative I/O and a durable flush. It leaves the partition unmounted after any failure that may have modified filesystem metadata.
 
-## Desktop components in 0.2.0
+## Desktop components in 0.2.1
 
 Files opens the four independently installed desktop components under
 `/System/Libraries` by absolute path. Declarations in `src/ui/shared` mirror
@@ -459,15 +459,31 @@ the installer fetches a desktop component.
 
 - ASL owns the asynchronous open and folder request lifecycle. Files validates
   template roots and destination eligibility before authorising a transaction.
-- Intuition owns window attributes, requester choices and response handling.
+- Intuition owns window attributes, requester choices, response handling and menu enable flags.
   File actions, including permanent deletion, still check the live window and operation.
-- GadTools builds composite controls, computes menu geometry and selection
-  visibility, and maps transfer progress to gauge states. Files supplies the
-  commands, selection models, cell factories, actions and theme colours.
-- Graphics fits decoded pixels to thumbnail and preview bounds and handles UTF-8
-  prefix measurement. Decoders retain their bounded loading paths. High-resolution
-  originals are never expanded just to create a thumbnail.
+- GadTools lays out controls, menu sections and transfer progress. Files owns
+  the selection policy and the actions for each command. The native menu bar
+  and context menus use the same compact rows and omit empty sections.
+- Graphics fits decoded pixels to the presentation bounds and handles UTF-8
+  prefix measurement.
 
 The native file list, text shaping, drag and drop and clipboard stay connected
 to the existing GTK/GIO renderer. The component ABI uses AmigaOS 2.04 entry
 point names with project C++ data types.
+
+### Image thumbnails and Quick Look
+
+The image host uses the Image v1 header from Libraries at `6c8afb0a` and the
+identical surface definition already in pinned Common. It discovers modules in
+`/System/Resources/DataTypes/Images` once per process, validates the interface
+and checks the contents of each candidate with the plugin's probe. It recognises
+extensions advertised by installed plugins even when the desktop has no image
+type for them. A thumbnail uses the plugin's thumbnail operation when available
+and otherwise requests a bounded render. Quick Look requests a bounded render.
+GTK receives the completed pixels.
+
+The per-window cache queues distinct requests, with at most four simultaneous
+reads. Recycled cells drop their subscription. Unused queued requests are
+removed and every worker completion frees a slot, including decoding failures.
+Files never downloads or installs an image plugin. The file icon remains in
+place for unrecognised or unreadable images.

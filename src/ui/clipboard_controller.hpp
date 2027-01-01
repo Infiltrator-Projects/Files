@@ -20,6 +20,7 @@ public:
                         GtkMultiSelection *selection,
                         GtkWidget *status_label);
     ~ClipboardController();
+    void bind_menu(GtkWidget *cut, GtkWidget *copy, GtkWidget *paste);
     [[nodiscard]] bool transfer_from_drop(const std::vector<std::string> &sources,
                                           const std::string &destination, bool move = false);
     // Read-only operation state for UI qualification and disabled actions.
@@ -82,7 +83,6 @@ private:
                                              GAsyncResult *result, gpointer user_data);
     static void on_conflict_chosen(int choice, void *error, void *user_data);
 
-    void install_menu_actions();
     void install_keyboard_shortcuts();
     void capture_selection(Mode mode);
     void paste();

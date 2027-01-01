@@ -70,14 +70,15 @@ void close_and_drain(FileManagerWindow *window)
     await([&] { return finalized; });
     while (g_main_context_iteration(nullptr, FALSE)) {}
 }
+GtkWidget *menu_bar(FileManagerWindow &window)
+{
+    auto *bar = gtk_widget_get_first_child(gtk_window_get_child(window.native_window()));
+    require(GTK_IS_POPOVER_MENU_BAR(bar), "Files menu bar must exist above the tabs");
+    return bar;
+}
 GtkWidget *paste_action(FileManagerWindow &window)
 {
-    auto *menu = find(gtk_window_get_titlebar(window.native_window()), [](GtkWidget *widget) {
-        return GTK_IS_MENU_BUTTON(widget) &&
-               g_strcmp0(gtk_widget_get_tooltip_text(widget), "File actions") == 0;
-    });
-    require(menu != nullptr, "File actions must exist");
-    auto *paste = find(GTK_WIDGET(gtk_menu_button_get_popover(GTK_MENU_BUTTON(menu))),
+    auto *paste = find(menu_bar(window),
         [](GtkWidget *widget) {
             return GTK_IS_BUTTON(widget) && g_strcmp0(gtk_button_get_label(GTK_BUTTON(widget)), "Paste") == 0;
         });
@@ -107,11 +108,8 @@ void removal_batch(GtkApplication *application, const fs::path &root, const bool
     auto *window = window_at(application, root);
     window->install_operation_surface();
     gtk_selection_model_select_all(GTK_SELECTION_MODEL(FileManagerWindowTestAccess::multi(*window)));
-    auto *menu = find(gtk_window_get_titlebar(window->native_window()), [](GtkWidget *widget) {
-        return GTK_IS_MENU_BUTTON(widget) && g_strcmp0(gtk_widget_get_tooltip_text(widget), "File actions") == 0;
-    });
     const char *verb = trash ? "Move to Trash" : "Delete Permanently…";
-    auto *action = find(GTK_WIDGET(gtk_menu_button_get_popover(GTK_MENU_BUTTON(menu))), [verb](GtkWidget *widget) {
+    auto *action = find(menu_bar(*window), [verb](GtkWidget *widget) {
         return GTK_IS_BUTTON(widget) && g_strcmp0(gtk_button_get_label(GTK_BUTTON(widget)), verb) == 0;
     });
     require(action != nullptr && gtk_widget_get_visible(action) && gtk_widget_get_sensitive(action),
@@ -290,17 +288,7 @@ int main()
         fs::create_directory(paste_folder);
         window = window_at(application, paste_folder);
         window->install_operation_surface();
-        auto *menu = find(gtk_window_get_titlebar(window->native_window()), [](GtkWidget *widget) {
-            return GTK_IS_MENU_BUTTON(widget) &&
-                   g_strcmp0(gtk_widget_get_tooltip_text(widget), "File actions") == 0;
-        });
-        require(menu != nullptr, "File actions must exist");
-        auto *paste = find(GTK_WIDGET(gtk_menu_button_get_popover(GTK_MENU_BUTTON(menu))),
-            [](GtkWidget *widget) {
-                return GTK_IS_BUTTON(widget) &&
-                       g_strcmp0(gtk_button_get_label(GTK_BUTTON(widget)), "Paste") == 0;
-            });
-        require(paste != nullptr, "Paste action must exist");
+        auto *paste = paste_action(*window);
         char *source_uri = g_filename_to_uri((folder / "renamed.txt").c_str(), nullptr, nullptr);
         require(source_uri != nullptr, "Clipboard source must have a local URI");
         const std::string offer = std::string("copy\n") + source_uri + "\n";

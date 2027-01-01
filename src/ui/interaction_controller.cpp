@@ -99,14 +99,6 @@ GtkWidget *menu_action(GtkWidget *menu_button, const char *label)
     return find_button_by_label(popover, label);
 }
 
-void add_separator(GtkWidget *box)
-{
-    GtkWidget *separator = desk::create({.kind=desk::Kind::Separator});
-    gtk_widget_set_margin_top(separator, 3);
-    gtk_widget_set_margin_bottom(separator, 3);
-    gtk_box_append(GTK_BOX(box), separator);
-}
-
 std::string file_display_name(GFile *file)
 {
     if (file == nullptr) {
@@ -152,7 +144,8 @@ InteractionController::InteractionController(GtkWindow *window,
                                              GtkSingleSelection *primary_selection,
                                              GtkWidget *location_entry,
                                              GtkWidget *content_stack,
-                                             GtkWidget *status_label)
+                                             GtkWidget *status_label,
+                                             ClipboardController &clipboard)
     : window_(window),
       directory_list_(directory_list),
       selection_(selection),
@@ -173,7 +166,7 @@ InteractionController::InteractionController(GtkWindow *window,
 
     discover_existing_actions();
     install_breadcrumb_surface();
-    install_action_surfaces();
+    install_action_surfaces(clipboard);
     install_context_gestures();
     install_keyboard_shortcuts();
 
@@ -236,6 +229,9 @@ void InteractionController::discover_existing_actions()
         return;
     }
 
+    back_target_ = find_widget_by_tooltip(titlebar, "Back");
+    forward_target_ = find_widget_by_tooltip(titlebar, "Forward");
+    up_target_ = find_widget_by_tooltip(titlebar, "Up");
     GtkWidget *new_folder_button =
         find_widget_by_tooltip(titlebar, "New Folder (Ctrl+Shift+N)");
     GtkWidget *new_file_button =
@@ -317,10 +313,7 @@ GtkWidget *InteractionController::create_action_button(
     std::vector<ProxyAction> &proxies,
     const GCallback callback)
 {
-    GtkWidget *button = &proxies == &context_proxies_
-        ? desk::command(label)
-        : desk::create({.kind=desk::Kind::Button, .text=label, .flat=true});
-    gtk_widget_set_halign(button, GTK_ALIGN_FILL);
+    GtkWidget *button = desk::command(label);
     gtk_box_append(GTK_BOX(box), button);
 
     if (callback != nullptr) {
@@ -345,210 +338,41 @@ GtkWidget *InteractionController::add_command(GtkWidget *box, const char *label,
     return button;
 }
 
-GtkWidget *InteractionController::build_action_box(std::vector<ProxyAction> &proxies,
-                                                   GtkWidget **open_button,
-                                                   GtkWidget **properties_button)
+// The file model decides which commands apply. Input-message filters do
+// not have a role in determining the current selection.
+bool InteractionController::matches(ActionScope scope, guint count)
 {
-    GtkWidget *box = desk::create({.kind=desk::Kind::Column, .spacing=2,
-        .left=8, .right=8, .top=8, .bottom=8});
-
-    *open_button = create_action_button(
-        box, "Open", nullptr, ActionScope::SingleSelection, proxies,
-        G_CALLBACK(&InteractionController::on_open_clicked));
-    GtkWidget *open_with = add_command(box, "Open With…", "open-with",
-                                       ActionScope::SingleSelection, proxies);
-    open_with_actions_.push_back(open_with);
-
-    GtkWidget *open_tab = desk::create({.kind=desk::Kind::Button, .text="Open folder in new tab", .flat=true});
-    gtk_box_append(GTK_BOX(box), open_tab);
-    open_in_tab_actions_.push_back(open_tab);
-    g_signal_connect(open_tab, "clicked", G_CALLBACK(+[](GtkButton *, gpointer data) {
-        auto *self = static_cast<InteractionController *>(data);
-        if (self->window_ != nullptr) {
-            auto *window = static_cast<FileManagerWindow *>(
-                g_object_get_data(G_OBJECT(self->window_), "ifm-window-controller"));
-            if (window != nullptr) (void)window->open_primary_directory_in_new_tab();
-        }
-        self->close_popovers();
-    }), this);
-    GtkWidget *open_window = add_command(box, "Open folder in new window", "folder-window",
-                                        ActionScope::SingleSelection, proxies);
-    open_in_window_actions_.push_back(open_window);
-    if (&proxies == &overflow_proxies_) {
-        add_command(box, "New Window", "new-window", ActionScope::Always, proxies);
-        add_command(box, "Dual pane", "dual-pane", ActionScope::Always, proxies);
-        add_command(box, "Duplicate Tab", "duplicate-tab", ActionScope::Always, proxies);
-        add_command(box, "Move Tab to New Window", "detach-tab", ActionScope::Always, proxies);
-        add_command(box, "Reopen Closed Tab", "reopen-tab", ActionScope::Always, proxies);
+    switch (scope) {
+    case ActionScope::Always: return true;
+    case ActionScope::NoSelection: return count == 0U;
+    case ActionScope::SingleSelection: return count == 1U;
+    case ActionScope::MultiSelection: return count > 1U;
+    case ActionScope::AnySelection: return count != 0U;
     }
-    create_action_button(box, "New Folder", new_folder_target_,
-                         ActionScope::Always, proxies);
-    create_action_button(box, "New Empty File", new_file_target_,
-                         ActionScope::Always, proxies);
-    create_action_button(box, "New Sparse File…", new_sparse_target_,
-                         ActionScope::Always, proxies);
-    add_command(box, "Create from template…", "template-create",
-                ActionScope::Always, proxies);
-    add_separator(box);
-
-    create_action_button(box, "Rename", rename_target_,
-                         ActionScope::SingleSelection, proxies);
-    create_action_button(box, "Copy to…", copy_target_,
-                         ActionScope::SingleSelection, proxies);
-    create_action_button(box, "Move to…", move_target_,
-                         ActionScope::SingleSelection, proxies);
-    create_action_button(box, "Edit Permissions…", permissions_target_,
-                         ActionScope::SingleSelection, proxies);
-    create_action_button(box, "Create Symbolic Link…", symbolic_link_target_,
-                         ActionScope::SingleSelection, proxies);
-    create_action_button(box, "Create Hard Link…", hard_link_target_,
-                         ActionScope::SingleSelection, proxies);
-
-    create_action_button(box, "Copy selected to…", batch_copy_target_,
-                         ActionScope::MultiSelection, proxies);
-    create_action_button(box, "Move selected to…", batch_move_target_,
-                         ActionScope::MultiSelection, proxies);
-    add_command(box, "Open selected folders in tabs", "selected-tabs",
-                ActionScope::MultiSelection, proxies);
-
-    add_separator(box);
-    create_action_button(box, "Move to Trash", trash_target_,
-                         ActionScope::AnySelection, proxies);
-    create_action_button(box, "Restore", restore_target_,
-                         ActionScope::SingleSelection, proxies);
-    create_action_button(box, "Delete Permanently…", delete_target_,
-                         ActionScope::AnySelection, proxies);
-
-    add_separator(box);
-    add_command(box, "Copy Path as Text", "copy-path", ActionScope::SingleSelection, proxies);
-    add_command(box, "Copy URI as Text", "copy-uri", ActionScope::SingleSelection, proxies);
-    add_command(box, "Copy selected paths as text", "copy-selected-paths",
-                ActionScope::MultiSelection, proxies);
-    add_command(box, "Copy selected URIs as text", "copy-selected-uris",
-                ActionScope::MultiSelection, proxies);
-    add_separator(box);
-    add_command(box, "Search in subfolders…", "recursive-search",
-                ActionScope::Always, proxies);
-    add_command(box, "Search selected folders…", "search-selected-folders",
-                ActionScope::MultiSelection, proxies);
-    add_command(box, "Select by filename pattern…", "select-pattern",
-                ActionScope::Always, proxies);
-    add_command(box, "Select same file type", "select-type",
-                ActionScope::SingleSelection, proxies);
-    pin_file_actions_.push_back(add_command(
-        box, "Pin selected file", "pin-selected",
-        ActionScope::SingleSelection, proxies));
-    *properties_button = create_action_button(
-        box, "Properties", nullptr, ActionScope::SingleSelection, proxies,
-        G_CALLBACK(&InteractionController::on_properties_clicked));
-
-    if (&proxies == &overflow_proxies_) {
-        add_separator(box);
-        GtkWidget *tools_expander = gtk_expander_new("Inspection and tools");
-        gtk_box_append(GTK_BOX(box), tools_expander);
-        GtkWidget *tools = desk::create({.kind=desk::Kind::Column, .spacing=2});
-        gtk_expander_set_child(GTK_EXPANDER(tools_expander), tools);
-        add_command(tools, "Open terminal here", "terminal-current",
-                    ActionScope::Always, proxies);
-        folder_terminal_actions_.push_back(add_command(
-            tools, "Open selected folder in terminal", "terminal-selected",
-            ActionScope::SingleSelection, proxies));
-        add_command(tools, "Inspect file…", "inspect",
-                    ActionScope::SingleSelection, proxies);
-        add_command(tools, "Preview archive contents…", "preview-archive",
-                    ActionScope::SingleSelection, proxies);
-        add_command(tools, "Extract archive safely", "extract-archive",
-                    ActionScope::SingleSelection, proxies);
-        add_command(tools, "Create ZIP archive", "create-archive",
-                    ActionScope::SingleSelection, proxies);
-        add_command(tools, "Tag selected files…", "tag-selected",
-                    ActionScope::AnySelection, proxies);
-        add_command(tools, "Copy tag catalogue as TSV", "export-tags",
-                    ActionScope::Always, proxies);
-        add_command(tools, "Import tag catalogue from TSV…", "import-tags",
-                    ActionScope::Always, proxies);
-        preview_actions_.push_back(add_command(
-            tools, "Quick Look", "quick-preview",
-            ActionScope::SingleSelection, proxies));
-        compare_actions_.push_back(add_command(
-            tools, "Compare two file hashes…", "compare-hashes",
-            ActionScope::MultiSelection, proxies));
-        add_separator(box);
-        GtkWidget *expander = gtk_expander_new("View and layout");
-        gtk_widget_add_css_class(expander, "ifm-layout-section");
-        gtk_box_append(GTK_BOX(box), expander);
-        GtkWidget *layout = desk::create({.kind=desk::Kind::Column, .spacing=2});
-        gtk_expander_set_child(GTK_EXPANDER(expander), layout);
-        hidden_actions_.push_back(add_command(layout, "Show Hidden Files", "toggle-hidden",
-                                              ActionScope::Always, proxies));
-        extension_actions_.push_back(add_command(
-            layout, "Hide filename extensions", "toggle-extensions",
-            ActionScope::Always, proxies));
-        folder_sort_actions_.push_back(add_command(layout, "Folders First", "folders-first",
-                                                   ActionScope::Always, proxies));
-        activation_actions_.push_back(add_command(layout,
-            "Enable Single-click Open", "single-click", ActionScope::Always, proxies));
-        folder_open_actions_.push_back(add_command(
-            layout, "Open folders in new tabs", "folder-default-tab",
-            ActionScope::Always, proxies));
-        thumbnail_actions_.push_back(add_command(
-            layout, "Disable remote thumbnails", "remote-thumbnails",
-            ActionScope::Always, proxies));
-        zoom_smaller_actions_.push_back(add_command(
-            layout, "Smaller Icons", "icons-smaller",
-            ActionScope::Always, proxies));
-        zoom_larger_actions_.push_back(add_command(
-            layout, "Larger Icons", "icons-larger",
-            ActionScope::Always, proxies));
-        sidebar_actions_.push_back(add_command(layout, "Hide Sidebar", "toggle-sidebar",
-                                               ActionScope::Always, proxies));
-    }
-    return box;
+    return false;
 }
 
-// Context actions represent what the pointer actually addresses. Unlike the
-// complete toolbar catalogue, an empty area is not a selected file, and a
-// regular item is not a Trash recovery target. These sections are reconciled
-// on every selection/location change rather than duplicating operation logic.
 GtkWidget *InteractionController::build_context_action_box()
 {
-    const int pad = desk::metrics().padding;
-    GtkWidget *box = desk::create({.kind=desk::Kind::Column, .style="ifm-context-actions",
-        .left=pad, .right=pad, .top=pad, .bottom=pad});
+    GtkWidget *box = desk::menu_page();
+    const auto section = [&]() { return desk::menu_section(box, context_sections_); };
 
-    const auto section = [&](bool separated) {
-        GtkWidget *group = desk::create({.kind=desk::Kind::Column, .spacing=0});
-        if (separated) add_separator(group);
-        gtk_box_append(GTK_BOX(box), group);
-        context_sections_.push_back(group);
-        return group;
-    };
-
-    GtkWidget *opening = section(false);
-    context_open_button_ = create_action_button(
+    GtkWidget *opening = section();
+    create_action_button(
         opening, "Open", nullptr, ActionScope::SingleSelection, context_proxies_,
         G_CALLBACK(&InteractionController::on_open_clicked));
     open_with_actions_.push_back(add_command(
         opening, "Open With…", "open-with", ActionScope::SingleSelection,
         context_proxies_));
 
-    GtkWidget *new_tab = desk::command("Open folder in new tab");
-    gtk_box_append(GTK_BOX(opening), new_tab);
-    open_in_tab_actions_.push_back(new_tab);
-    g_signal_connect(new_tab, "clicked", G_CALLBACK(+[](GtkButton *, gpointer data) {
-        auto *self = static_cast<InteractionController *>(data);
-        if (self->window_ != nullptr) {
-            auto *window = static_cast<FileManagerWindow *>(
-                g_object_get_data(G_OBJECT(self->window_), "ifm-window-controller"));
-            if (window != nullptr) (void)window->open_primary_directory_in_new_tab();
-        }
-        self->close_popovers();
-    }), this);
+    open_in_tab_actions_.push_back(add_command(
+        opening, "Open folder in new tab", "folder-tab", ActionScope::SingleSelection,
+        context_proxies_));
     open_in_window_actions_.push_back(add_command(
         opening, "Open folder in new window", "folder-window",
         ActionScope::SingleSelection, context_proxies_));
 
-    GtkWidget *creation = section(true);
+    GtkWidget *creation = section();
     create_action_button(creation, "New Folder", new_folder_target_,
                          ActionScope::NoSelection, context_proxies_);
     create_action_button(creation, "New Empty File", new_file_target_,
@@ -558,20 +382,12 @@ GtkWidget *InteractionController::build_context_action_box()
     add_command(creation, "Create from template…", "template-create",
                 ActionScope::NoSelection, context_proxies_);
 
-    GtkWidget *clipboard = section(true);
-    for (const char *name : {"Cut", "Copy", "Paste"}) {
-        GtkWidget *button = create_action_button(
-            clipboard, name, nullptr,
-            g_strcmp0(name, "Paste") == 0 ? ActionScope::Always
-                                          : ActionScope::AnySelection,
-            context_proxies_);
-        // ClipboardController installs its existing validated handlers after
-        // this controller. Resolve the target lazily, never fork the operation.
-        g_object_set_data(G_OBJECT(button), "ifm-clipboard-action",
-                          const_cast<char *>(name));
-    }
+    GtkWidget *clipboard = section();
+    create_action_button(clipboard, "Cut", cut_action_, ActionScope::AnySelection, context_proxies_);
+    create_action_button(clipboard, "Copy", copy_action_, ActionScope::AnySelection, context_proxies_);
+    create_action_button(clipboard, "Paste", paste_action_, ActionScope::Always, context_proxies_);
 
-    GtkWidget *transfer = section(true);
+    GtkWidget *transfer = section();
     create_action_button(transfer, "Rename", rename_target_,
                          ActionScope::SingleSelection, context_proxies_);
     create_action_button(transfer, "Copy to…", copy_target_,
@@ -587,7 +403,7 @@ GtkWidget *InteractionController::build_context_action_box()
     create_action_button(transfer, "Move selected to…", batch_move_target_,
                          ActionScope::MultiSelection, context_proxies_);
 
-    GtkWidget *removal = section(true);
+    GtkWidget *removal = section();
     create_action_button(removal, "Move to Trash", trash_target_,
                          ActionScope::AnySelection, context_proxies_);
     create_action_button(removal, "Restore", restore_target_,
@@ -595,8 +411,8 @@ GtkWidget *InteractionController::build_context_action_box()
     create_action_button(removal, "Delete Permanently…", delete_target_,
                          ActionScope::AnySelection, context_proxies_);
 
-    GtkWidget *details = section(true);
-    context_properties_button_ = create_action_button(
+    GtkWidget *details = section();
+    create_action_button(
         details, "Properties", nullptr, ActionScope::SingleSelection,
         context_proxies_, G_CALLBACK(&InteractionController::on_properties_clicked));
     add_command(details, "Inspect file…", "inspect",
@@ -620,35 +436,9 @@ GtkWidget *InteractionController::build_context_action_box()
     return box;
 }
 
-void InteractionController::install_action_surfaces()
+void InteractionController::install_action_surfaces(ClipboardController &clipboard)
 {
-    GtkWidget *titlebar = gtk_window_get_titlebar(window_);
-    if (!GTK_IS_HEADER_BAR(titlebar)) {
-        return;
-    }
-
-    overflow_menu_button_ = desk::create({.kind=desk::Kind::MenuButton});
-    gtk_menu_button_set_child(
-        GTK_MENU_BUTTON(overflow_menu_button_),
-        desk::create({.kind=desk::Kind::Icon, .text="open-menu-symbolic"}));
-    gtk_widget_set_tooltip_text(overflow_menu_button_, "File actions");
-    gtk_header_bar_pack_end(GTK_HEADER_BAR(titlebar), overflow_menu_button_);
-
-    overflow_popover_ = desk::create({.kind=desk::Kind::Popup});
-    gtk_popover_set_has_arrow(GTK_POPOVER(overflow_popover_), TRUE);
-
-    // The action catalogue is taller than a laptop screen. Never make the
-    // native popover grow to the full unbounded height of every action:
-    // constrain its scrolled main section, leaving file clipboard controls
-    // permanently available at the bottom of the menu.
-    GtkWidget *overflow_root = desk::create({.kind=desk::Kind::Column, .spacing=0});
-    gtk_widget_add_css_class(overflow_root, "ifm-overflow-menu");
-    GtkWidget *overflow_scroller = desk::create({.kind=desk::Kind::Scroller,
-        .style="ifm-overflow-scroll", .width=270, .horizontal=desk::Scroll::Never, .maxHeight=340,
-        .child=build_action_box(overflow_proxies_, &overflow_open_button_, &overflow_properties_button_)});
-    gtk_box_append(GTK_BOX(overflow_root), overflow_scroller);
-    gtk_popover_set_child(GTK_POPOVER(overflow_popover_), overflow_root);
-    gtk_menu_button_set_popover(GTK_MENU_BUTTON(overflow_menu_button_), overflow_popover_);
+    install_menu_bar(clipboard);
 
     context_popover_ = desk::context_menu();
     g_object_ref_sink(context_popover_);
@@ -693,10 +483,10 @@ void InteractionController::on_proxy_clicked(GtkButton *button, gpointer user_da
     auto *self = static_cast<InteractionController *>(user_data);
     auto *target = GTK_WIDGET(
         g_object_get_data(G_OBJECT(button), "ifm-proxy-target"));
+    self->close_popovers();
     if (target != nullptr && gtk_widget_get_sensitive(target)) {
         g_signal_emit_by_name(target, "clicked");
     }
-    self->close_popovers();
 }
 
 
@@ -709,7 +499,29 @@ void InteractionController::on_workspace_clicked(GtkButton *button, gpointer use
     auto *window = static_cast<FileManagerWindow *>(
         g_object_get_data(G_OBJECT(self->window_), "ifm-window-controller"));
     if (window == nullptr) return;
-    if (g_strcmp0(command, "format-volume") == 0) {
+    self->close_popovers();
+    // Closing the last tab or detaching it can also dispose this controller.
+    if (g_strcmp0(command, "close-tab") == 0) { window->close_active_tab(); return; }
+    if (g_strcmp0(command, "close-window") == 0) { gtk_window_close(self->window_); return; }
+    if (g_strcmp0(command, "detach-tab") == 0) { window->move_active_tab_to_new_window(); return; }
+    if (g_strcmp0(command, "new-tab") == 0) window->new_tab();
+    else if (g_strcmp0(command, "folder-tab") == 0) (void)window->open_primary_directory_in_new_tab();
+    else if (g_strcmp0(command, "home") == 0) window->go_home();
+    else if (g_strcmp0(command, "location") == 0) self->show_location_entry();
+    else if (g_strcmp0(command, "find") == 0) window->show_search();
+    else if (g_strcmp0(command, "refresh") == 0) window->refresh_current_directory();
+    else if (g_strcmp0(command, "details") == 0) window->choose_view(FileManagerWindow::ViewMode::List);
+    else if (g_strcmp0(command, "icons") == 0) window->choose_view(FileManagerWindow::ViewMode::Icons);
+    else if (g_strcmp0(command, "compact") == 0) window->choose_view(FileManagerWindow::ViewMode::Compact);
+    else if (g_strcmp0(command, "select-all") == 0)
+        gtk_selection_model_select_all(GTK_SELECTION_MODEL(self->selection_));
+    else if (g_strcmp0(command, "select-none") == 0)
+        gtk_selection_model_unselect_all(GTK_SELECTION_MODEL(self->selection_));
+    else if (g_strcmp0(command, "invert-selection") == 0) self->invert_selection();
+    else if (g_strcmp0(command, "shortcuts") == 0) self->show_shortcuts();
+    else if (g_strcmp0(command, "about") == 0)
+        desk::message(self->window_, "Files " FILES_VERSION, "File manager for InfiltratorOS");
+    else if (g_strcmp0(command, "format-volume") == 0) {
         GFile *parent = gtk_directory_list_get_file(self->directory_list_);
         GFile *target = parent;
         bool owned = false;
@@ -738,7 +550,6 @@ void InteractionController::on_workspace_clicked(GtkButton *button, gpointer use
         (void)window->open_primary_directory_in_new_window();
     }
     else if (g_strcmp0(command, "duplicate-tab") == 0) window->duplicate_active_tab();
-    else if (g_strcmp0(command, "detach-tab") == 0) window->move_active_tab_to_new_window();
     else if (g_strcmp0(command, "reopen-tab") == 0) window->reopen_closed_tab();
     else if (g_strcmp0(command, "toggle-hidden") == 0) window->toggle_show_hidden();
     else if (g_strcmp0(command, "toggle-extensions") == 0) window->toggle_extensions();
@@ -856,7 +667,6 @@ void InteractionController::on_workspace_clicked(GtkButton *button, gpointer use
         }
     }
     self->update_action_state();
-    self->close_popovers();
 }
 
 
@@ -1420,6 +1230,20 @@ void InteractionController::on_location_changed(GObject *object,
     self->update_action_state();
 }
 
+void InteractionController::invert_selection()
+{
+    auto *selection = GTK_SELECTION_MODEL(selection_);
+    const guint count = g_list_model_get_n_items(G_LIST_MODEL(selection_));
+    GtkBitset *all = gtk_bitset_new_range(0, count);
+    GtkBitset *selected = gtk_selection_model_get_selection(selection);
+    GtkBitset *inverted = gtk_bitset_copy(all);
+    gtk_bitset_subtract(inverted, selected);
+    gtk_bitset_unref(selected);
+    gtk_selection_model_set_selection(selection, inverted, all);
+    gtk_bitset_unref(inverted);
+    gtk_bitset_unref(all);
+}
+
 gboolean InteractionController::on_key_pressed(GtkEventControllerKey *controller,
                                                const guint keyval,
                                                const guint keycode,
@@ -1432,6 +1256,15 @@ gboolean InteractionController::on_key_pressed(GtkEventControllerKey *controller
 
     const bool control = (state & GDK_CONTROL_MASK) != 0;
     const bool shift = (state & GDK_SHIFT_MASK) != 0;
+
+    if (keyval == GDK_KEY_F1 && !control && !shift) {
+        self->close_popovers();
+        self->show_shortcuts();
+        return TRUE;
+    }
+    if (std::any_of(self->menu_popovers_.begin(), self->menu_popovers_.end(),
+                    [](GtkWidget *popup) { return gtk_widget_get_mapped(popup); }))
+        return FALSE;
 
     if (control && (keyval == GDK_KEY_l || keyval == GDK_KEY_L)) {
         self->show_location_entry();
@@ -1458,7 +1291,7 @@ gboolean InteractionController::on_key_pressed(GtkEventControllerKey *controller
     if (control && shift && (keyval == GDK_KEY_c || keyval == GDK_KEY_C)) {
         // Text path copy must not replace the normal Ctrl+C file-reference action.
         GtkWidget *command = nullptr;
-        for (const ProxyAction &action : self->overflow_proxies_) {
+        for (const ProxyAction &action : self->menu_proxies_) {
             if (g_strcmp0(static_cast<const char *>(
                     g_object_get_data(G_OBJECT(action.button), "ifm-workspace-command")),
                 "copy-path") == 0) { command = action.button; break; }
@@ -1476,18 +1309,7 @@ gboolean InteractionController::on_key_pressed(GtkEventControllerKey *controller
         return TRUE;
     }
     if (control && (keyval == GDK_KEY_i || keyval == GDK_KEY_I)) {
-        GListModel *model = gtk_multi_selection_get_model(self->selection_);
-        const guint count = model != nullptr ? g_list_model_get_n_items(model) : 0U;
-        for (guint position = 0U; position < count; ++position) {
-            if (gtk_selection_model_is_selected(GTK_SELECTION_MODEL(self->selection_),
-                                                position)) {
-                gtk_selection_model_unselect_item(GTK_SELECTION_MODEL(self->selection_),
-                                                  position);
-            } else {
-                gtk_selection_model_select_item(GTK_SELECTION_MODEL(self->selection_),
-                                                position, FALSE);
-            }
-        }
+        self->invert_selection();
         return TRUE;
     }
     return FALSE;
@@ -1555,64 +1377,51 @@ void InteractionController::update_action_state()
     const bool in_trash = location != nullptr &&
         g_file_has_uri_scheme(location, "trash");
 
-    // The clipboard actions are installed last by ClipboardController. Late
-    // binding to those buttons retains its safety checks and journalling.
-    for (ProxyAction &proxy : context_proxies_) {
-        const char *clipboard = static_cast<const char *>(
-            g_object_get_data(G_OBJECT(proxy.button), "ifm-clipboard-action"));
-        if (clipboard != nullptr) {
-            proxy.target = find_button_by_label(overflow_popover_, clipboard);
-            g_object_set_data(G_OBJECT(proxy.button), "ifm-proxy-target",
-                              proxy.target);
-        }
-    }
-
     const auto update = [count, in_trash, this](std::vector<ProxyAction> &proxies) {
+        const bool contextual = &proxies == &context_proxies_;
         for (ProxyAction &proxy : proxies) {
-            bool visible = desk::visible(proxy.scope, count);
-
-            // These are mutually exclusive locations, not merely disabled
-            // alternatives. No recovery command should appear in /sbin.
-            if (proxy.target == restore_target_) visible = visible && in_trash;
-            if (proxy.target == trash_target_) visible = visible && !in_trash;
+            const bool applicable = matches(proxy.scope, count);
+            // Keep common commands in place on the bar. The context menu
+            // shows only operations that apply to the pointer selection.
+            bool visible = applicable || (!contextual &&
+                (proxy.scope == ActionScope::AnySelection ||
+                 (proxy.scope == ActionScope::SingleSelection && !count)));
+            if (proxy.target != nullptr && proxy.target == restore_target_)
+                visible = visible && in_trash;
+            if (proxy.target != nullptr && proxy.target == trash_target_)
+                visible = visible && !in_trash;
             gtk_widget_set_visible(proxy.button, visible);
-            if (proxy.requires_target) {
-                gtk_widget_set_sensitive(
-                    proxy.button,
-                    visible && proxy.target != nullptr &&
-                    gtk_widget_get_sensitive(proxy.target));
-            } else {
-                gtk_widget_set_sensitive(proxy.button, visible);
-            }
+            desk::enable_command(proxy.button, visible && applicable &&
+                (!proxy.requires_target || (proxy.target && gtk_widget_get_sensitive(proxy.target))));
         }
     };
 
-    update(overflow_proxies_);
+    update(menu_proxies_);
     update(context_proxies_);
     auto *info = G_FILE_INFO(gtk_single_selection_get_selected_item(primary_selection_));
     const bool folder = count == 1U && info != nullptr &&
         g_file_info_get_file_type(info) == G_FILE_TYPE_DIRECTORY;
     for (GtkWidget *button : open_in_tab_actions_) {
         gtk_widget_set_visible(button, folder);
-        gtk_widget_set_sensitive(button, folder);
+        desk::enable_command(button, folder);
     }
     for (GtkWidget *button : open_in_window_actions_) {
         gtk_widget_set_visible(button, folder);
-        gtk_widget_set_sensitive(button, folder);
+        desk::enable_command(button, folder);
     }
     const bool regular = count == 1U && info != nullptr &&
         g_file_info_get_file_type(info) == G_FILE_TYPE_REGULAR;
     for (GtkWidget *button : open_with_actions_) {
         gtk_widget_set_visible(button, regular);
-        gtk_widget_set_sensitive(button, regular);
+        desk::enable_command(button, regular);
     }
     for (GtkWidget *button : preview_actions_) {
         gtk_widget_set_visible(button, regular);
-        gtk_widget_set_sensitive(button, regular);
+        desk::enable_command(button, regular);
     }
     for (GtkWidget *button : pin_file_actions_) {
         gtk_widget_set_visible(button, regular);
-        gtk_widget_set_sensitive(button, regular);
+        desk::enable_command(button, regular);
     }
     GFile *folder_location = gtk_directory_list_get_file(directory_list_);
     const bool native_location = folder_location != nullptr &&
@@ -1625,7 +1434,7 @@ void InteractionController::update_action_state()
     }
     for (GtkWidget *button : folder_terminal_actions_) {
         gtk_widget_set_visible(button, selected_folder_native);
-        gtk_widget_set_sensitive(button, selected_folder_native);
+        desk::enable_command(button, selected_folder_native);
     }
     // Only the selected mounted partition root is eligible. Hide the action
     // unless Files can prove the required native device identity.
@@ -1643,20 +1452,20 @@ void InteractionController::update_action_state()
         volume_format_available(format_target);
     for (GtkWidget *button : volume_format_actions_) {
         gtk_widget_set_visible(button, format_available);
-        gtk_widget_set_sensitive(button, format_available);
+        desk::enable_command(button, format_available);
     }
     if (format_target_owned) g_object_unref(format_target);
-    for (ProxyAction &proxy : overflow_proxies_) {
+    for (ProxyAction &proxy : menu_proxies_) {
         if (g_strcmp0(static_cast<const char *>(
                 g_object_get_data(G_OBJECT(proxy.button), "ifm-workspace-command")),
                 "terminal-current") == 0)
-            gtk_widget_set_sensitive(proxy.button, native_location);
+            desk::enable_command(proxy.button, native_location);
     }
     for (ProxyAction &proxy : context_proxies_) {
         if (g_strcmp0(static_cast<const char *>(
                 g_object_get_data(G_OBJECT(proxy.button), "ifm-workspace-command")),
                 "terminal-current") == 0)
-            gtk_widget_set_sensitive(proxy.button, native_location);
+            desk::enable_command(proxy.button, native_location);
     }
     bool compare_two_regular = count == 2U;
     if (compare_two_regular) {
@@ -1677,9 +1486,10 @@ void InteractionController::update_action_state()
     }
     for (GtkWidget *button : compare_actions_) {
         gtk_widget_set_visible(button, compare_two_regular);
-        gtk_widget_set_sensitive(button, compare_two_regular);
+        desk::enable_command(button, compare_two_regular);
     }
     desk::sections(context_sections_);
+    for (const auto &groups : menu_sections_) desk::sections(groups);
     auto *window = static_cast<FileManagerWindow *>(
         g_object_get_data(G_OBJECT(window_), "ifm-window-controller"));
     if (window != nullptr) {
@@ -1705,29 +1515,16 @@ void InteractionController::update_action_state()
             gtk_button_set_label(GTK_BUTTON(button), window->remote_thumbnails()
                 ? "Disable remote thumbnails" : "Enable remote thumbnails");
         for (GtkWidget *button : zoom_smaller_actions_)
-            gtk_widget_set_sensitive(button, window->icon_size() > 48);
+            desk::enable_command(button, window->icon_size() > 48);
         for (GtkWidget *button : zoom_larger_actions_)
-            gtk_widget_set_sensitive(button, window->icon_size() < 96);
-    }
-
-    if (overflow_open_button_ != nullptr) {
-        gtk_widget_set_sensitive(overflow_open_button_, count == 1U);
-    }
-    if (overflow_properties_button_ != nullptr) {
-        gtk_widget_set_sensitive(overflow_properties_button_, count == 1U);
-    }
-    if (context_open_button_ != nullptr) {
-        gtk_widget_set_sensitive(context_open_button_, count == 1U);
-    }
-    if (context_properties_button_ != nullptr) {
-        gtk_widget_set_sensitive(context_properties_button_, count == 1U);
+            desk::enable_command(button, window->icon_size() < 96);
     }
 }
 
 void InteractionController::close_popovers()
 {
-    if (overflow_popover_ != nullptr) {
-        gtk_popover_popdown(GTK_POPOVER(overflow_popover_));
+    for (auto *popup : menu_popovers_) {
+        if (gtk_widget_get_visible(popup)) gtk_popover_popdown(GTK_POPOVER(popup));
     }
     if (context_popover_ != nullptr) {
         gtk_popover_popdown(GTK_POPOVER(context_popover_));

@@ -131,16 +131,16 @@ It currently provides:
 - a toolkit-neutral `Location` model and navigation history beneath the GTK presentation;
 - the canonical Infiltrator Day/Night/System design contract from pinned Common;
 - consistent per-window Day/Night colour styling for the header, breadcrumb, sidebar, tabs, GTK ColumnView rows and status text, with a restrained Common-owned cyan accent;
-- filesystem root (`/`) as the initial location, keeping Home one click away in Places;
+- filesystem root (`/`) as the initial location, with Home, Music and Pictures available in Places when configured, including redirected folders.
 - a persistent **Follow system / Day / Night** appearance control, with live GTK system-theme tracking when Follow system is selected;
 - a real GTK multi-selection model for selecting more than one directory item while preserving the existing single-item action contract when exactly one item is selected;
-- deterministic **New Folder**, available from the header action or `Ctrl+Shift+N` for native locations;
+- deterministic **New Folder**, available from the File menu or `Ctrl+Shift+N` for native locations.
 - deterministic **Rename**, including inline filename editing in List, Icons and Compact views via `F2`, preserving the filename extension when initially selecting text and reusing the journalled rename engine;
-- right-click item actions and one consolidated, height-bounded scrollable header overflow menu (with Copy/Cut/Paste accessible in the footer), sharing the same underlying operation controllers;
+- File, Edit, View, Go, Tools and Help above the tabs, with the same command rows and selection rules as right-click. Edit includes Cut, Copy and Paste.
 - a read-only Properties surface for selected-item metadata;
 - system clipboard file-reference Copy/Cut/Paste (`Ctrl+C`/`Ctrl+X`/`Ctrl+V`) using the same batch transfer engine and collision decisions;
 - journalled drag-and-drop of local file selections onto native folders/sidebar destinations, with copy as the default and explicit Shift+drag to negotiate an in-process move through the same batch engine; external/ambiguous drops never request Files-owned source deletion;
-- bounded asynchronous image thumbnails with a cache shared across view modes, version-aware invalidation and safe fallback to file icons; native images and GIO-readable non-native images (8 MiB cap) are supported, while video/document thumbnail providers are not enabled;
+- Thumbnails and Quick Look use the same Image v1 plugins as Image Viewer. Files discovers them in `/System/Resources/DataTypes/Images` when it first needs them. Four thumbnail workers drain the queue across view modes. Local thumbnail input is limited to 32 MiB, remote thumbnails and Quick Look to 8 MiB. Files keeps the file icon if no installed plugin can decode a picture.
 - deterministic single-item **Copy to…** and **Move to…**, using a native folder picker for the destination;
 - isolated multi-item **Copy selected to…** and **Move selected to…** actions rather than expanding the proven single-item controller into a second state machine;
 - full-batch collision preflight before mutation when no batch conflict policy has yet been chosen, so a detected destination conflict does not allow earlier non-conflicting items to be silently transferred first;
@@ -194,7 +194,7 @@ It currently provides:
 
 Metadata preservation is deliberately bounded: regular-file and directory permissions, modification timestamps, enumerated native extended attributes and POSIX ACLs are qualified for ordinary copy/cross-volume transfers. Unsupported, unreadable, oversized or unpreservable attributes stop the transfer explicitly. Symbolic links with extended attributes are refused rather than followed or silently stripped. Ownership, sparse-file preservation and other symlink metadata remain future capability work. Multi-selection batch Copy/Move and native multi-item Trash/confirmed permanent Delete are present, with cancellation between selected items; non-native batch removal remains outside this tranche.
 
-The remaining parity work includes full split view, richer bookmark metadata beyond labels and ordering, video/document and provider-specific thumbnail plugins, recursive/content search, archives, permission editing and richer file/object/capability handling; mounted/removable discovery is already part of the browsing foundation rather than a reason to add ad-hoc controls.
+The remaining parity work includes full split view, richer bookmark metadata beyond labels and ordering, video and document thumbnails, recursive/content search, archives, permission editing and richer file/object/capability handling; mounted/removable discovery is already part of the browsing foundation rather than a reason to add ad-hoc controls.
 
 Semantic/context indexing and InfiltratorFS-specific capability providers are also deliberately absent from this early executable. Ordinary file-manager correctness comes first.
 

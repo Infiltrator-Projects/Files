@@ -119,6 +119,7 @@ infiltrator_enable_warnings(infiltrator-files-core)
 # consume this target instead of maintaining duplicate source-file inventories.
 add_library(infiltrator-files-ui STATIC
     src/ui/shared/desktop.cpp
+    src/ui/shared/image_providers.cpp
     src/ui/shared/controls.cpp
     src/ui/archive_controller.cpp
     src/ui/batch_item_operation_controller.cpp
@@ -133,6 +134,7 @@ add_library(infiltrator-files-ui STATIC
     src/ui/file_manager_window.cpp
     src/ui/file_inspection.cpp
     src/ui/interaction_controller.cpp
+    src/ui/menu_bar.cpp
     src/ui/item_operation_controller.cpp
     src/ui/journal_recovery_controller.cpp
     src/ui/location_open.cpp
@@ -152,6 +154,7 @@ add_library(infiltrator-files-ui STATIC
 target_include_directories(infiltrator-files-ui PUBLIC
     "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_features(infiltrator-files-ui PUBLIC cxx_std_20)
+target_compile_definitions(infiltrator-files-ui PRIVATE FILES_VERSION="${PROJECT_VERSION}")
 target_link_libraries(infiltrator-files-ui PUBLIC
     infiltrator-files-core
     PkgConfig::GTK4

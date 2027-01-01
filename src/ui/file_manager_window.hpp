@@ -36,6 +36,12 @@ public:
     void install_operation_surface();
     [[nodiscard]] bool open_primary_directory_in_new_tab();
     [[nodiscard]] bool open_primary_directory_in_new_window();
+    enum class ViewMode { List, Icons, Compact };
+    void choose_view(ViewMode mode);
+    void new_tab();
+    void close_active_tab();
+    void go_home();
+    void show_search();
     void open_new_window(bool selected_folder = false);
     void duplicate_active_tab();
     void reopen_closed_tab();
@@ -69,11 +75,6 @@ public:
 private:
     void open_location_impl(GFile *file, bool reveal);
     friend struct FileManagerWindowTestAccess;
-    enum class ViewMode {
-        List,
-        Icons,
-        Compact,
-    };
 
     struct TabState {
         std::uint64_t id{next_tab_id()};
@@ -193,7 +194,6 @@ private:
     void record_recent(GFile *file);
     void record_recent_kind(GFile *file, bool regular_file);
     void rebuild_recent_menu();
-    void show_search();
     void hide_search();
     void load_bookmarks();
     bool save_bookmarks() const;

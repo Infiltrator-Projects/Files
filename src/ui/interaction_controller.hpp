@@ -2,11 +2,12 @@
 #pragma once
 
 #include <gtk/gtk.h>
-#include "shared/visual.hpp"
 
 #include <vector>
 
 namespace infiltrator::files {
+
+class ClipboardController;
 
 class InteractionController final {
 public:
@@ -16,14 +17,16 @@ public:
                           GtkSingleSelection *primary_selection,
                           GtkWidget *location_entry,
                           GtkWidget *content_stack,
-                          GtkWidget *status_label);
+                          GtkWidget *status_label,
+                          ClipboardController &clipboard);
     ~InteractionController();
 
     InteractionController(const InteractionController &) = delete;
     InteractionController &operator=(const InteractionController &) = delete;
 
 private:
-    using ActionScope = gadtools::Scope;
+    enum class ActionScope { Always, NoSelection, SingleSelection, MultiSelection, AnySelection };
+    static bool matches(ActionScope scope, guint count);
 
     struct ProxyAction {
         GtkWidget *button{nullptr};
@@ -58,7 +61,10 @@ private:
     static void on_launch_finished(GObject *source, GAsyncResult *result, gpointer user_data);
 
     void install_breadcrumb_surface();
-    void install_action_surfaces();
+    void install_action_surfaces(ClipboardController &clipboard);
+    void install_menu_bar(ClipboardController &clipboard);
+    void show_shortcuts();
+    void invert_selection();
     void install_context_gestures();
     void install_keyboard_shortcuts();
     void discover_existing_actions();
@@ -89,9 +95,6 @@ private:
                                     GCallback callback = nullptr);
     GtkWidget *add_command(GtkWidget *box, const char *label, const char *command,
                            ActionScope scope, std::vector<ProxyAction> &proxies);
-    GtkWidget *build_action_box(std::vector<ProxyAction> &proxies,
-                                GtkWidget **open_button,
-                                GtkWidget **properties_button);
     GtkWidget *build_context_action_box();
     [[nodiscard]] guint selection_count() const;
 
@@ -108,14 +111,16 @@ private:
     GtkWidget *breadcrumb_box_{nullptr};
     GtkWidget *edit_location_button_{nullptr};
 
-    GtkWidget *overflow_menu_button_{nullptr};
-    GtkWidget *overflow_popover_{nullptr};
+    std::vector<std::vector<GtkWidget *>> menu_sections_;
+    std::vector<GtkWidget *> menu_popovers_;
+    GtkWidget *cut_action_{nullptr};
+    GtkWidget *copy_action_{nullptr};
+    GtkWidget *paste_action_{nullptr};
     GtkWidget *context_popover_{nullptr};
-    GtkWidget *overflow_open_button_{nullptr};
-    GtkWidget *overflow_properties_button_{nullptr};
-    GtkWidget *context_open_button_{nullptr};
-    GtkWidget *context_properties_button_{nullptr};
 
+    GtkWidget *back_target_{nullptr};
+    GtkWidget *forward_target_{nullptr};
+    GtkWidget *up_target_{nullptr};
     GtkWidget *new_folder_target_{nullptr};
     GtkWidget *new_file_target_{nullptr};
     GtkWidget *new_sparse_target_{nullptr};
@@ -148,7 +153,7 @@ private:
     std::vector<GtkWidget *> compare_actions_;
     std::vector<GtkWidget *> preview_actions_;
     std::vector<GtkWidget *> pin_file_actions_;
-    std::vector<ProxyAction> overflow_proxies_;
+    std::vector<ProxyAction> menu_proxies_;
     std::vector<ProxyAction> context_proxies_;
     std::vector<GtkWidget *> context_sections_;
 

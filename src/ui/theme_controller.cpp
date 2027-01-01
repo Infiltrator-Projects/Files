@@ -418,7 +418,20 @@ void ThemeController::apply_theme()
     rule("popover label", "color:" + text);
     const auto menu = desk::metrics();
     const auto px = [](int n) { return std::to_string(n) + "px"; };
-    // A single menu surface. Keep the browser's viewport colours out of it.
+    rule("menubar.ifm-menubar",
+         "background:" + titlebar + ";color:" + title + ";padding:0 6px;"
+         "border:0;border-bottom:1px solid " + subtle_border + ";box-shadow:none");
+    rule("menubar.ifm-menubar > item",
+         "background:transparent;border:0;margin:0;min-height:" + px(menu.row + 2) +
+         ";padding:0 " + px(menu.inset) + ";font-size:" + px(menu.labelSize));
+    rule("menubar.ifm-menubar > item > label", "color:" + title);
+    rules({"menubar.ifm-menubar > item:hover", "menubar.ifm-menubar > item.active",
+           "menubar.ifm-menubar > item:focus-visible"},
+          "background:" + selected + ";color:" + selected_text);
+    rules({"menubar.ifm-menubar > item:hover > label",
+           "menubar.ifm-menubar > item.active > label",
+           "menubar.ifm-menubar > item:focus-visible > label"}, "color:" + selected_text);
+    // Keep the bar popups and context menus on one surface in both palettes.
     rule("popover.ifm-context-popover",
          "background:transparent;box-shadow:none;border:0;padding:0;margin:0");
     rule("popover.ifm-context-popover contents",
@@ -427,6 +440,7 @@ void ThemeController::apply_theme()
     rules({"popover.ifm-context-popover scrolledwindow",
            "popover.ifm-context-popover viewport", "popover.ifm-context-popover .ifm-context-actions"},
           "background:transparent;border:0;box-shadow:none;padding:0;margin:0");
+    rule("popover.ifm-context-popover .ifm-context-actions", "min-width:160px");
     rule("popover.ifm-context-popover button.flat",
          "min-height:" + px(menu.row) + ";padding:0 " + px(menu.inset) +
          ";font-size:" + px(menu.labelSize) +

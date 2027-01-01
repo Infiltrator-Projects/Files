@@ -127,24 +127,10 @@ GtkWidget *find_button(GtkWidget *root, const char *label)
     }
     return nullptr;
 }
-GtkWidget *find_menu(GtkWidget *root)
-{
-    if (root == nullptr) return nullptr;
-    if (GTK_IS_MENU_BUTTON(root) &&
-        g_strcmp0(gtk_widget_get_tooltip_text(root), "File actions") == 0)
-        return root;
-    for (GtkWidget *child = gtk_widget_get_first_child(root);
-         child != nullptr; child = gtk_widget_get_next_sibling(child)) {
-        if (GtkWidget *found = find_menu(child); found != nullptr) return found;
-    }
-    return nullptr;
-}
 GtkWidget *find_clipboard_button(FileManagerWindow &window, const char *label)
 {
-    GtkWidget *menu = find_menu(gtk_window_get_titlebar(window.native_window()));
-    if (menu == nullptr) return nullptr;
-    GtkWidget *popover = GTK_WIDGET(gtk_menu_button_get_popover(GTK_MENU_BUTTON(menu)));
-    return find_button(popover, label);
+    auto *bar = gtk_widget_get_first_child(gtk_window_get_child(window.native_window()));
+    return GTK_IS_POPOVER_MENU_BAR(bar) ? find_button(bar, label) : nullptr;
 }
 bool selected_name(FileManagerWindow &w, const char *name)
 {
@@ -279,7 +265,7 @@ int main()
         GtkWidget *copy = find_clipboard_button(*window, "Copy");
         GtkWidget *paste = find_clipboard_button(*window, "Paste");
         require(copy != nullptr && paste != nullptr,
-                "Clipboard commands must be exposed through File actions");
+                "Clipboard commands must be exposed through Edit");
         std::cerr << "WORKSPACE-CLIP-STAGE 1\n";
         g_signal_emit_by_name(copy, "clicked");
         GdkClipboard *clipboard = gdk_display_get_clipboard(

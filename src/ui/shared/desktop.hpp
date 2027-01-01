@@ -4,7 +4,9 @@
 #include "asl_host.hpp"
 #include "visual.hpp"
 #include "window_host.hpp"
+#include <initializer_list>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace infiltrator::files::desk {
@@ -19,14 +21,16 @@ std::string prefix(const char *utf8,int characters);
 using gadtools::Gadget;
 using gadtools::Kind;
 using gadtools::Scroll;
-using gadtools::Scope;
 const gadtools::VisualInfo *visual();
 gadtools::Metrics metrics();
 GtkWidget *create(const Gadget &);
-bool visible(Scope,std::size_t count);
+void enable_command(GtkWidget *,bool);
 gadtools::Gauge gauge(const gadtools::Progress &);
 void sections(const std::vector<GtkWidget *> &);
 GtkWidget *command(const char *caption);
+GtkWidget *menu_page();
+GtkWidget *menu_section(GtkWidget *page,std::vector<GtkWidget *> &sections);
+GtkWidget *menu_bar(std::initializer_list<std::pair<const char *,GtkWidget *>> pages);
 GtkWidget *context_menu();
 void popup(GtkWidget *popover,GtkWidget *view,double x,double y);
 } // namespace infiltrator::files::desk

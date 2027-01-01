@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "desktop.hpp"
 #include "bitmap.hpp"
+#include "menu_v1.h"
 #include <algorithm>
 #include <cstring>
 #include <dlfcn.h>
@@ -109,6 +110,27 @@ const gadtools::VisualInfo *visual() {
     static const auto get=lib.find<decltype(&gadtools::GetVisualInfoA)>("GetVisualInfoA");
     static const auto *info=get?get(sizeof(gadtools::VisualInfo)):nullptr;
     return info;
+}
+
+// Each rendered command keeps its own Intuition menu state. The application
+// decides eligibility. Intuition owns the enable flag when installed.
+void enable_command(GtkWidget *button,bool enabled) {
+    using Toggle = void (*)(IfMenuItemV1 *);
+    static const auto on=intuition_module().find<Toggle>("OnMenu");
+    static const auto off=intuition_module().find<Toggle>("OffMenu");
+    if(on && off) {
+        auto *item=static_cast<IfMenuItemV1 *>(g_object_get_data(G_OBJECT(button),"ifm-menu-item"));
+        if(!item) {
+            item=new IfMenuItemV1{};
+            g_object_set_data_full(G_OBJECT(button),"ifm-menu-item",item,
+                [](gpointer p){delete static_cast<IfMenuItemV1 *>(p);});
+        }
+        item->label=gtk_button_get_label(GTK_BUTTON(button));
+        (enabled?on:off)(item);
+        item->label=nullptr;
+        enabled=(item->flags & IF_MENU_DISABLED)==0;
+    }
+    gtk_widget_set_sensitive(button,enabled);
 }
 
 GtkWidget *window(const intuition::WindowTags &tags) {

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1 — 2027-01-01
+
+- Put File, Edit, View, Go, Tools and Help above the tabs. Share command alignment and section dividers with the right-click menus.
+- Show Music and Pictures in Places using the desktop's configured folders.
+- Use installed Image v1 plugins for thumbnails and Quick Look, as Image Viewer does. Queue further pictures while four workers are busy and discard obsolete requests when rows are reused.
+
 ## 0.2.0 — 2027-01-01
 
 - Share file and folder requesters, window setup, confirmations, control layout, transfer progress and image preparation with ASL, Intuition, GadTools and Graphics.

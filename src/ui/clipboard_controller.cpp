@@ -46,32 +46,6 @@ struct ProviderImportOutcome {
     OperationResult last;
 };
 
-bool tooltip_equals(GtkWidget *widget, const char *expected)
-{
-    if (widget == nullptr || expected == nullptr) {
-        return false;
-    }
-    return g_strcmp0(gtk_widget_get_tooltip_text(widget), expected) == 0;
-}
-
-GtkWidget *find_widget_by_tooltip(GtkWidget *root, const char *tooltip)
-{
-    if (root == nullptr) {
-        return nullptr;
-    }
-    if (tooltip_equals(root, tooltip)) {
-        return root;
-    }
-    for (GtkWidget *child = gtk_widget_get_first_child(root);
-         child != nullptr;
-         child = gtk_widget_get_next_sibling(child)) {
-        if (GtkWidget *match = find_widget_by_tooltip(child, tooltip); match != nullptr) {
-            return match;
-        }
-    }
-    return nullptr;
-}
-
 bool path_present(const std::string &path)
 {
     std::error_code error;
@@ -108,7 +82,6 @@ ClipboardController::ClipboardController(GtkWindow *window,
     }
     g_object_set_data(G_OBJECT(window_), "ifm-clipboard-controller", this);
 
-    install_menu_actions();
     install_keyboard_shortcuts();
 
     selection_handler_ = g_signal_connect(
@@ -178,40 +151,11 @@ void ClipboardController::on_window_finalized(gpointer user_data, GObject *where
     delete self;
 }
 
-void ClipboardController::install_menu_actions()
+void ClipboardController::bind_menu(GtkWidget *cut, GtkWidget *copy, GtkWidget *paste)
 {
-    GtkWidget *titlebar = gtk_window_get_titlebar(window_);
-    GtkWidget *menu_button = find_widget_by_tooltip(titlebar, "File actions");
-    if (!GTK_IS_MENU_BUTTON(menu_button)) {
-        return;
-    }
-
-    GtkWidget *popover = GTK_WIDGET(
-        gtk_menu_button_get_popover(GTK_MENU_BUTTON(menu_button)));
-    if (!GTK_IS_POPOVER(popover)) {
-        return;
-    }
-
-    GtkWidget *box = gtk_popover_get_child(GTK_POPOVER(popover));
-    if (!GTK_IS_BOX(box)) {
-        return;
-    }
-
-    GtkWidget *separator = desk::create({.kind=desk::Kind::Separator});
-    gtk_widget_set_margin_top(separator, 3);
-    gtk_widget_set_margin_bottom(separator, 3);
-    gtk_box_append(GTK_BOX(box), separator);
-
-    copy_button_ = desk::create({.kind=desk::Kind::Button, .text="Copy"});
-    cut_button_ = desk::create({.kind=desk::Kind::Button, .text="Cut"});
-    paste_button_ = desk::create({.kind=desk::Kind::Button, .text="Paste"});
-
-    for (GtkWidget *button : {copy_button_, cut_button_, paste_button_}) {
-        gtk_widget_add_css_class(button, "flat");
-        gtk_widget_set_halign(button, GTK_ALIGN_FILL);
-        gtk_box_append(GTK_BOX(box), button);
-    }
-
+    cut_button_ = cut;
+    copy_button_ = copy;
+    paste_button_ = paste;
     gtk_widget_set_tooltip_text(copy_button_, "Copy selected items to the clipboard (Ctrl+C)");
     gtk_widget_set_tooltip_text(cut_button_, "Cut selected items to the clipboard (Ctrl+X)");
     gtk_widget_set_tooltip_text(paste_button_, "Paste clipboard items into this folder (Ctrl+V)");
@@ -222,6 +166,7 @@ void ClipboardController::install_menu_actions()
                      G_CALLBACK(&ClipboardController::on_cut_clicked), this);
     g_signal_connect(paste_button_, "clicked",
                      G_CALLBACK(&ClipboardController::on_paste_clicked), this);
+    update_action_state();
 }
 
 void ClipboardController::install_keyboard_shortcuts()
@@ -1010,13 +955,13 @@ void ClipboardController::update_action_state()
     const bool available = !busy_ && !reading_external_clipboard_;
 
     if (copy_button_ != nullptr) {
-        gtk_widget_set_sensitive(copy_button_, available && local_destination && has_selection);
+        desk::enable_command(copy_button_, available && local_destination && has_selection);
     }
     if (cut_button_ != nullptr) {
-        gtk_widget_set_sensitive(cut_button_, available && local_destination && has_selection);
+        desk::enable_command(cut_button_, available && local_destination && has_selection);
     }
     if (paste_button_ != nullptr) {
-        gtk_widget_set_sensitive(paste_button_, available && local_destination);
+        desk::enable_command(paste_button_, available && local_destination);
     }
 }
 

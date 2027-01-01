@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "quick_preview.hpp"
 #include "shared/desktop.hpp"
+#include "shared/image_providers.hpp"
 
 #include <gdk-pixbuf/gdk-pixbuf.h>
 
@@ -147,6 +148,7 @@ void execute(GTask *task, gpointer, gpointer data, GCancellable *cancel)
         g_file_info_get_size(info) : -1;
     const char *mime = g_file_info_get_content_type(info);
     const std::string content_type = mime != nullptr ? mime : "Unknown";
+    const std::string file_name = g_file_info_get_name(info) ? g_file_info_get_name(info) : "";
     result->info = bytes_label(size) + " · " + content_type;
     const GFileType kind = g_file_info_get_file_type(info);
     const bool link = g_file_info_get_is_symlink(info);
@@ -195,15 +197,9 @@ void execute(GTask *task, gpointer, gpointer data, GCancellable *cancel)
     } else if (g_cancellable_set_error_if_cancelled(cancel, &error)) {
         g_task_return_error(task, error);
         return;
-    } else if (g_str_has_prefix(content_type.c_str(), "image/")) {
-        // The decoder is confined to the worker, including size negotiation.
-        // GTK textures and widgets are exclusively constructed on the UI loop.
-        GInputStream *memory = g_memory_input_stream_new_from_data(
-            buffer.data(), buffer.size(), nullptr);
+    } else if (desk::image_candidate(file_name.c_str(), content_type.c_str())) {
         GError *decode_error = nullptr;
-        result->image = gdk_pixbuf_new_from_stream_at_scale(
-            memory, 1050, 740, TRUE, cancel, &decode_error);
-        g_object_unref(memory);
+        result->image = desk::decode_image(buffer, 1050, 740, false, cancel, &decode_error);
         if (result->image != nullptr) {
             result->kind = Kind::Image;
             result->info += " · " +

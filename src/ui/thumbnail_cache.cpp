@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "thumbnail_cache.hpp"
 #include "shared/desktop.hpp"
+#include "shared/image_providers.hpp"
 
+#include <algorithm>
 #include <gdk-pixbuf/gdk-pixbuf.h>
 
 #include <deque>
@@ -26,11 +28,23 @@ void release_weak(GWeakRef *reference)
 }
 } // namespace
 
+struct ThumbnailCache::Job {
+    std::weak_ptr<State> state;
+    std::string key;
+    std::string name;
+    std::string type;
+    GFile *file;
+    int pixel_size;
+    bool remote;
+    ~Job() { g_clear_object(&file); }
+};
+
 struct ThumbnailCache::State {
-    bool active{true};
+    bool remote_enabled{true};
+    std::size_t running{};
+    std::deque<std::unique_ptr<Job>> pending;
     std::unordered_map<std::string, GdkTexture *> ready;
     std::unordered_set<std::string> failed;
-    std::unordered_set<std::string> in_flight;
     std::unordered_map<std::string, std::vector<GWeakRef *>> waiters;
     std::deque<std::string> order;
     ~State()
@@ -46,50 +60,58 @@ struct ThumbnailCache::State {
     }
 };
 
-struct ThumbnailCache::Job {
-    std::shared_ptr<State> state;
-    std::string key;
-    std::string path;
-    GFile *file{nullptr};
-    int pixel_size{0};
-    ~Job() { g_clear_object(&file); }
-};
-
 ThumbnailCache::ThumbnailCache() : state_(std::make_shared<State>()) {}
-ThumbnailCache::~ThumbnailCache()
+ThumbnailCache::~ThumbnailCache() = default;
+
+void ThumbnailCache::set_remote_enabled(bool enabled) noexcept
 {
-    state_->active = false;
-    for (auto &[key, references] : state_->waiters) {
-        (void)key;
-        for (GWeakRef *reference : references) release_weak(reference);
+    state_->remote_enabled = enabled;
+}
+
+void ThumbnailCache::unbind(GtkImage *image)
+{
+    if (!image) return;
+    auto *object = G_OBJECT(image);
+    const auto *key = static_cast<const char *>(g_object_get_data(object, "ifm-thumb-key"));
+    if (!key) return;
+    auto waiting = state_->waiters.find(key);
+    if (waiting != state_->waiters.end()) {
+        auto &references = waiting->second;
+        std::erase_if(references, [object](GWeakRef *ref) {
+            auto *target = static_cast<GObject *>(g_weak_ref_get(ref));
+            const bool stale = !target || target == object;
+            if (target) g_object_unref(target);
+            if (stale) release_weak(ref);
+            return stale;
+        });
+        // A running job can be shared again if the row is rebound before it finishes.
+        if (references.empty() && std::erase_if(state_->pending,
+                [key](const auto &job) { return job->key == key; }) != 0)
+            state_->waiters.erase(waiting);
     }
-    state_->waiters.clear();
-    state_.reset();
+    g_object_set_data(object, "ifm-thumb-key", nullptr);
 }
 
 void ThumbnailCache::bind(GtkImage *image, GFileInfo *info, GFile *parent,
                           const int pixel_size)
 {
     if (image == nullptr) return;
-    // A recycled GTK cell must never receive a completion from its former item.
-    g_object_set_data_full(G_OBJECT(image), "ifm-thumb-key", nullptr, nullptr);
-    if (info == nullptr || parent == nullptr ||
-        (!remote_enabled_ && !g_file_is_native(parent)) ||
+    unbind(image);
+    if (info == nullptr || parent == nullptr || pixel_size <= 0 ||
+        (!state_->remote_enabled && !g_file_is_native(parent)) ||
         g_file_info_get_file_type(info) != G_FILE_TYPE_REGULAR ||
         g_file_info_get_size(info) < 0 ||
         g_file_info_get_size(info) >
             (g_file_is_native(parent) ? kMaximumImageBytes : kMaximumRemoteImageBytes))
         return;
     const char *type = g_file_info_get_content_type(info);
-    if (type == nullptr || !g_str_has_prefix(type, "image/")) return;
     const char *name = g_file_info_get_name(info);
     if (name == nullptr || *name == '\0') return;
+    const bool known_image = type && g_str_has_prefix(type, "image/");
+    if (!known_image && !g_strrstr(name, ".")) return;
     GFile *child = g_file_get_child(parent, name);
-    char *path = g_file_is_native(child) ? g_file_get_path(child) : nullptr;
     char *uri = g_file_get_uri(child);
-    if (uri == nullptr || (g_file_is_native(child) && path == nullptr)) {
-        g_free(path); g_free(uri); g_object_unref(child); return;
-    }
+    if (uri == nullptr) { g_object_unref(child); return; }
     const std::string key = std::string(uri) + ":" +
         std::to_string(g_file_info_get_attribute_uint64(
             info, G_FILE_ATTRIBUTE_TIME_MODIFIED)) + ":" +
@@ -99,72 +121,78 @@ void ThumbnailCache::bind(GtkImage *image, GFileInfo *info, GFile *parent,
         (g_file_info_get_attribute_string(info, G_FILE_ATTRIBUTE_ETAG_VALUE) != nullptr
             ? g_file_info_get_attribute_string(info, G_FILE_ATTRIBUTE_ETAG_VALUE) : "") + ":" +
         std::to_string(pixel_size);
+    g_free(uri);
     g_object_set_data_full(G_OBJECT(image), "ifm-thumb-key",
                            g_strdup(key.c_str()), g_free);
     if (const auto found = state_->ready.find(key); found != state_->ready.end()) {
         gtk_image_set_from_paintable(image, GDK_PAINTABLE(found->second));
-        g_free(path); g_free(uri); g_object_unref(child);
+        g_object_unref(child);
         return;
     }
-    if (state_->failed.find(key) != state_->failed.end() ||
-        (state_->in_flight.find(key) == state_->in_flight.end() &&
-         state_->in_flight.size() >= kMaximumOutstandingDecodes)) {
-        g_free(path); g_free(uri); g_object_unref(child);
+    if (state_->failed.contains(key)) {
+        g_object_unref(child);
         return;
     }
+    auto [waiting, first] = state_->waiters.try_emplace(key);
     auto *weak = new GWeakRef;
     g_weak_ref_init(weak, G_OBJECT(image));
-    state_->waiters[key].push_back(weak);
-    if (!state_->in_flight.insert(key).second) {
-        g_free(path); g_free(uri); g_object_unref(child);
+    waiting->second.push_back(weak);
+    if (!first) {
+        g_object_unref(child);
         return;
     }
+    state_->pending.emplace_back(new Job{state_, key, name, type ? type : "", child,
+                                         pixel_size, !g_file_is_native(child)});
+    pump(state_);
+}
 
-    auto *job = new Job{state_, key, path != nullptr ? path : "",
-                        G_FILE(g_object_ref(child)), pixel_size};
-    g_free(path); g_free(uri); g_object_unref(child);
-    GTask *task = g_task_new(nullptr, nullptr, &ThumbnailCache::finished, nullptr);
-    g_task_set_task_data(task, job, [](gpointer p){ delete static_cast<Job *>(p); });
-    g_task_run_in_thread(task, &ThumbnailCache::worker);
-    g_object_unref(task);
+void ThumbnailCache::pump(const std::shared_ptr<State> &state)
+{
+    while (state->running < kMaximumOutstandingDecodes && !state->pending.empty()) {
+        auto job = std::move(state->pending.front());
+        state->pending.pop_front();
+        auto waiting = state->waiters.find(job->key);
+        if (waiting == state->waiters.end()) continue;
+        if (job->remote && !state->remote_enabled) {
+            for (auto *ref : waiting->second) release_weak(ref);
+            state->waiters.erase(waiting);
+            continue;
+        }
+        ++state->running;
+        GTask *task = g_task_new(nullptr, nullptr, &ThumbnailCache::finished, nullptr);
+        g_task_set_task_data(task, job.release(), [](gpointer p) { delete static_cast<Job *>(p); });
+        g_task_run_in_thread(task, &ThumbnailCache::worker);
+        g_object_unref(task);
+    }
 }
 
 void ThumbnailCache::worker(GTask *task, gpointer, gpointer task_data, GCancellable *)
 {
-    auto *job = static_cast<Job *>(task_data);
+    const auto *job = static_cast<Job *>(task_data);
+    // A new plugin can advertise extensions unknown to the desktop MIME database.
+    // Check them before reading any data, including from network locations.
+    if (!desk::image_candidate(job->name.c_str(), job->type.c_str())) {
+        g_task_return_pointer(task, nullptr, nullptr);
+        return;
+    }
     GError *error = nullptr;
     GdkPixbuf *pixels = nullptr;
-    if (!job->path.empty()) {
-        pixels = gdk_pixbuf_new_from_file_at_scale(
-            job->path.c_str(), job->pixel_size, job->pixel_size, TRUE, &error);
-    } else {
-        // Providers can block or disappear. Bound remote bytes and keep I/O on
-        // the worker, so a slow network never stalls first paint or scrolling.
-        GFileInputStream *stream = g_file_read(job->file, nullptr, &error);
-        if (stream != nullptr) {
-            std::vector<guint8> bytes;
-            constexpr std::size_t chunk = 64U * 1024U;
-            guint8 buffer[chunk];
-            while (bytes.size() <= static_cast<std::size_t>(kMaximumRemoteImageBytes)) {
-                const gssize count = g_input_stream_read(
-                    G_INPUT_STREAM(stream), buffer, chunk, nullptr, &error);
-                if (count <= 0) break;
-                bytes.insert(bytes.end(), buffer, buffer + count);
-            }
-            g_input_stream_close(G_INPUT_STREAM(stream), nullptr, nullptr);
-            g_object_unref(stream);
-            if (error == nullptr && bytes.size() <=
-                    static_cast<std::size_t>(kMaximumRemoteImageBytes)) {
-                GInputStream *memory = g_memory_input_stream_new_from_data(
-                    bytes.data(), static_cast<gssize>(bytes.size()), nullptr);
-                pixels = gdk_pixbuf_new_from_stream_at_scale(
-                    memory, job->pixel_size, job->pixel_size, TRUE, nullptr, &error);
-                g_object_unref(memory);
-            } else if (error == nullptr) {
-                error = g_error_new_literal(G_IO_ERROR, G_IO_ERROR_FAILED,
-                                            "Image exceeds the remote thumbnail byte limit");
-            }
+    const auto limit = static_cast<std::size_t>(
+        job->remote ? kMaximumRemoteImageBytes : kMaximumImageBytes);
+    GFileInputStream *stream = g_file_read(job->file, nullptr, &error);
+    if (stream != nullptr) {
+        std::vector<guint8> bytes;
+        guint8 buffer[65536];
+        while (bytes.size() <= limit) {
+            const gssize count = g_input_stream_read(G_INPUT_STREAM(stream), buffer,
+                std::min(sizeof(buffer), limit + 1 - bytes.size()), nullptr, &error);
+            if (count <= 0) break;
+            bytes.insert(bytes.end(), buffer, buffer + count);
         }
+        g_input_stream_close(G_INPUT_STREAM(stream), nullptr, nullptr);
+        g_object_unref(stream);
+        if (!error && bytes.size() <= limit)
+            pixels = desk::decode_image(bytes, job->pixel_size, job->pixel_size, true, nullptr, &error);
     }
     if (pixels == nullptr) {
         if (error == nullptr)
@@ -179,19 +207,21 @@ void ThumbnailCache::finished(GObject *, GAsyncResult *result, gpointer)
     GTask *task = G_TASK(result);
     const auto *job = static_cast<Job *>(g_task_get_task_data(task));
     if (job == nullptr) return;
-    std::shared_ptr<State> state = job->state;
-    state->in_flight.erase(job->key);
-    GError *error = nullptr;
-    GdkPixbuf *pixels = static_cast<GdkPixbuf *>(
-        g_task_propagate_pointer(task, &error));
-    if (!state->active) {
-        if (pixels != nullptr) g_object_unref(pixels);
-        g_clear_error(&error);
+    auto state = job->state.lock();
+    if (!state) return; // The window was closed while the worker was reading.
+    --state->running;
+    // Always release the slot, including unreadable files and recycled rows.
+    pump(state);
+    auto waiting = state->waiters.extract(job->key);
+    if (waiting.empty()) return;
+    if (job->remote && !state->remote_enabled) {
+        for (auto *ref : waiting.mapped()) release_weak(ref);
         return;
     }
+    GError *error = nullptr;
+    auto *pixels = static_cast<GdkPixbuf *>(g_task_propagate_pointer(task, &error));
     GdkTexture *texture = desk::texture(pixels, job->pixel_size, job->pixel_size);
     if (pixels != nullptr) g_object_unref(pixels);
-    g_clear_error(&error);
     if (texture != nullptr) {
         state->ready[job->key] = texture;
         state->order.push_back(job->key);
@@ -204,14 +234,13 @@ void ThumbnailCache::finished(GObject *, GAsyncResult *result, gpointer)
                 state->ready.erase(old);
             }
         }
-    } else {
+    } else if (error != nullptr) {
         state->failed.insert(job->key);
         if (state->failed.size() > kMaximumCachedTextures)
             state->failed.clear();
     }
-    auto waiters = state->waiters.find(job->key);
-    if (waiters == state->waiters.end()) return;
-    for (GWeakRef *ref : waiters->second) {
+    g_clear_error(&error);
+    for (GWeakRef *ref : waiting.mapped()) {
         GObject *object = static_cast<GObject *>(g_weak_ref_get(ref));
         if (object != nullptr) {
             const char *still = static_cast<const char *>(
@@ -223,6 +252,5 @@ void ThumbnailCache::finished(GObject *, GAsyncResult *result, gpointer)
         }
         release_weak(ref);
     }
-    state->waiters.erase(waiters);
 }
 } // namespace infiltrator::files

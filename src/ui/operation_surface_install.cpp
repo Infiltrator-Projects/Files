@@ -30,21 +30,17 @@ void FileManagerWindow::install_operation_surface()
     new JournalRecoveryController(GTK_WINDOW(window_), status_label_);
     new ArchiveController(GTK_WINDOW(window_), directory_list_, primary_selection_, status_label_);
 
-    // Install the shared interaction layer after the mutation controllers. It
-    // consolidates their already-qualified actions rather than reimplementing them.
+    // Clipboard and context commands share one set of validated operations.
+    auto *clipboard = new ClipboardController(GTK_WINDOW(window_), directory_list_,
+                                               selection_, status_label_);
     new InteractionController(GTK_WINDOW(window_),
                               directory_list_,
                               selection_,
                               primary_selection_,
                               location_entry_,
                               content_stack_,
-                              status_label_);
-
-    // Clipboard operations deliberately reuse BatchTransferEngine, including its
-    // per-item journalling, collision preflight and deterministic recovery rules.
-    // It is installed last so its Copy/Cut/Paste actions join the consolidated
-    // File actions surface created immediately above.
-    new ClipboardController(GTK_WINDOW(window_), directory_list_, selection_, status_label_);
+                              status_label_,
+                              *clipboard);
     if (GtkWidget *host = GTK_WIDGET(
             g_object_get_data(G_OBJECT(window_), "ifm-secondary-pane-host"));
         host != nullptr)

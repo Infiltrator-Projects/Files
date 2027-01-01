@@ -139,13 +139,6 @@ gadtools::Metrics metrics() {
     return info?info->menu:gadtools::Metrics{4,26,7,13,12,10};
 }
 
-bool visible(Scope scope,std::size_t count) {
-    if(const auto *info=visual()) return info->GT_FilterIMsg(scope,count);
-    return scope==Scope::Always || (scope==Scope::NoSelection && !count) ||
-        (scope==Scope::SingleSelection && count==1) ||
-        (scope==Scope::MultiSelection && count>1) || (scope==Scope::AnySelection && count);
-}
-
 gadtools::Gauge gauge(const gadtools::Progress &p) {
     if(const auto *info=visual()) return info->GT_SetGadgetAttrsA(p);
     using G=gadtools::Gauge;
@@ -186,6 +179,47 @@ void sections(const std::vector<GtkWidget *> &groups) {
         gtk_widget_set_visible(groups[i],states[i].hasActions);
         if(dividers[i]) gtk_widget_set_visible(dividers[i],states[i].divider);
     }
+}
+
+GtkWidget *menu_page() {
+    const int pad=metrics().padding;
+    return create({.kind=Kind::Column,.style="ifm-context-actions",
+                   .left=pad,.right=pad,.top=pad,.bottom=pad});
+}
+
+GtkWidget *menu_section(GtkWidget *page,std::vector<GtkWidget *> &groups) {
+    auto *group=create({.kind=Kind::Column});
+    if(!groups.empty()) gtk_box_append(GTK_BOX(group),create({.kind=Kind::Separator}));
+    gtk_box_append(GTK_BOX(page),group);
+    groups.push_back(group);
+    return group;
+}
+
+// Let the existing desktop renderer handle menu tracking, mnemonics, screen
+// edges and scrolling. Each heading hosts the same command rows as right-click.
+GtkWidget *menu_bar(std::initializer_list<std::pair<const char *,GtkWidget *>> pages) {
+    GMenu *model=g_menu_new();
+    for(const auto &[title,page] : pages) {
+        GMenu *submenu=g_menu_new();
+        GMenuItem *slot=g_menu_item_new(nullptr,nullptr);
+        g_menu_item_set_attribute(slot,"custom","s",title);
+        g_menu_append_item(submenu,slot);
+        g_menu_append_submenu(model,title,G_MENU_MODEL(submenu));
+        g_object_unref(slot);
+        g_object_unref(submenu);
+    }
+    auto *bar=gtk_popover_menu_bar_new_from_model(G_MENU_MODEL(model));
+    g_object_unref(model);
+    gtk_widget_add_css_class(bar,"ifm-menubar");
+    for(const auto &[title,page] : pages) {
+        gtk_popover_menu_bar_add_child(GTK_POPOVER_MENU_BAR(bar),page,title);
+        auto *popover=gtk_widget_get_ancestor(page,GTK_TYPE_POPOVER);
+        if(popover) {
+            gtk_widget_add_css_class(popover,"ifm-context-popover");
+            gtk_popover_set_has_arrow(GTK_POPOVER(popover),FALSE);
+        }
+    }
+    return bar;
 }
 
 GtkWidget *context_menu() {
