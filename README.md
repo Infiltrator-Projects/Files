@@ -58,6 +58,10 @@ Product-level acceptance is defined in [`docs/PRODUCT-QUALITY.md`](docs/PRODUCT-
 
 ## Current implementation
 
+Files 0.1.86 retries Move to Trash without a password dialog when a local folder such as `/` blocks removal of a readable regular file. Files first uses the desktop Trash. If that returns permission denied, Files reserves a record in the user's own Trash, asks the installed `/System/Commands/files-trash-move` to rename the held file without replacement, and checks the result. The same operation handles each item in a selection.
+
+On Mint, package configuration makes the helper executable by root and the existing `sudo` group and sets the Linux `CAP_DAC_OVERRIDE` file capability on that helper only. Programs running with this group can also invoke the helper. It accepts open descriptors for one regular file, its directory, a private Trash directory and its metadata record. It has no shell, permanent delete or arbitrary destination operation. No process stays running. This requires a filesystem that honours file capabilities, a source directory without group or other write access, and space in the same filesystem's home Trash. Existing restore permissions, other volumes, directories and links retain their desktop behaviour.
+
 Files 0.1.75 integrates ten original catalogue requirement slices (some deliberately bounded or partial): Templates-based creation, optional post-create inline naming, native symbolic/hard links, sparse file creation, recent-file history, origin metadata inspection, archive header previews, and secure mode-000 permission recovery. The implementation was integrated via PR #22 with 22/22 hosted tests and native installer qualification. Full catalogue parity and physical Mint acceptance remain separate requirements; see [the scoped ten-feature audit](docs/FEATURE-AUDIT-NEXT-TEN-2026-10-27.md).
 
 Files 0.1.72 fixes native package restoration after resetting InfiltratorOS's

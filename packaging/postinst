@@ -5,6 +5,12 @@ set -e
 case "${1:-}" in
     configure)
         /System/Commands/files-ensure-fonts
+        worker=/System/Commands/files-trash-move
+        if getent group sudo >/dev/null; then
+            chown root:sudo "$worker"
+            chmod 0750 "$worker"
+            "$worker" --configure
+        fi
         ;;
 esac
 
